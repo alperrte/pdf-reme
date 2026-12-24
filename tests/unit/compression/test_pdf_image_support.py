@@ -1,4 +1,5 @@
 import random
+import zlib
 from io import BytesIO
 
 import pikepdf
@@ -7,11 +8,13 @@ from pikepdf import Array, Dictionary, Name, Stream, String
 from PIL import Image, ImageCms
 
 from pdf_reme.application.pdf_analysis import (
+    ImageEncoding,
     UnsupportedImageReason,
 )
 from pdf_reme.infrastructure.pdf.pdf_image_support import (
     inspect_image,
-    is_safe_jpeg,
+    inspect_soft_mask,
+    read_image_source,
 )
 
 SIZE = (64, 48)
@@ -72,6 +75,25 @@ def _cal_space(family):
     )
 
 
+def _separation_space(pdf):
+    tint = pdf.make_stream(b"{0 0 0}")
+    tint.FunctionType = 4
+    tint.Domain = [0, 1]
+    tint.Range = [0, 1] * 4
+
+    return Array([Name.Separation, Name.Spot, Name.DeviceCMYK, tint])
+
+
+def _samples(pdf, components=3, **entries):
+    entries.setdefault("Filter", Name.FlateDecode)
+
+    return _image(
+        pdf,
+        zlib.compress(bytes(SIZE[0] * SIZE[1] * components)),
+        **entries,
+    )
+
+
 @pytest.mark.parametrize(
     ("mode", "components", "color_space"),
     [
@@ -81,6 +103,9 @@ def _cal_space(family):
         ("L", 1, lambda pdf: _cal_space(Name.CalGray)),
         ("RGB", 3, lambda pdf: _icc_space(pdf, 3, b"RGB ")),
         ("L", 1, lambda pdf: _icc_space(pdf, 1, b"GRAY")),
+        ("L", 1, _separation_space),
+        ("CMYK", 4, lambda pdf: Name.DeviceCMYK),
+        ("CMYK", 4, lambda pdf: _icc_space(pdf, 4, b"CMYK")),
     ],
     ids=[
         "device_rgb",
@@ -89,6 +114,9 @@ def _cal_space(family):
         "cal_gray",
         "icc_rgb",
         "icc_gray",
+        "separation",
+        "device_cmyk",
+        "icc_cmyk",
     ],
 )
 def test_supported_color_space(pdf, mode, components, color_space):
@@ -102,9 +130,13 @@ def test_supported_color_space(pdf, mode, components, color_space):
 
 
 UNSUPPORTED = {
-    "smask": (
+    "premultiplied_smask": (
         UnsupportedImageReason.MASK,
-        {"SMask": _image},
+        {"SMask": lambda pdf: _image(pdf, Matte=Array([0, 0, 0]))},
+    ),
+    "smask_in_jpx_data": (
+        UnsupportedImageReason.MASK,
+        {"SMaskInData": lambda pdf: 1},
     ),
     "color_key_mask": (
         UnsupportedImageReason.MASK,
@@ -118,24 +150,41 @@ UNSUPPORTED = {
         UnsupportedImageReason.BITS_PER_COMPONENT,
         {"BitsPerComponent": lambda pdf: 1},
     ),
-    "flate": (
+    "ccitt": (
         UnsupportedImageReason.FILTER,
-        {"Filter": lambda pdf: Name.FlateDecode},
+        {"Filter": lambda pdf: Name.CCITTFaxDecode},
     ),
     "filter_chain": (
         UnsupportedImageReason.FILTER,
         {"Filter": lambda pdf: Array([Name.FlateDecode, Name.DCTDecode])},
     ),
-    "cmyk": (
-        UnsupportedImageReason.COLOR_SPACE,
+    "cmyk_without_adobe_marker": (
+        UnsupportedImageReason.JPEG_ENCODING,
         {"ColorSpace": lambda pdf: Name.DeviceCMYK},
     ),
-    "indexed": (
+    "device_n": (
+        UnsupportedImageReason.COLOR_SPACE,
+        {
+            "ColorSpace": lambda pdf: Array(
+                [Name.DeviceN, Array([Name.A, Name.B]), Name.DeviceRGB, 0]
+            )
+        },
+    ),
+    "indexed_jpeg": (
         UnsupportedImageReason.COLOR_SPACE,
         {
             "ColorSpace": lambda pdf: Array(
                 [Name.Indexed, Name.DeviceRGB, 255, String(bytes(768))]
             )
+        },
+    ),
+    "short_palette": (
+        UnsupportedImageReason.COLOR_SPACE,
+        {
+            "Filter": lambda pdf: Name.FlateDecode,
+            "ColorSpace": lambda pdf: Array(
+                [Name.Indexed, Name.DeviceRGB, 255, String(bytes(30))]
+            ),
         },
     ),
     "lab_icc": (
@@ -192,8 +241,8 @@ def test_rgb_encoded_jpeg_is_rejected(pdf):
 @pytest.mark.parametrize(
     ("data", "error_name"),
     [
-        (b"\xff\xd8bozuk", "UnidentifiedImageError"),
-        (b"", "UnidentifiedImageError"),
+        (b"\xff\xd8bozuk", "SyntaxError"),
+        (b"", "SyntaxError"),
         (_jpeg()[:100], "OSError"),
     ],
     ids=["corrupt", "empty", "truncated_header"],
@@ -205,9 +254,8 @@ def test_broken_jpeg_is_unreadable(pdf, data, error_name):
     assert support.error_name == error_name
 
 
-def test_decompression_bomb_is_unreadable(pdf, monkeypatch):
-    image = _image(pdf)
-    monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 100)
+def test_absurd_dimensions_are_unreadable(pdf):
+    image = _samples(pdf, Width=100_000, Height=100_000)
 
     assert (
         inspect_image(image).unsupported_reason
@@ -268,14 +316,89 @@ def test_non_standard_table_gives_quality_in_range(pdf, table, expected):
         assert quality == expected
 
 
-def test_output_jpeg_must_match_dictionary():
-    data = _jpeg()
+@pytest.mark.parametrize(
+    ("filters", "encode"),
+    [
+        (Name.FlateDecode, zlib.compress),
+        (
+            Array([Name.ASCIIHexDecode, Name.FlateDecode]),
+            lambda data: zlib.compress(data).hex().encode() + b">",
+        ),
+        (None, bytes),
+    ],
+    ids=["flate", "chain", "raw"],
+)
+def test_lossless_samples_are_read(pdf, filters, encode):
+    pixels = random.Random(3).randbytes(SIZE[0] * SIZE[1] * 3)
+    image = _image(pdf, encode(pixels))
+    del image.Filter
 
-    assert is_safe_jpeg(data, 3, SIZE)
-    assert not is_safe_jpeg(data, 1, SIZE)
-    assert not is_safe_jpeg(data, 3, (SIZE[1], SIZE[0]))
-    with pytest.raises(OSError):
-        is_safe_jpeg(b"bozuk", 3, SIZE)
+    if filters is not None:
+        image.Filter = filters
+
+    support = inspect_image(image)
+
+    assert support.encoding == ImageEncoding.SAMPLES
+    assert read_image_source(image, support).data == pixels
+
+
+def test_missing_samples_are_not_padded(pdf):
+    image = _samples(pdf, components=2)
+
+    with pytest.raises(ValueError, match="eksik"):
+        read_image_source(image, inspect_image(image))
+
+
+def test_palette_is_extended_to_every_index(pdf):
+    space = Array([Name.Indexed, Name.DeviceRGB, 1, String(b"\0\0\0RGB")])
+    image = _samples(pdf, components=1, ColorSpace=space)
+
+    source = read_image_source(image, inspect_image(image))
+
+    assert source.components == 3
+    assert source.palette == b"\0\0\0" + b"RGB" * 255
+
+
+@pytest.mark.parametrize("transform", [False, True], ids=["plain", "ycck"])
+def test_photoshop_cmyk_decode_is_accepted(pdf, transform):
+    data = bytearray(_jpeg("CMYK"))
+
+    if transform:
+        data[data.index(b"Adobe") + 11] = 2
+
+    image = _image(
+        pdf,
+        bytes(data),
+        ColorSpace=Name.DeviceCMYK,
+        Decode=Array([1, 0] * 4),
+    )
+
+    assert inspect_image(image).unsupported_reason is None
+
+
+def test_jpx_dimensions_and_mode_must_match(pdf):
+    output = BytesIO()
+    Image.new("RGB", SIZE).save(output, "JPEG2000")
+    image = _image(pdf, output.getvalue(), Filter=Name.JPXDecode)
+
+    assert inspect_image(image).encoding == ImageEncoding.JPX
+
+    image.ColorSpace = Name.DeviceGray
+    assert (
+        inspect_image(image).unsupported_reason
+        == UnsupportedImageReason.JPEG_ENCODING
+    )
+
+
+def test_soft_mask_must_be_lossless_gray(pdf):
+    gray = _samples(pdf, components=1, ColorSpace=Name.DeviceGray)
+    jpeg = _image(pdf, _jpeg("L"), ColorSpace=Name.DeviceGray)
+
+    assert inspect_soft_mask(gray).unsupported_reason is None
+    assert (
+        inspect_soft_mask(jpeg).unsupported_reason
+        == UnsupportedImageReason.MASK
+    )
 
 
 def test_support_does_not_modify_the_image(pdf):

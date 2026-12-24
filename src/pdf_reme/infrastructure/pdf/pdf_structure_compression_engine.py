@@ -1,18 +1,21 @@
 import logging
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from enum import Enum
 from pathlib import Path
 
 import pikepdf
-from pikepdf import Name
-from PIL import Image
+from pikepdf import Name, Stream
 
 from pdf_reme.application.compression.cancellation import (
     CancellationToken,
 )
 from pdf_reme.application.compression.engine_result import (
     StructureCompressionResult,
+)
+from pdf_reme.application.compression.optimization import (
+    ImageOptimizationResult,
 )
 from pdf_reme.application.compression.plan import (
     ImageCompressionAction,
@@ -24,14 +27,19 @@ from pdf_reme.application.compression.progress import (
     StepCallback,
 )
 from pdf_reme.application.pdf_analysis import (
+    ImageEncoding,
     UnsupportedImageReason,
 )
 from pdf_reme.infrastructure.pdf.pdf_image_optimizer import (
+    MAX_DECODED_PIXELS,
     PdfImageOptimizer,
+    decoded_pixels,
 )
 from pdf_reme.infrastructure.pdf.pdf_image_support import (
+    base_color_space,
     inspect_image,
-    is_safe_jpeg,
+    inspect_soft_mask,
+    read_image_source,
 )
 from pdf_reme.infrastructure.pdf.pdf_output_validator import (
     PdfOutputValidator,
@@ -40,17 +48,31 @@ from pdf_reme.infrastructure.pdf.pdf_source import (
     check_source_file,
     open_compressible_source,
 )
+from pdf_reme.infrastructure.pdf.pdf_stream_deduplicator import (
+    deduplicate_streams,
+)
 from pdf_reme.infrastructure.pdf.pdf_stream_optimizer import (
     FlateCache,
     recompress_streams,
+    worker_count,
+    write_png_predicted,
 )
 
 logger = logging.getLogger(__name__)
 
-
 # Adımın görsel ve akış işleme payları; kalanı yazma ve doğrulamadır.
 _IMAGES_SHARE = 0.5
 _STREAMS_SHARE = 0.3
+# PDF/A-1, nesne akışlarına izin vermez; bildirim XMP'de durur.
+_PDFA_1_MARKERS = (b'pdfaid:part="1"', b"pdfaid:part='1'", b"pdfaid:part>1<")
+_IMAGE_ERRORS = (
+    pikepdf.PdfError,
+    AttributeError,
+    MemoryError,
+    OSError,
+    TypeError,
+    ValueError,
+)
 
 
 class _ImageOutcome(Enum):
@@ -61,14 +83,6 @@ class _ImageOutcome(Enum):
 
 
 class PdfStructureCompressionEngine:
-    # PDF adları UTF-8 olmayabilir (UnicodeDecodeError ⊂ ValueError).
-    _IMAGE_LISTING_ERRORS = (
-        pikepdf.PdfError,
-        AttributeError,
-        TypeError,
-        ValueError,
-    )
-
     def __init__(
         self,
         image_optimizer: PdfImageOptimizer | None = None,
@@ -117,7 +131,9 @@ class PdfStructureCompressionEngine:
                     {} if flate_cache is None else flate_cache,
                     token,
                     self._streams_progress(progress),
+                    skipped=changed_ids,
                 )
+                deduplicate_streams(pdf, token)
 
                 token.raise_if_cancelled()
                 candidate.parent.mkdir(
@@ -127,9 +143,7 @@ class PdfStructureCompressionEngine:
 
                 pdf.save(
                     candidate,
-                    object_stream_mode=(
-                        pikepdf.ObjectStreamMode.generate
-                    ),
+                    object_stream_mode=_object_stream_mode(pdf),
                     compress_streams=True,
                     # XMP metadata olduğu gibi korunur.
                     fix_metadata_version=False,
@@ -195,107 +209,105 @@ class PdfStructureCompressionEngine:
         plan: PdfCompressionPlan,
         token: CancellationToken,
         progress: StepCallback | None,
-    ) -> tuple[Counter, set[str]]:
+    ) -> tuple[Counter, set[tuple[int, int]]]:
         """Sonuç sayaçları ve verisi değişen görsel kimlikleri."""
-        plans_by_id = {
-            image.object_id: image
-            for image in plan.images
-        }
-
-        processed_objects: set[str] = set()
         outcomes: Counter = Counter()
-        changed_ids: set[str] = set()
+        changed_ids: set[tuple[int, int]] = set()
+        workers = worker_count()
+        executor = ThreadPoolExecutor(workers)
+        # (görsel, bellekte tutacağı piksel, hesap)
+        pending: deque = deque()
+        held = 0
 
-        for page_number, page in enumerate(
-            pdf.pages,
-            start=1,
-        ):
-            token.raise_if_cancelled()
+        def finish_oldest() -> None:
+            nonlocal held
+            raw_image, pixels, future = pending.popleft()
+            held -= pixels
+            outcome = self._apply_result(raw_image, future.result)
+            outcomes[outcome] += 1
 
-            if progress is not None:
-                progress(
-                    CompressionStage.COMPRESSING,
-                    _IMAGES_SHARE * (page_number - 1) / len(pdf.pages),
-                )
+            if outcome in (_ImageOutcome.CHANGED, _ImageOutcome.RESIZED):
+                changed_ids.add(raw_image.objgen)
 
-            try:
-                page_images = list(
-                    page.get_images().items()
-                )
-            except self._IMAGE_LISTING_ERRORS as error:
-                logger.warning(
-                    "Sayfa görselleri atlandı (sayfa %s): %s",
-                    page_number,
-                    type(error).__name__,
-                )
-                continue
-
-            for resource_name, raw_image in page_images:
+        try:
+            for index, image_plan in enumerate(plan.images):
                 token.raise_if_cancelled()
-                object_id = self._object_id(
-                    raw_image=raw_image,
-                    page_number=page_number,
-                    resource_name=resource_name,
-                )
 
-                if object_id in processed_objects:
-                    continue
-
-                processed_objects.add(
-                    object_id
-                )
-
-                image_plan = plans_by_id.get(
-                    object_id
-                )
-
-                if image_plan is None:
-                    continue
-
-                if (
-                    image_plan.action
-                    == ImageCompressionAction.KEEP
-                ):
-                    outcome = _ImageOutcome.SKIPPED
-                else:
-                    outcome = self._optimize_image(
-                        object_id,
-                        raw_image,
-                        image_plan,
+                if progress is not None:
+                    progress(
+                        CompressionStage.COMPRESSING,
+                        _IMAGES_SHARE * index / plan.image_count,
                     )
 
-                outcomes[outcome] += 1
+                # pikepdf nesnelerine yalnızca bu iş parçacığından erişilir.
+                prepared = self._prepare_image(pdf, image_plan)
 
-                if outcome in (
-                    _ImageOutcome.CHANGED,
-                    _ImageOutcome.RESIZED,
+                if isinstance(prepared, _ImageOutcome):
+                    outcomes[prepared] += 1
+                    continue
+
+                raw_image, source, pixels = prepared
+
+                # Aynı anda açılan görsellerin toplam pikseli sınırlıdır.
+                while pending and (
+                    held + pixels > MAX_DECODED_PIXELS
+                    or len(pending) >= workers * 2
                 ):
-                    changed_ids.add(object_id)
+                    token.raise_if_cancelled()
+                    finish_oldest()
+
+                held += pixels
+                pending.append(
+                    (
+                        raw_image,
+                        pixels,
+                        executor.submit(
+                            self._image_optimizer.optimize,
+                            source,
+                            image_plan,
+                        ),
+                    )
+                )
+                del source, prepared
+
+            while pending:
+                token.raise_if_cancelled()
+                finish_oldest()
+        finally:
+            executor.shutdown(cancel_futures=True)
 
         return outcomes, changed_ids
 
-    def _optimize_image(
+    def _prepare_image(
         self,
-        object_id: str,
-        raw_image,
-        image_plan: ImageCompressionPlan,
-    ) -> _ImageOutcome:
+        pdf: pikepdf.Pdf,
+        plan: ImageCompressionPlan,
+    ) -> tuple | _ImageOutcome:
+        """(görsel, kodlayıcı girdisi, açılacak piksel) veya işlenmeden
+        belli olan sonuç."""
+        if plan.action == ImageCompressionAction.KEEP:
+            return _ImageOutcome.SKIPPED
+
         try:
-            source_bytes = (
-                raw_image.read_raw_bytes()
-            )
-            support = inspect_image(
-                raw_image,
-                source_bytes,
-            )
+            number, generation, _ = plan.object_id.split()
+            raw_image = pdf.get_object(int(number), int(generation))
 
             if (
-                support.unsupported_reason
-                == UnsupportedImageReason.UNREADABLE
+                not isinstance(raw_image, Stream)
+                or raw_image.get("/Subtype") != Name.Image
             ):
+                return _ImageOutcome.SKIPPED
+
+            support = (
+                inspect_soft_mask(raw_image)
+                if plan.target_quality is None
+                else inspect_image(raw_image)
+            )
+
+            if support.unsupported_reason == UnsupportedImageReason.UNREADABLE:
                 logger.warning(
                     "Görsel atlandı (object %s): %s",
-                    object_id,
+                    plan.object_id,
                     support.error_name,
                 )
                 return _ImageOutcome.SKIPPED
@@ -303,58 +315,65 @@ class PdfStructureCompressionEngine:
             if support.unsupported_reason is not None:
                 return _ImageOutcome.UNSUPPORTED
 
-            result = (
-                self._image_optimizer
-                .optimize_jpeg(
-                    source_bytes,
-                    image_plan,
-                )
+            pixels = decoded_pixels(
+                support.encoding,
+                (raw_image.Width, raw_image.Height),
+                (plan.target_width_px, plan.target_height_px),
             )
 
-            if not result.changed:
-                return _ImageOutcome.SKIPPED
-
-            size = (
-                result.output_width_px,
-                result.output_height_px,
-            )
-
-            if not is_safe_jpeg(
-                result.data,
-                support.components,
-                size,
-            ):
+            if pixels > MAX_DECODED_PIXELS:
                 logger.warning(
-                    "Görsel atlandı (object %s): "
-                    "yeniden kodlanan JPEG uyumsuz.",
-                    object_id,
+                    "Görsel atlandı (object %s): çok büyük.",
+                    plan.object_id,
                 )
                 return _ImageOutcome.SKIPPED
 
-        except (
-            pikepdf.PdfError,
-            OSError,
-            ValueError,
-            Image.DecompressionBombError,
-        ) as error:
-            logger.warning(
-                "Görsel atlandı (object %s): %s",
-                object_id,
-                type(error).__name__,
-            )
+            return raw_image, read_image_source(raw_image, support), pixels
+        except _IMAGE_ERRORS as error:
+            _log_skipped(plan.object_id, error)
             return _ImageOutcome.SKIPPED
 
-        raw_image.write(
-            result.data,
-            filter=Name.DCTDecode,
+    def _apply_result(
+        self,
+        raw_image,
+        get_result: Callable[[], ImageOptimizationResult],
+    ) -> _ImageOutcome:
+        try:
+            result = get_result()
+        except _IMAGE_ERRORS as error:
+            number, generation = raw_image.objgen
+            _log_skipped(f"{number} {generation} R", error)
+            return _ImageOutcome.SKIPPED
+
+        if not result.changed:
+            return _ImageOutcome.SKIPPED
+
+        color_space = base_color_space(raw_image)
+
+        if color_space != raw_image.ColorSpace:
+            # Palet çözüldü: örnekler artık taban renk uzayındadır.
+            raw_image.ColorSpace = color_space
+
+            if "/Decode" in raw_image:
+                del raw_image.Decode
+
+        if result.encoding == ImageEncoding.JPEG:
+            raw_image.write(result.data, filter=Name.DCTDecode)
+        else:
+            write_png_predicted(
+                raw_image,
+                result.data,
+                result.components,
+                result.width_px,
+            )
+
+        raw_image.Width = result.width_px
+        raw_image.Height = result.height_px
+        raw_image.BitsPerComponent = 8
+
+        return (
+            _ImageOutcome.RESIZED if result.resized else _ImageOutcome.CHANGED
         )
-
-        raw_image.Width, raw_image.Height = size
-
-        if result.resized:
-            return _ImageOutcome.RESIZED
-
-        return _ImageOutcome.CHANGED
 
     def _remove_candidate(
         self,
@@ -369,28 +388,6 @@ class PdfStructureCompressionEngine:
                 candidate,
                 type(error).__name__,
             )
-
-    def _object_id(
-        self,
-        raw_image,
-        page_number: int,
-        resource_name,
-    ) -> str:
-        objgen = tuple(
-            raw_image.objgen
-        )
-
-        if objgen != (0, 0):
-            return (
-                f"{objgen[0]} "
-                f"{objgen[1]} R"
-            )
-
-        return (
-            f"direct:"
-            f"{page_number}:"
-            f"{resource_name}"
-        )
 
     def _validate_paths(
         self,
@@ -416,3 +413,27 @@ class PdfStructureCompressionEngine:
             raise FileExistsError(
                 f"Çıktı dosyası zaten var: {candidate}"
             )
+
+
+def _log_skipped(object_id: str, error: Exception) -> None:
+    logger.warning(
+        "Görsel atlandı (object %s): %s",
+        object_id,
+        type(error).__name__,
+    )
+
+
+def _object_stream_mode(pdf: pikepdf.Pdf) -> pikepdf.ObjectStreamMode:
+    metadata = pdf.Root.get("/Metadata")
+
+    try:
+        packet = (
+            metadata.read_bytes() if isinstance(metadata, Stream) else b""
+        )
+    except pikepdf.PdfError:
+        packet = b""
+
+    if any(marker in packet for marker in _PDFA_1_MARKERS):
+        return pikepdf.ObjectStreamMode.disable
+
+    return pikepdf.ObjectStreamMode.generate

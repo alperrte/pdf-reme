@@ -73,14 +73,14 @@ Office → PDF conversion runs locally through the LibreOffice Runtime included 
 
 | Profile | Image resolution | Image quality |
 | --- | --- | --- |
-| Light | 200–300 DPI | 88 |
-| Balanced | 120–200 DPI | 78 |
-| Strong | 72–150 DPI | 60 |
+| Light | 150–220 DPI | 85 |
+| Balanced | 96–144 DPI | 72 |
+| Strong | 72–100 DPI | 52 |
 | Custom | 36–600 DPI | 10–100 |
 
 Compression limits:
 
-- Savings depend on the document. Only JPEG images that can be processed safely are downscaled; text-heavy or already compressed PDFs shrink little, or the original is kept.
+- Savings depend on the document. PDFs with photos and color scans shrink the most; text-heavy or already compressed PDFs shrink little, or the original is kept.
 - Digitally signed and password-protected PDFs are not compressed.
 - Not every document can reach a target size; in that case you get the smallest result and see how far over it is.
 

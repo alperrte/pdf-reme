@@ -14,10 +14,16 @@ class UnsupportedImageReason(str, Enum):
     UNREADABLE = "unreadable"
 
 
+class ImageEncoding(str, Enum):
+    JPEG = "jpeg"
+    JPX = "jpx"
+    # Kayıpsız veya sıkıştırılmamış ham örnekler.
+    SAMPLES = "samples"
+
+
 @dataclass(frozen=True)
 class PdfImageAnalysis:
     object_id: str
-    page_numbers: tuple[int, ...]
 
     width_px: int
     height_px: int
@@ -39,6 +45,21 @@ class PdfImageAnalysis:
 
     unsupported_reason: UnsupportedImageReason | None = None
     jpeg_quality: int | None = None
+    # Desteklenmeyen görselde None.
+    encoding: ImageEncoding | None = None
+    # Başka bir görselin saydamlığını taşıyan görsel.
+    is_soft_mask: bool = False
+    # Ham örneklerin tipik kalitede piksel başına biti; ölçülmediyse None.
+    sample_bits_per_pixel: float | None = None
+
+    @property
+    def bits_per_pixel(self) -> float:
+        """Akışın piksel başına biti."""
+        return (
+            self.stream_size_bytes
+            * 8
+            / max(1, self.width_px * self.height_px)
+        )
 
 
 @dataclass(frozen=True)
@@ -60,6 +81,8 @@ class PdfAnalysisResult:
     unreferenced_bytes: int = 0
     # Flate akışlarında örneklemeyle beklenen kayıpsız kazanç.
     flate_saving_bytes: int = 0
+    # Birebir aynısı bulunduğu için atılacak, görsel olmayan stream'ler.
+    duplicate_bytes: int = 0
 
     @property
     def image_count(self) -> int:

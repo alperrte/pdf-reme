@@ -157,7 +157,7 @@ page = new_page()
 
 # --- ayarlardaki varsayılan profil; hazır değerler dolu ama kilitli ---
 assert page._level() == "light"
-assert values(page) == ("200", "300", "88") and editable(page) == {False}
+assert values(page) == ("150", "220", "85") and editable(page) == {False}
 source = image_pdf("kaynak.pdf")
 page._add_paths([source])
 wait_analysis(page)
@@ -165,17 +165,17 @@ assert page._compress_button.isEnabled()
 assert shown(page, page._level_warning) == ""
 
 pick(page, "strong")
-assert values(page) == ("72", "150", "60")
+assert values(page) == ("72", "100", "52")
 assert shown(page, page._level_warning) == translation("compress.strong_warning")
 
 # --- Özel son profilin değerleriyle başlar ve sonradan korunur ---
 pick(page, "custom")
-assert values(page) == ("72", "150", "60") and editable(page) == {True}
+assert values(page) == ("72", "100", "52") and editable(page) == {True}
 type_into(page._min_dpi_input, "90")
 type_into(page._max_dpi_input, "180")
 type_into(page._quality_input, "55")
 pick(page, "balanced")
-assert values(page) == ("120", "200", "78") and editable(page) == {False}
+assert values(page) == ("96", "144", "72") and editable(page) == {False}
 pick(page, "custom")
 assert values(page) == ("90", "180", "55")
 assert page._compress_options() == PdfCompressionOptions(
@@ -326,7 +326,7 @@ assert page._scroll.horizontalScrollBar().maximum() == 0
 # --- ayar değişikliği ve temizleme varsayılana döner ---
 QSettings().setValue("defaults/compress_level", "strong")
 page.apply_defaults()
-assert page._level() == "strong" and values(page) == ("72", "150", "60")
+assert page._level() == "strong" and values(page) == ("72", "100", "52")
 page.clear_files()
 assert not page._target_check.isChecked() and page._target_input.text() == ""
 assert page._name_input.text() == ""

@@ -40,7 +40,13 @@ from pdf_reme.application.compression.target_optimizer import (
     options_at,
 )
 
-BALANCED = get_preset_options(CompressionProfile.BALANCED)
+# Arama, hazır profil değerlerinden bağımsız sınanır.
+BALANCED = PdfCompressionOptions(
+    profile=CompressionProfile.BALANCED,
+    min_dpi=120,
+    max_dpi=200,
+    image_quality=78,
+)
 ORIGINAL = 20_000
 
 

@@ -486,6 +486,75 @@
         "quartz"
       ],
       "expected": "compress"
+    },
+    {
+      "id": "usgs-fs1996157",
+      "url": "https://pubs.usgs.gov/fs/1996/0157/report.pdf",
+      "sha256": "aa13d8aaab19421482fe9604199611f7f4487785b7a4dad9afabffa0866c5f44",
+      "size_bytes": 3624501,
+      "pages": 8,
+      "producer": "SAFER Create 3.000",
+      "license": "US-Government-public-domain",
+      "features": [
+        "scan",
+        "jpx"
+      ],
+      "expected": "compress"
+    },
+    {
+      "id": "usgs-fs2002152",
+      "url": "https://pubs.usgs.gov/fs/2002/0152/report.pdf",
+      "sha256": "31aa10f75f85f390c2924494b03eb8d0d38ad25fdfbe2e816e30da6f01953d45",
+      "size_bytes": 4669089,
+      "pages": 8,
+      "producer": "SAFER Create 3.000",
+      "license": "US-Government-public-domain",
+      "features": [
+        "scan",
+        "icc-rgb"
+      ],
+      "expected": "compress"
+    },
+    {
+      "id": "usgs-fs20063056",
+      "url": "https://pubs.usgs.gov/fs/2006/3056/fs2006-3056.pdf",
+      "sha256": "66deed256e89004b1697aedc62274a7f23e67e501351ae64082d310d2755eeec",
+      "size_bytes": 3031157,
+      "pages": 3,
+      "producer": "Adobe PDF Library 6.0",
+      "license": "US-Government-public-domain",
+      "features": [
+        "cmyk"
+      ],
+      "expected": "compress"
+    },
+    {
+      "id": "usgs-fs2000028",
+      "url": "https://pubs.usgs.gov/fs/0028-00/report.pdf",
+      "sha256": "2844213229d1e8f9862b3a887a5e92c8004fca1b45b29213a712ccd3c1699f11",
+      "size_bytes": 2035193,
+      "pages": 4,
+      "producer": "Adobe PDF Library 2.0",
+      "license": "US-Government-public-domain",
+      "features": [
+        "rgb",
+        "flate"
+      ],
+      "expected": "compress"
+    },
+    {
+      "id": "usgs-fs20083073",
+      "url": "https://pubs.usgs.gov/fs/2008/3073/pdf/FS08-3073_508.pdf",
+      "sha256": "7d8ad6b040241bc998ce4d949c57acb21d3db993c3e3288d677c8bf3ec4edb8e",
+      "size_bytes": 6317589,
+      "pages": 4,
+      "producer": "Adobe PDF Library 8.0",
+      "license": "US-Government-public-domain",
+      "features": [
+        "cmyk",
+        "flate"
+      ],
+      "expected": "compress"
     }
   ]
 }

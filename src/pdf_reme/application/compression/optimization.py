@@ -1,40 +1,38 @@
 from dataclasses import dataclass
 
+from pdf_reme.application.pdf_analysis import ImageEncoding
+
+
+@dataclass(frozen=True)
+class ImageSource:
+    """Kodlayıcının pikepdf nesnesine dokunmadan işleyebileceği görsel."""
+
+    encoding: ImageEncoding
+    components: int
+
+    width_px: int
+    height_px: int
+
+    # SAMPLES'ta açılmış örnekler, diğerlerinde dosyadaki JPEG/JPX verisi.
+    data: bytes
+    # Görselin PDF içinde kapladığı yer.
+    stream_size_bytes: int
+
+    # Indexed görselde taban renk uzayındaki renkler.
+    palette: bytes | None = None
+
 
 @dataclass(frozen=True)
 class ImageOptimizationResult:
-    data: bytes
+    """`changed` False ise kaynak görsel olduğu gibi kalmalıdır."""
 
-    original_size_bytes: int
-    optimized_size_bytes: int
+    changed: bool = False
 
-    original_width_px: int
-    original_height_px: int
+    # JPEG veya SAMPLES (PNG predictor'lı Flate).
+    encoding: ImageEncoding | None = None
+    data: bytes = b""
+    components: int = 0
 
-    output_width_px: int
-    output_height_px: int
-
-    changed: bool
-    resized: bool
-
-    @property
-    def saved_bytes(self) -> int:
-        return max(
-            0,
-            self.original_size_bytes
-            - self.optimized_size_bytes,
-        )
-
-    @property
-    def savings_percent(self) -> float:
-        if self.original_size_bytes <= 0:
-            return 0.0
-
-        return round(
-            (
-                self.saved_bytes
-                / self.original_size_bytes
-            )
-            * 100,
-            2,
-        )
+    width_px: int = 0
+    height_px: int = 0
+    resized: bool = False

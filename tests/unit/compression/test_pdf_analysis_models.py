@@ -9,7 +9,6 @@ from pdf_reme.application.pdf_analysis import (
 def test_pdf_image_analysis_stores_image_metadata():
     image = PdfImageAnalysis(
         object_id="12 0 R",
-        page_numbers=(1, 3),
         width_px=3000,
         height_px=2000,
         stream_size_bytes=2_500_000,
@@ -26,7 +25,6 @@ def test_pdf_image_analysis_stores_image_metadata():
     )
 
     assert image.object_id == "12 0 R"
-    assert image.page_numbers == (1, 3)
     assert image.width_px == 3000
     assert image.height_px == 2000
     assert image.stream_size_bytes == 2_500_000
@@ -37,7 +35,6 @@ def test_pdf_image_analysis_stores_image_metadata():
 def test_pdf_analysis_calculates_summary_values():
     first = PdfImageAnalysis(
         object_id="10 0 R",
-        page_numbers=(1,),
         width_px=1000,
         height_px=800,
         stream_size_bytes=500_000,
@@ -51,7 +48,6 @@ def test_pdf_analysis_calculates_summary_values():
 
     second = PdfImageAnalysis(
         object_id="11 0 R",
-        page_numbers=(2,),
         width_px=2000,
         height_px=1600,
         stream_size_bytes=1_500_000,

@@ -7,15 +7,22 @@ from pdf_reme.application.compression.plan import (
     PdfCompressionPlan,
 )
 from pdf_reme.application.pdf_analysis import (
+    ImageEncoding,
     PdfAnalysisResult,
     PdfImageAnalysis,
 )
 
 
 class AdaptiveCompressionPlanner:
+    # Sınırı çok az aşan görseli yeniden örneklemek, kazandırdığından
+    # çok bulanıklaştırır.
+    DPI_TOLERANCE = 1.05
     # Daha düşük bir farkta yeniden kodlama, kazancına
     # değmeyen bir kalite kaybı olur.
-    RECOMPRESS_QUALITY_MARGIN = 10
+    RECOMPRESS_QUALITY_MARGIN = 3
+    # Bundan sıkı JPEG 2000 görsel JPEG'e çevrilince küçülmez.
+    MIN_JPX_BITS_PER_PIXEL = 0.5
+    MIN_SAMPLES_STREAM_BYTES = 1024
 
     def create_plan(
         self,
@@ -39,12 +46,6 @@ class AdaptiveCompressionPlanner:
         image: PdfImageAnalysis,
         options: PdfCompressionOptions,
     ) -> ImageCompressionPlan:
-        if self._is_unsafe(image):
-            return self._keep(
-                image=image,
-                reason="unsafe_mask_or_transparency",
-            )
-
         if image.unsupported_reason is not None:
             return self._keep(
                 image=image,
@@ -66,32 +67,33 @@ class AdaptiveCompressionPlanner:
             image
         )
 
-        if source_dpi is None:
-            return self._keep(
+        if (
+            source_dpi is not None
+            and source_dpi > options.max_dpi * self.DPI_TOLERANCE
+            and self._would_shrink(image, source_dpi, options)
+        ):
+            return self._downsample(
                 image=image,
-                reason="effective_dpi_unknown",
-            )
-
-        # Yuvarlamayla boyutu değişmeyen küçültme, her çalıştırmada
-        # aynı görseli yeniden kodlardı.
-        if not self._would_shrink(image, source_dpi, options):
-            if self._has_excess_quality(image, options):
-                return self._recompress(
-                    image=image,
-                    source_dpi=source_dpi,
-                    options=options,
-                )
-
-            return self._keep(
-                image=image,
-                reason="already_within_dpi_limit",
                 source_dpi=source_dpi,
+                options=options,
             )
 
-        return self._downsample(
+        # DPI bilinmese de aynı piksel boyutunda kodlanabilir.
+        if self._is_worth_recompressing(image, options):
+            return self._recompress(
+                image=image,
+                source_dpi=source_dpi,
+                options=options,
+            )
+
+        return self._keep(
             image=image,
+            reason=(
+                "effective_dpi_unknown"
+                if source_dpi is None
+                else "already_within_dpi_limit"
+            ),
             source_dpi=source_dpi,
-            options=options,
         )
 
     def _would_shrink(
@@ -155,27 +157,47 @@ class AdaptiveCompressionPlanner:
             source_dpi=source_dpi,
             target_dpi=target_dpi,
             target_quality=(
-                options.image_quality
+                None
+                if image.is_soft_mask
+                else options.image_quality
             ),
             reason="effective_dpi_above_maximum",
         )
 
-    def _has_excess_quality(
+    def _is_worth_recompressing(
         self,
         image: PdfImageAnalysis,
         options: PdfCompressionOptions,
     ) -> bool:
+        # Saydamlık maskesi yalnızca kayıpsız kodlanır; aynı boyutta
+        # bunu akış optimizer'ı yapar.
+        if image.is_soft_mask:
+            return False
+
+        if image.encoding == ImageEncoding.JPEG:
+            return (
+                image.jpeg_quality is not None
+                and image.jpeg_quality
+                >= options.image_quality
+                + self.RECOMPRESS_QUALITY_MARGIN
+            )
+
+        if image.encoding == ImageEncoding.JPX:
+            return (
+                image.bits_per_pixel
+                >= self.MIN_JPX_BITS_PER_PIXEL
+            )
+
         return (
-            image.jpeg_quality is not None
-            and image.jpeg_quality
-            >= options.image_quality
-            + self.RECOMPRESS_QUALITY_MARGIN
+            image.encoding == ImageEncoding.SAMPLES
+            and image.stream_size_bytes
+            >= self.MIN_SAMPLES_STREAM_BYTES
         )
 
     def _recompress(
         self,
         image: PdfImageAnalysis,
-        source_dpi: float,
+        source_dpi: float | None,
         options: PdfCompressionOptions,
     ) -> ImageCompressionPlan:
         return ImageCompressionPlan(
@@ -236,13 +258,3 @@ class AdaptiveCompressionPlanner:
         # bir eksen zaten düşük DPI ise uniform resize
         # o ekseni gereğinden fazla düşürmemeli.
         return min(values)
-
-    def _is_unsafe(
-        self,
-        image: PdfImageAnalysis,
-    ) -> bool:
-        return (
-            image.has_smask
-            or image.has_mask
-            or image.is_image_mask
-        )

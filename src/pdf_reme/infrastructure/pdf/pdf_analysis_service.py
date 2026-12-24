@@ -1,5 +1,4 @@
 import logging
-import math
 from pathlib import Path
 
 import pikepdf
@@ -12,11 +11,28 @@ from pdf_reme.application.compression.progress import (
     StepCallback,
 )
 from pdf_reme.application.pdf_analysis import (
+    ImageEncoding,
     PdfAnalysisResult,
     PdfImageAnalysis,
+    UnsupportedImageReason,
+)
+from pdf_reme.infrastructure.pdf.pdf_image_optimizer import (
+    sample_bits_per_pixel,
 )
 from pdf_reme.infrastructure.pdf.pdf_image_support import (
+    ImageSupport,
     inspect_image,
+    inspect_soft_mask,
+    read_image_source,
+)
+from pdf_reme.infrastructure.pdf.pdf_image_usage import (
+    PDF_OBJECT_ERRORS,
+    ObjectId,
+    PdfImageUsage,
+)
+from pdf_reme.infrastructure.pdf.pdf_stream_deduplicator import (
+    find_duplicates,
+    is_shareable,
 )
 from pdf_reme.infrastructure.pdf.pdf_stream_optimizer import (
     estimate_saving,
@@ -25,34 +41,48 @@ from pdf_reme.infrastructure.pdf.pdf_stream_optimizer import (
 
 logger = logging.getLogger(__name__)
 
+# Analizin sayfa ve görsel adımlarının bittiği oranlar.
+_PAGES_SHARE = 0.5
+_IMAGES_DONE_SHARE = 0.8
+# Ham görseller tahmin için açılır; küçükler sonucu değiştirmez.
+_SAMPLED_BYTES_BUDGET = 256 * 1024 * 1024
+_MIN_SAMPLED_STREAM_BYTES = 10 * 1024
+
+
+class _SampleBudget:
+    """Bir analizde açılabilecek toplam ham görsel verisi."""
+
+    def __init__(self) -> None:
+        self._left = _SAMPLED_BYTES_BUDGET
+
+    def measure(self, raw_image, support: ImageSupport) -> float | None:
+        if support.encoding != ImageEncoding.SAMPLES:
+            return None
+
+        size = raw_image.Width * raw_image.Height * support.components
+
+        if (
+            size > self._left
+            or int(raw_image.get("/Length", 0)) < _MIN_SAMPLED_STREAM_BYTES
+        ):
+            return None
+
+        self._left -= size
+
+        try:
+            return sample_bits_per_pixel(read_image_source(raw_image, support))
+        except (*PDF_OBJECT_ERRORS, OSError) as error:
+            logger.warning("Görsel örneklenemedi: %s", type(error).__name__)
+            return None
+
+
+def _object_key(object_id: str) -> ObjectId:
+    number, generation, _ = object_id.split()
+
+    return int(number), int(generation)
+
 
 class PdfAnalysisService:
-    _TEXT_OPERATORS = frozenset(
-        {
-            "Tj",
-            "TJ",
-            "'",
-            '"',
-        }
-    )
-
-    _VECTOR_OPERATORS = frozenset(
-        {
-            "S",
-            "s",
-            "f",
-            "F",
-            "f*",
-            "B",
-            "B*",
-            "b",
-            "b*",
-            "sh",
-        }
-    )
-
-    _TILING_PATTERN = 1
-
     _UNCOMPRESSED_FILTERS = frozenset(
         {
             "/LZWDecode",
@@ -64,15 +94,6 @@ class PdfAnalysisService:
 
     # Kayıtta yeniden üretilen nesne ve xref kapsayıcıları.
     _CONTAINER_STREAM_TYPES = frozenset({"/ObjStm", "/XRef"})
-
-    # Bozuk PDF nesnelerinden beklenen hatalar. PDF adları UTF-8
-    # olmayabilir; UnicodeDecodeError bir ValueError'dur.
-    _PDF_OBJECT_ERRORS = (
-        pikepdf.PdfError,
-        AttributeError,
-        TypeError,
-        ValueError,
-    )
 
     def analyze(
         self,
@@ -106,102 +127,29 @@ class PdfAnalysisService:
         token: CancellationToken,
         progress: StepCallback | None,
     ) -> PdfAnalysisResult:
-        images: dict[str, dict] = {}
-
+        usage = PdfImageUsage(pdf)
         text_page_count = 0
         vector_page_count = 0
-        all_pages_readable = True
-        # Sayfalar iki kez gezilir; her ziyaret bir adımdır.
-        step_count = 2 * len(pdf.pages)
 
-        for page_number, page in enumerate(
-            pdf.pages,
-            start=1,
-        ):
+        for index, page in enumerate(pdf.pages):
             token.raise_if_cancelled()
 
             if progress is not None:
                 progress(
                     CompressionStage.ANALYZING,
-                    (page_number - 1) / step_count,
+                    _PAGES_SHARE * index / len(pdf.pages),
                 )
 
-            has_text, has_vector = (
-                self._analyze_page_content(
-                    page,
-                    page_number,
-                )
-            )
-
-            if has_text:
-                text_page_count += 1
-
-            if has_vector:
-                vector_page_count += 1
-
-            if not self._collect_page_images(
-                page=page,
-                page_number=page_number,
-                images=images,
-            ):
-                all_pages_readable = False
-
-        unmeasurable_ids: set[str] = set()
-
-        # Kullanım, tüm görseller toplandıktan sonra ölçülür; aksi halde
-        # sonraki sayfada keşfedilen görselin önceki kullanımı kaçar.
-        for page_number, page in enumerate(
-            pdf.pages,
-            start=1,
-        ):
-            token.raise_if_cancelled()
-
-            if progress is not None:
-                progress(
-                    CompressionStage.ANALYZING,
-                    0.5 + (page_number - 1) / step_count,
-                )
-
-            if not self._collect_page_image_usage(
-                pdf=pdf,
-                page=page,
-                page_number=page_number,
-                images=images,
-            ):
-                all_pages_readable = False
-
-            try:
-                unmeasurable_ids |= (
-                    self._find_unmeasurable_image_ids(
-                        page,
-                        page_number,
-                    )
-                )
-            except self._PDF_OBJECT_ERRORS as error:
-                self._log_read_error(
-                    f"sayfa {page_number}, iç içe kaynaklar",
-                    error,
-                )
-                all_pages_readable = False
-
-        # Okunamayan sayfa hangi görselleri kullandığını gizler.
-        if not all_pages_readable:
-            unmeasurable_ids = set(images)
-
-        # Görüntülenme boyutu bilinmeyen görseli planner KEEP yapar.
-        for object_id in unmeasurable_ids & images.keys():
-            images[object_id]["max_display_width_points"] = None
-            images[object_id]["max_display_height_points"] = None
-
-        analyzed_images = tuple(
-            self._build_image_analysis(
-                object_id,
-                metadata,
-            )
-            for object_id, metadata in images.items()
-        )
+            has_text, has_vector = usage.add_page(page)
+            text_page_count += has_text
+            vector_page_count += has_vector
 
         file_size = source_path.stat().st_size
+        referenced = self._referenced_objects(pdf, token)
+        images = self._analyze_images(pdf, usage, referenced, token)
+
+        if progress is not None:
+            progress(CompressionStage.ANALYZING, _IMAGES_DONE_SHARE)
 
         return PdfAnalysisResult(
             source_path=source_path,
@@ -209,227 +157,164 @@ class PdfAnalysisService:
             **self._measure_streams(
                 pdf,
                 file_size,
+                referenced,
+                # Ölçülen görselin kazancı görsel tahminine yazılır.
+                {
+                    _object_key(image.object_id)
+                    for image in images
+                    if image.sample_bits_per_pixel is not None
+                },
                 token,
             ),
             page_count=len(pdf.pages),
-            images=analyzed_images,
+            images=images,
             text_page_count=text_page_count,
             vector_page_count=vector_page_count,
         )
 
-    def _collect_page_images(
+    def _analyze_images(
         self,
-        page,
-        page_number: int,
-        images: dict[str, dict],
-    ) -> bool:
-        try:
-            # get_images() sözlüğü tembeldir; hata dolaşırken çıkar.
-            page_images = list(page.get_images().items())
-        except self._PDF_OBJECT_ERRORS as error:
-            self._log_read_error(
-                f"sayfa {page_number}, görsel listesi",
-                error,
-            )
-            return False
+        pdf,
+        usage: PdfImageUsage,
+        referenced: set[ObjectId] | None,
+        token: CancellationToken,
+    ) -> tuple[PdfImageAnalysis, ...]:
+        raw_images = {}
+        mask_parents: dict[ObjectId, list[ObjectId]] = {}
 
-        for resource_name, raw_image in page_images:
-            object_id = self._object_id(
-                raw_image=raw_image,
-                page_number=page_number,
-                resource_name=resource_name,
-            )
+        for item in pdf.objects:
+            token.raise_if_cancelled()
 
-            if object_id not in images:
-                context = (
-                    f"sayfa {page_number}, object {object_id}"
-                )
-                data = self._read_stream(
+            try:
+                if (
+                    not isinstance(item, pikepdf.Stream)
+                    or item.get("/Subtype") != pikepdf.Name.Image
+                    or referenced is not None
+                    and item.objgen not in referenced
+                ):
+                    continue
+
+                raw_images[item.objgen] = item
+                mask = item.get("/SMask")
+
+                if isinstance(mask, pikepdf.Stream):
+                    mask_parents.setdefault(mask.objgen, []).append(
+                        item.objgen
+                    )
+            except PDF_OBJECT_ERRORS as error:
+                self._log_read_error("görsel listesi", error)
+
+        budget = _SampleBudget()
+        images = []
+
+        for image_id, raw_image in raw_images.items():
+            token.raise_if_cancelled()
+            parents = mask_parents.get(image_id)
+
+            if parents is None:
+                size = usage.display_size(image_id)
+            else:
+                size = self._mask_display_size(parents, usage)
+
+            images.append(
+                self._analyze_image(
                     raw_image,
-                    context,
+                    size,
+                    parents is not None,
+                    # Maske ayrıca kendi başına da çizilebilir.
+                    parents is not None
+                    and usage.display_size(image_id) is not None,
+                    budget,
                 )
-                support = inspect_image(
-                    raw_image,
-                    data,
-                )
-                images[object_id] = {
-                    "page_numbers": set(),
-                    "width_px": self._safe_int(
-                        raw_image.get("/Width"),
-                        context,
-                    ),
-                    "height_px": self._safe_int(
-                        raw_image.get("/Height"),
-                        context,
-                    ),
-                    "stream_size_bytes": len(data or b""),
-                    "unsupported_reason": (
-                        support.unsupported_reason
-                    ),
-                    "jpeg_quality": support.jpeg_quality,
-                    "filters": self._filters(
-                        raw_image.get("/Filter"),
-                        context,
-                    ),
-                    "color_space": self._string_or_none(
-                        raw_image.get("/ColorSpace"),
-                        context,
-                    ),
-                    "bits_per_component": self._safe_int(
-                        raw_image.get(
-                            "/BitsPerComponent"
-                        ),
-                        context,
-                    ),
-                    "has_smask": (
-                        "/SMask" in raw_image
-                    ),
-                    "has_mask": (
-                        "/Mask" in raw_image
-                    ),
-                    "is_image_mask": bool(
-                        raw_image.get(
-                            "/ImageMask",
-                            False,
-                        )
-                    ),
-                    "max_display_width_points": None,
-                    "max_display_height_points": None,
-                }
-
-            images[object_id]["page_numbers"].add(
-                page_number
             )
 
-        return True
+        return tuple(images)
 
-    def _build_image_analysis(
-
+    def _mask_display_size(
         self,
-        object_id: str,
-        metadata: dict,
+        parents: list[ObjectId],
+        usage: PdfImageUsage,
+    ) -> tuple[float, float] | None:
+        """Maske, ait olduğu görselle aynı alana çizilir."""
+        sizes = [usage.display_size(parent) for parent in parents]
+
+        if None in sizes:
+            return None
+
+        return max(size[0] for size in sizes), max(size[1] for size in sizes)
+
+    def _analyze_image(
+        self,
+        raw_image,
+        display_size: tuple[float, float] | None,
+        is_soft_mask: bool,
+        is_shared_mask: bool,
+        budget: "_SampleBudget",
     ) -> PdfImageAnalysis:
-        max_display_width = metadata[
-            "max_display_width_points"
-        ]
+        number, generation = raw_image.objgen
+        object_id = f"{number} {generation} R"
+        context = f"object {object_id}"
+        support = (
+            inspect_soft_mask(raw_image)
+            if is_soft_mask
+            else inspect_image(raw_image)
+        )
+        reason = support.unsupported_reason
 
-        max_display_height = metadata[
-            "max_display_height_points"
-        ]
+        if is_shared_mask and reason is None:
+            reason = UnsupportedImageReason.MASK
 
-        width_px = metadata["width_px"] or 0
-        height_px = metadata["height_px"] or 0
+        width_px = self._safe_int(raw_image.get("/Width"), context) or 0
+        height_px = self._safe_int(raw_image.get("/Height"), context) or 0
+        width, height = display_size or (None, None)
+
         return PdfImageAnalysis(
             object_id=object_id,
-            page_numbers=tuple(
-                sorted(metadata["page_numbers"])
-            ),
             width_px=width_px,
             height_px=height_px,
-            stream_size_bytes=(
-                metadata["stream_size_bytes"]
+            stream_size_bytes=max(
+                0, self._safe_int(raw_image.get("/Length"), context) or 0
             ),
-            filters=metadata["filters"],
-            color_space=metadata["color_space"],
-            bits_per_component=(
-                metadata["bits_per_component"]
+            filters=self._filters(raw_image.get("/Filter"), context),
+            color_space=self._string_or_none(
+                raw_image.get("/ColorSpace"),
+                context,
             ),
-            has_smask=metadata["has_smask"],
-            has_mask=metadata["has_mask"],
-            is_image_mask=metadata["is_image_mask"],
-            unsupported_reason=metadata["unsupported_reason"],
-            jpeg_quality=metadata["jpeg_quality"],
-            max_display_width_points=(
-                max_display_width
+            bits_per_component=self._safe_int(
+                raw_image.get("/BitsPerComponent"),
+                context,
             ),
-            max_display_height_points=(
-                max_display_height
-            ),
-            effective_dpi_x=self._effective_dpi(
-                width_px,
-                max_display_width,
-            ),
-            effective_dpi_y=self._effective_dpi(
-                height_px,
-                max_display_height,
+            has_smask="/SMask" in raw_image,
+            has_mask="/Mask" in raw_image,
+            is_image_mask=bool(raw_image.get("/ImageMask", False)),
+            max_display_width_points=width,
+            max_display_height_points=height,
+            effective_dpi_x=self._effective_dpi(width_px, width),
+            effective_dpi_y=self._effective_dpi(height_px, height),
+            unsupported_reason=reason,
+            jpeg_quality=support.jpeg_quality,
+            encoding=support.encoding if reason is None else None,
+            is_soft_mask=is_soft_mask,
+            sample_bits_per_pixel=(
+                budget.measure(raw_image, support)
+                if reason is None and not is_soft_mask
+                else None
             ),
         )
-
-    def _analyze_page_content(
-        self,
-        page,
-        page_number: int,
-    ) -> tuple[bool, bool]:
-        has_text = False
-        has_vector = False
-
-        try:
-            instructions = (
-                pikepdf.parse_content_stream(page)
-            )
-
-            for _operands, operator in instructions:
-                operation = str(operator)
-
-                if operation in self._TEXT_OPERATORS:
-                    has_text = True
-
-                if operation in self._VECTOR_OPERATORS:
-                    has_vector = True
-
-                if has_text and has_vector:
-                    break
-
-        except self._PDF_OBJECT_ERRORS as error:
-            self._log_read_error(
-                f"sayfa {page_number}, metin/vektör taraması",
-                error,
-            )
-
-        return has_text, has_vector
-
-    def _object_id(
-        self,
-        raw_image,
-        page_number: int,
-        resource_name,
-    ) -> str:
-        objgen = tuple(raw_image.objgen)
-
-        if objgen != (0, 0):
-            return f"{objgen[0]} {objgen[1]} R"
-
-        return (
-            f"direct:"
-            f"{page_number}:"
-            f"{resource_name}"
-        )
-
-    def _read_stream(
-        self,
-        raw_image,
-        context: str,
-    ) -> bytes | None:
-        try:
-            return raw_image.read_raw_bytes()
-        except self._PDF_OBJECT_ERRORS as error:
-            self._log_read_error(
-                f"{context}, stream verisi",
-                error,
-            )
-            return None
 
     def _measure_streams(
         self,
         pdf,
         file_size: int,
+        referenced: set[ObjectId] | None,
+        measured_images: set[ObjectId],
         token: CancellationToken,
     ) -> dict[str, int]:
-        """Tahmin için stream dışı, sıkıştırılabilir ve başvurusuz
+        """Tahmin için stream dışı, sıkıştırılabilir, başvurusuz ve kopya
         bayt toplamları ile beklenen Flate kazancı."""
-        referenced = self._referenced_objects(pdf, token)
         total = compressible = unreferenced = 0
         flate_streams = []
+        shareable = []
 
         for item in pdf.objects:
             token.raise_if_cancelled()
@@ -450,18 +335,40 @@ class PdfAnalysisService:
                     and item.objgen not in referenced
                 ):
                     unreferenced += length
-                elif is_recompressible(item):
+                    continue
+
+                if item.get("/Subtype") != pikepdf.Name.Image:
+                    if is_shareable(item):
+                        shareable.append(item)
+                elif item.objgen in measured_images:
+                    continue
+
+                if is_recompressible(item):
                     flate_streams.append(item)
                 elif self._is_compressible(item, kind):
                     compressible += length
-            except self._PDF_OBJECT_ERRORS as error:
+            except PDF_OBJECT_ERRORS as error:
                 self._log_read_error("stream bilgisi", error)
+
+        duplicates = find_duplicates(shareable, token)
 
         return {
             "structure_bytes": max(0, file_size - total),
             "compressible_bytes": compressible,
             "unreferenced_bytes": unreferenced,
-            "flate_saving_bytes": estimate_saving(flate_streams, token),
+            "flate_saving_bytes": estimate_saving(
+                [
+                    stream
+                    for stream in flate_streams
+                    if stream.objgen not in duplicates
+                ],
+                token,
+            ),
+            "duplicate_bytes": sum(
+                int(stream.Length)
+                for stream in shareable
+                if stream.objgen in duplicates
+            ),
         }
 
     def _is_compressible(
@@ -489,10 +396,10 @@ class PdfAnalysisService:
         self,
         pdf,
         token: CancellationToken,
-    ) -> set[tuple[int, int]] | None:
+    ) -> set[ObjectId] | None:
         """Trailer'dan erişilen dolaylı nesneler. Okunamayan nesne
         varsa hiçbir şey başvurusuz sayılamaz; None döner."""
-        referenced: set[tuple[int, int]] = set()
+        referenced: set[ObjectId] = set()
         pending = [pdf.trailer]
 
         try:
@@ -521,7 +428,7 @@ class PdfAnalysisService:
                     for child in children
                     if isinstance(child, pikepdf.Object)
                 )
-        except self._PDF_OBJECT_ERRORS as error:
+        except PDF_OBJECT_ERRORS as error:
             self._log_read_error("nesne başvuruları", error)
             return None
 
@@ -546,7 +453,7 @@ class PdfAnalysisService:
                 str(item)
                 for item in items
             )
-        except self._PDF_OBJECT_ERRORS as error:
+        except PDF_OBJECT_ERRORS as error:
             self._log_read_error(
                 f"{context}, filtre adı",
                 error,
@@ -580,7 +487,7 @@ class PdfAnalysisService:
 
         try:
             return str(value)
-        except self._PDF_OBJECT_ERRORS as error:
+        except PDF_OBJECT_ERRORS as error:
             self._log_read_error(
                 f"{context}, renk uzayı",
                 error,
@@ -617,311 +524,6 @@ class PdfAnalysisService:
             raise ValueError(
                 "Yalnızca PDF dosyaları analiz edilebilir."
             )
-
-    def _collect_page_image_usage(
-        self,
-        pdf,
-        page,
-        page_number: int,
-        images: dict[str, dict],
-    ) -> bool:
-        """Sayfa güvenle okunamadıysa False döner."""
-        try:
-            xobjects = page.resources.get(
-                "/XObject",
-                {},
-            )
-
-            # qpdf bozuk içeriği hata vermeden kırpar;
-            # tek iz ayrıştırma sırasında oluşan uyarılardır.
-            pdf.get_warnings()
-
-            instructions = (
-                pikepdf.parse_content_stream(page)
-            )
-
-            if pdf.get_warnings():
-                return False
-        except self._PDF_OBJECT_ERRORS as error:
-            self._log_read_error(
-                f"sayfa {page_number}, içerik akışı",
-                error,
-            )
-            return False
-
-        readable = True
-
-        ctm = (
-            1.0,
-            0.0,
-            0.0,
-            1.0,
-            0.0,
-            0.0,
-        )
-
-        stack = []
-
-        for operands, operator in instructions:
-            try:
-                operation = str(operator)
-            except self._PDF_OBJECT_ERRORS as error:
-                self._log_read_error(
-                    f"sayfa {page_number}, içerik işleci",
-                    error,
-                )
-                return False
-
-            if operation == "q":
-                stack.append(ctm)
-                continue
-
-            if operation == "Q":
-                if stack:
-                    ctm = stack.pop()
-
-                continue
-
-            if operation == "cm":
-                if len(operands) < 6:
-                    readable = False
-                    continue
-
-                try:
-                    matrix = tuple(
-                        float(value)
-                        for value in operands[:6]
-                    )
-                except (TypeError, ValueError) as error:
-                    self._log_read_error(
-                        f"sayfa {page_number}, dönüşüm matrisi",
-                        error,
-                    )
-                    readable = False
-                    continue
-
-                ctm = self._multiply_matrices(
-                    ctm,
-                    matrix,
-                )
-
-                continue
-
-            if operation != "Do":
-                continue
-
-            if not operands:
-                continue
-
-            try:
-                resource_name = str(
-                    operands[0]
-                )
-
-                raw_xobject = xobjects.get(
-                    resource_name
-                )
-
-                if raw_xobject is None:
-                    continue
-
-                if (
-                    raw_xobject.get("/Subtype")
-                    != pikepdf.Name.Image
-                ):
-                    continue
-
-            except self._PDF_OBJECT_ERRORS as error:
-                self._log_read_error(
-                    f"sayfa {page_number}, görsel çizimi",
-                    error,
-                )
-                readable = False
-                continue
-
-            object_id = self._object_id(
-                raw_image=raw_xobject,
-                page_number=page_number,
-                resource_name=resource_name,
-            )
-
-            metadata = images.get(
-                object_id
-            )
-
-            if metadata is None:
-                continue
-
-            display_width = math.hypot(
-                ctm[0],
-                ctm[1],
-            )
-
-            display_height = math.hypot(
-                ctm[2],
-                ctm[3],
-            )
-
-            if display_width > 0:
-                current_width = metadata[
-                    "max_display_width_points"
-                ]
-
-                if (
-                    current_width is None
-                    or display_width > current_width
-                ):
-                    metadata[
-                        "max_display_width_points"
-                    ] = display_width
-
-            if display_height > 0:
-                current_height = metadata[
-                    "max_display_height_points"
-                ]
-
-                if (
-                    current_height is None
-                    or display_height > current_height
-                ):
-                    metadata[
-                        "max_display_height_points"
-                    ] = display_height
-
-        return readable
-
-    def _find_unmeasurable_image_ids(
-        self,
-        page,
-        page_number: int,
-    ) -> set[str]:
-        """Görüntülenme boyutu sayfa içeriğinden güvenle
-        ölçülemeyen görseller: iç içe kaynaklardan kullanılanlar
-        ve UserUnit uygulanan sayfadakiler."""
-        resources = page.resources
-
-        direct_ids = self._resource_image_ids(
-            resources,
-            page_number,
-        )
-
-        unmeasurable: set[str] = set()
-
-        if page.obj.get("/UserUnit", 1) != 1:
-            unmeasurable |= direct_ids
-
-        pending = list(
-            self._resource_owners(resources)
-        )
-
-        pending.extend(
-            appearance
-            for appearance in self._appearance_streams(page)
-            if "/Resources" in appearance
-        )
-
-        visited: set[tuple[int, int]] = set()
-
-        while pending:
-            owner = pending.pop()
-
-            if owner.is_indirect:
-                if owner.objgen in visited:
-                    continue
-
-                visited.add(owner.objgen)
-
-            nested = owner.get("/Resources")
-
-            # Kaynak sözlüğü olmayan form veya Type3 font,
-            # sayfanın kaynaklarını kullanır.
-            if nested is None:
-                unmeasurable |= direct_ids
-                continue
-
-            unmeasurable |= self._resource_image_ids(
-                nested,
-                page_number,
-            )
-
-            pending.extend(
-                self._resource_owners(nested)
-            )
-
-        return unmeasurable
-
-    def _resource_image_ids(
-        self,
-        resources,
-        page_number: int,
-    ) -> set[str]:
-        return {
-            self._object_id(
-                raw_image=xobject,
-                page_number=page_number,
-                resource_name=resource_name,
-            )
-            for resource_name, xobject in resources.get(
-                "/XObject",
-                {},
-            ).items()
-            if xobject.get("/Subtype") == pikepdf.Name.Image
-        }
-
-    def _resource_owners(
-        self,
-        resources,
-    ):
-        """Kendi kaynak sözlüğünden görsel çizebilen nesneler."""
-        for xobject in resources.get("/XObject", {}).values():
-            if xobject.get("/Subtype") == pikepdf.Name.Form:
-                yield xobject
-
-        for pattern in resources.get("/Pattern", {}).values():
-            if pattern.get("/PatternType") == self._TILING_PATTERN:
-                yield pattern
-
-        for state in resources.get("/ExtGState", {}).values():
-            soft_mask = state.get("/SMask")
-
-            if (
-                isinstance(soft_mask, pikepdf.Dictionary)
-                and "/G" in soft_mask
-            ):
-                yield soft_mask.G
-
-        for font in resources.get("/Font", {}).values():
-            if font.get("/Subtype") == pikepdf.Name.Type3:
-                yield font
-
-    def _appearance_streams(
-        self,
-        page,
-    ):
-        for annotation in page.obj.get("/Annots", []):
-            for appearance in annotation.get("/AP", {}).values():
-                if isinstance(appearance, pikepdf.Stream):
-                    yield appearance
-                else:
-                    yield from appearance.values()
-
-    def _multiply_matrices(
-        self,
-        current,
-        matrix,
-    ):
-        a1, b1, c1, d1, e1, f1 = current
-        a2, b2, c2, d2, e2, f2 = matrix
-
-        return (
-            a1 * a2 + c1 * b2,
-            b1 * a2 + d1 * b2,
-            a1 * c2 + c1 * d2,
-            b1 * c2 + d1 * d2,
-            a1 * e2 + c1 * f2 + e1,
-            b1 * e2 + d1 * f2 + f1,
-        )
-
 
     def _effective_dpi(
         self,

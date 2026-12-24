@@ -9,15 +9,19 @@ from pdf_reme.application.compression.selection import (
     MIN_SAVINGS_RATIO,
 )
 from pdf_reme.application.pdf_analysis import (
+    ImageEncoding,
     PdfAnalysisResult,
     PdfImageAnalysis,
+)
+from pdf_reme.infrastructure.pdf.pdf_image_optimizer import (
+    SAMPLE_QUALITY,
 )
 
 
 class PdfCompressionEstimator:
     """Plan uygulanınca oluşacak dosya boyutunun aralığını verir."""
 
-    # Katsayıların tümü, 1425 gerçek PDF ve üç hazır profilde motorun
+    # Katsayıların tümü, 1450 gerçek PDF ile Hafif ve Güçlü profilde motorun
     # ürettiği çıktı boyutlarına göre kalibre edildi. Çiftler (alt, üst).
 
     # Stream dışı baytlardan object stream kaydı sonrası kalan oran.
@@ -40,7 +44,10 @@ class PdfCompressionEstimator:
     _DENSE_IMAGE_SPREAD = (0.36, 1.28)
     # Kaynak kalitesi ölçülemezse tipik bir değer ve daha geniş aralık.
     _ASSUMED_SOURCE_QUALITY = 85
-    _UNKNOWN_QUALITY_SPREAD = (0.30, 1.40)
+    _UNKNOWN_QUALITY_SPREAD = (0.05, 1.40)
+    # Yalnızca orta bölümü ölçülen ham görsel.
+    _SAMPLED_SPREAD = (0.30, 2.50)
+    _JPX_SPREAD = (0.50, 2.50)
 
     def estimate(
         self,
@@ -60,6 +67,7 @@ class PdfCompressionEstimator:
             - analysis.structure_bytes
             - analysis.compressible_bytes
             - analysis.unreferenced_bytes
+            - analysis.duplicate_bytes
             - analysis.total_image_stream_bytes,
         )
         minimum, maximum = (
@@ -118,36 +126,62 @@ class PdfCompressionEstimator:
         if image_plan is None:
             return size, size
 
-        source_pixels = (
-            image_plan.source_width_px * image_plan.source_height_px
-        )
         area_ratio = (
             image_plan.target_width_px
             * image_plan.target_height_px
-            / source_pixels
+            / (image_plan.source_width_px * image_plan.source_height_px)
         )
-        source_quality = image.jpeg_quality
+        reference, quality, spread = self._reference(image)
+        ratio = area_ratio**self._AREA_EXPONENT
 
-        if source_quality is None:
-            source_quality = self._ASSUMED_SOURCE_QUALITY
-            spread = self._UNKNOWN_QUALITY_SPREAD
-        elif size * 8 / source_pixels >= self._DENSE_BITS_PER_PIXEL:
-            spread = self._DENSE_IMAGE_SPREAD
-        else:
-            spread = self._IMAGE_SPREAD
-
-        ratio = area_ratio**self._AREA_EXPONENT * (
-            self._quantization_scale(source_quality)
-            / self._quantization_scale(image_plan.target_quality)
-        ) ** self._QUALITY_EXPONENT
+        # Kalitesi olmayan plan (saydamlık maskesi) kayıpsız kodlanır.
+        if image_plan.target_quality is not None:
+            ratio *= (
+                self._quantization_scale(quality)
+                / self._quantization_scale(image_plan.target_quality)
+            ) ** self._QUALITY_EXPONENT
 
         # Optimizer büyüyen sonucu atıp kaynağı korur.
         minimum, maximum = (
-            min(size, size * ratio * factor)
+            min(size, reference * ratio * factor)
             for factor in spread
         )
 
         return minimum, maximum
+
+    def _reference(
+        self,
+        image: PdfImageAnalysis,
+    ) -> tuple[float, int, tuple[float, float]]:
+        """Görselin bilinen bir JPEG kalitesindeki boyutu, o kalite ve
+        tahminin aralığı."""
+        size = image.stream_size_bytes
+
+        if image.jpeg_quality is not None:
+            return (
+                size,
+                image.jpeg_quality,
+                self._DENSE_IMAGE_SPREAD
+                if image.bits_per_pixel >= self._DENSE_BITS_PER_PIXEL
+                else self._IMAGE_SPREAD,
+            )
+
+        if image.sample_bits_per_pixel is not None:
+            pixels = image.width_px * image.height_px
+
+            return (
+                pixels * image.sample_bits_per_pixel / 8,
+                SAMPLE_QUALITY,
+                self._SAMPLED_SPREAD,
+            )
+
+        return (
+            size,
+            self._ASSUMED_SOURCE_QUALITY,
+            self._JPX_SPREAD
+            if image.encoding == ImageEncoding.JPX
+            else self._UNKNOWN_QUALITY_SPREAD,
+        )
 
     def _quantization_scale(
         self,

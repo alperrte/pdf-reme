@@ -28,6 +28,7 @@ from pdf_reme.application.compression.options import (
 from pdf_reme.application.compression.planner import (
     AdaptiveCompressionPlanner,
 )
+from pdf_reme.application.compression.presets import raster_options
 from pdf_reme.application.compression.progress import (
     CompressionStage,
     ProgressCallback,
@@ -409,6 +410,7 @@ class PdfCompressionPipeline:
         """Belge görüntüye çevrilemiyorsa veya çevrilince küçülmeyeceği
         belliyse deneme yapmadan None döner."""
         original_size = fingerprint[0]
+        options = raster_options(options)
         smallest = (
             options
             if options.target_size_bytes is None

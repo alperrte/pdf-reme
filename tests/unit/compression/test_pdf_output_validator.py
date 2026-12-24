@@ -199,7 +199,7 @@ def _resave(source, target, damage=None, **save_options):
 def _image_ids(source, *page_indexes):
     with pikepdf.open(source) as pdf:
         return {
-            "{} {} R".format(*pdf.pages[index].Resources.XObject.Im1.objgen)
+            pdf.pages[index].Resources.XObject.Im1.objgen
             for index in page_indexes
         }
 
@@ -730,6 +730,25 @@ def test_recompressed_predictor_image_is_accepted(flate_pair):
         image = pdf.pages[0].Resources.XObject.Im1
         assert image.DecodeParms.Predictor == 15
         assert image.read_bytes() == FLATE_PIXELS
+
+    _validate(source, output)
+
+
+def test_empty_lzw_content_is_accepted(tmp_path):
+    """qpdf, açılınca boş kalan eski akışı sıfır baytlık Flate yapar."""
+    clear_and_end_codes = b"\x80\x40\x40"
+    pdf = Pdf.new()
+    pdf.add_blank_page()
+    content = Stream(pdf, b"")
+    content.write(clear_and_end_codes, filter=Name.LZWDecode)
+    pdf.pages[0].obj.Contents = content
+    source = tmp_path / "empty-content.pdf"
+    _save_plain(pdf, source)
+    output = tmp_path / "empty-content-output.pdf"
+    _compress(source, output)
+
+    with pikepdf.open(output) as saved:
+        assert saved.pages[0].Contents.read_raw_bytes() == b""
 
     _validate(source, output)
 

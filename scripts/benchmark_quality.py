@@ -1,6 +1,5 @@
 """Sıkıştırılmış çıktının kaynaktan renk farkı (CIE Lab, ΔE76)."""
 
-from io import BytesIO
 from pathlib import Path
 
 import pikepdf
@@ -73,18 +72,18 @@ def measure_images(
 
     with pikepdf.open(source) as original, pikepdf.open(output) as compressed:
         for page, name, before, after in _image_pairs(original, compressed):
-            data = after.read_raw_bytes()
-
-            if (
+            if before.read_raw_bytes() == after.read_raw_bytes() or (
+                # Aynı boyutta kayıpsız yazılan görselin pikselleri değişmez.
                 after.get("/Filter") != Name.DCTDecode
-                or before.read_raw_bytes() == data
+                and _pixel_size(before) == _pixel_size(after)
             ):
                 continue
 
-            with (
-                Image.open(BytesIO(before.read_raw_bytes())) as old,
-                Image.open(BytesIO(data)) as new,
-            ):
+            target = _pixel_size(after)
+            old = _open_image(before, target)
+            new = _open_image(after, target)
+
+            if old is not None and new is not None:
                 resized = old.convert("RGB").resize(
                     new.size,
                     Image.Resampling.LANCZOS,
@@ -93,7 +92,7 @@ def measure_images(
                 row = {
                     "page": page,
                     "name": name,
-                    "source_size": list(old.size),
+                    "source_size": list(_pixel_size(before)),
                     "output_size": list(new.size),
                     "mean_delta_e": mean,
                     "p95_delta_e": p95,
@@ -161,6 +160,29 @@ def measure_pages(source: Path, output: Path) -> dict:
         ),
         "worst_p95_delta_e": max(p95 for _, p95 in results),
     }
+
+
+def _pixel_size(raw_image) -> tuple[int, int]:
+    return int(raw_image.Width), int(raw_image.Height)
+
+
+def _open_image(
+    raw_image,
+    target: tuple[int, int],
+) -> Image.Image | None:
+    """Görsel, motorun okuyucusuyla açılır; okunamıyorsa None."""
+    from pdf_reme.infrastructure.pdf.pdf_image_optimizer import _decode
+    from pdf_reme.infrastructure.pdf.pdf_image_support import (
+        inspect_image,
+        read_image_source,
+    )
+
+    support = inspect_image(raw_image)
+
+    if support.unsupported_reason is not None:
+        return None
+
+    return _decode(read_image_source(raw_image, support), target)[0]
 
 
 def _image_pairs(

@@ -125,7 +125,6 @@ def test_jpeg_estimate_contains_real_recompressed_size():
 
     image = PdfImageAnalysis(
         object_id="10 0 R",
-        page_numbers=(1,),
         width_px=1200,
         height_px=800,
         stream_size_bytes=len(original),
@@ -206,7 +205,6 @@ def test_jpeg_estimator_calibration_range(
 
     image = PdfImageAnalysis(
         object_id="20 0 R",
-        page_numbers=(1,),
         width_px=source_width,
         height_px=source_height,
         stream_size_bytes=len(original),

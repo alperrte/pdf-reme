@@ -4,7 +4,7 @@ import logging
 import os
 import zlib
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from io import BytesIO
@@ -30,7 +30,8 @@ _FLATE_LEVEL = 9
 _PREDICTOR_DICTIONARY_BYTES = 80
 # 10 ve üzeri her değer "her satır kendi PNG filtresini belirtir" demektir.
 _PNG_PREDICTOR = 15
-_PNG_MODES = {1: "L", 3: "RGB"}
+# PNG kodlayıcı dört kanalı ayırt etmez: CMYK, RGBA gibi yazılır.
+_PNG_MODES = {1: "L", 3: "RGB", 4: "RGBA"}
 _PNG_SIGNATURE_BYTES = 8
 # Pillow kodlayıcısı satır genişliğiyle orantılı tampon ayırır.
 _MAX_PNG_COLUMNS = 1 << 16
@@ -67,11 +68,17 @@ def recompress_streams(
     cache: FlateCache,
     token: CancellationToken,
     progress: Callable[[float], None] | None = None,
+    skipped: Collection[tuple[int, int]] = (),
 ) -> None:
     """Yalnızca küçülen akış yazılır; çözülen baytlar değişmez. `cache`
-    aynı kaynağın sonraki denemelerinde hesabı yinelemeyi önler."""
-    streams = [item for item in pdf.objects if is_recompressible(item)]
-    workers = min(_MAX_WORKERS, os.cpu_count() or 1)
+    aynı kaynağın sonraki denemelerinde hesabı yinelemeyi önler; bu yüzden
+    verisi bu denemede değişen nesneler `skipped` ile dışarıda kalır."""
+    streams = [
+        item
+        for item in pdf.objects
+        if is_recompressible(item) and item.objgen not in skipped
+    ]
+    workers = worker_count()
     executor = ThreadPoolExecutor(workers)
     # (akış, açık boyut, ham boyut, hesap)
     pending: deque = deque()
@@ -127,6 +134,10 @@ def recompress_streams(
             finish_oldest()
     finally:
         executor.shutdown(cancel_futures=True)
+
+
+def worker_count() -> int:
+    return min(_MAX_WORKERS, os.cpu_count() or 1)
 
 
 def estimate_saving(
@@ -216,11 +227,7 @@ def _sample_size(
     columns = _png_columns(stream)
 
     if columns is not None:
-        space = stream.get("/ColorSpace")
-        single = space == Name.DeviceGray or (
-            isinstance(space, pikepdf.Array) and space[0] == Name.Indexed
-        )
-        components = 1 if single else 3
+        components = _sample_components(stream.get("/ColorSpace"))
         row = columns * components
         whole = len(data) - len(data) % row
 
@@ -236,6 +243,19 @@ def _sample_size(
     )
 
     return len(compressor.compress(data) + compressor.flush())
+
+
+def _sample_components(color_space) -> int:
+    if color_space == Name.DeviceCMYK:
+        return 4
+
+    if color_space == Name.DeviceGray or (
+        isinstance(color_space, pikepdf.Array)
+        and color_space[0] in (Name.Indexed, Name.Separation, Name.CalGray)
+    ):
+        return 1
+
+    return 3
 
 
 def is_recompressible(item) -> bool:
@@ -304,7 +324,7 @@ def _png_layout(
     stream,
     size: int,
 ) -> tuple[int, int] | None:
-    """Gri veya üç bileşenli görselde (bileşen sayısı, genişlik)."""
+    """8 bit görselde (bileşen sayısı, genişlik)."""
     width, height = _png_columns(stream), stream.get("/Height")
 
     if width is None or not isinstance(height, int) or height <= 0:
@@ -327,17 +347,17 @@ def _encode(
     if layout is None:
         return encoding
 
-    predicted = FlateEncoding(_png_data(data, layout), layout)
+    predicted = FlateEncoding(png_predictor_data(data, *layout), layout)
 
     return min(encoding, predicted, key=_stored_size)
 
 
-def _png_data(
+def png_predictor_data(
     data: bytes,
-    layout: tuple[int, int],
+    components: int,
+    width: int,
 ) -> bytes:
     """PNG'nin IDAT verisi, PDF'in PNG predictor'lı Flate akışıyla aynıdır."""
-    components, width = layout
     size = (width, len(data) // (width * components))
     buffer = BytesIO()
 
@@ -389,9 +409,17 @@ def _write(
         )
         return
 
-    components, columns = encoding.png_layout
+    write_png_predicted(stream, encoding.data, *encoding.png_layout)
+
+
+def write_png_predicted(
+    stream,
+    data: bytes,
+    components: int,
+    columns: int,
+) -> None:
     stream.write(
-        encoding.data,
+        data,
         filter=Name.FlateDecode,
         decode_parms=Dictionary(
             Predictor=_PNG_PREDICTOR,

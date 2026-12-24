@@ -73,14 +73,14 @@ Office → PDF işlemleri, dağıtım paketine dahil edilen LibreOffice Runtime 
 
 | Profil | Görsel çözünürlüğü | Görsel kalitesi |
 | --- | --- | --- |
-| Hafif | 200–300 DPI | 88 |
-| Dengeli | 120–200 DPI | 78 |
-| Güçlü | 72–150 DPI | 60 |
+| Hafif | 150–220 DPI | 85 |
+| Dengeli | 96–144 DPI | 72 |
+| Güçlü | 72–100 DPI | 52 |
 | Özel | 36–600 DPI | 10–100 |
 
 Sıkıştırma sınırları:
 
-- Kazanç belgeye bağlıdır. Yalnızca güvenle işlenebilen JPEG görseller küçültülür; metin ağırlıklı veya zaten sıkıştırılmış PDF’ler az küçülür ya da orijinali korunur.
+- Kazanç belgeye bağlıdır. En büyük kazanç fotoğraf ve renkli tarama içeren PDF’lerde olur; metin ağırlıklı veya zaten sıkıştırılmış PDF’ler az küçülür ya da orijinali korunur.
 - Dijital imzalı ve parola korumalı PDF’ler sıkıştırılmaz.
 - Hedef boyuta her belgede ulaşılamaz; bu durumda en küçük sonuç ve aşım miktarı gösterilir.
 

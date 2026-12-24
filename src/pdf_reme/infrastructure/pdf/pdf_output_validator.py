@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pikepdf
 from pikepdf import Array, Dictionary, Name, Stream
-from PIL import Image, ImageChops
+from PIL import Image, ImageChops, JpegImagePlugin
 
 from pdf_reme.application.compression.cancellation import (
     CancellationToken,
@@ -19,7 +19,9 @@ from pdf_reme.application.compression.errors import (
     CompressionError,
     CompressionErrorReason,
 )
+from pdf_reme.application.pdf_analysis import ImageEncoding
 from pdf_reme.infrastructure.pdf.pdf_image_support import (
+    base_color_space,
     inspect_image,
     single_item,
 )
@@ -66,7 +68,10 @@ _TYPE_STRUCTURES = (
 _INHERITABLE_PAGE_KEYS = ("/MediaBox", "/CropBox", "/Rotate", "/UserUnit")
 # Akış yeniden kodlandığında değişebilen anahtarlar.
 _ENCODING_KEYS = frozenset({"/Filter", "/DecodeParms"})
-_SIZE_KEYS = frozenset({"/Width", "/Height"})
+# Yeniden kodlanan görselde ayrıca denetlenip değişebilen anahtarlar.
+_IMAGE_KEYS = frozenset(
+    {"/Width", "/Height", "/BitsPerComponent", "/ColorSpace"}
+)
 _INFLATE_CHUNK_BYTES = 1024 * 1024
 # qpdf, Root /Extensions altındaki Adobe girdisini kayıtta yeniden yazar.
 _REWRITTEN_EXTENSION = "/ADBE"
@@ -95,7 +100,7 @@ class PdfOutputValidator:
         self,
         source: Path,
         candidate: Path,
-        changed_image_ids: Collection[str],
+        changed_image_ids: Collection[tuple[int, int]],
         cancellation: CancellationToken | None = None,
     ) -> None:
         """Aday kaynaktan farklıysa CompressionError yükseltir.
@@ -260,7 +265,7 @@ class PdfOutputValidator:
         self,
         original: pikepdf.Pdf,
         output: pikepdf.Pdf,
-        changed_image_ids: Collection[str],
+        changed_image_ids: Collection[tuple[int, int]],
         token: CancellationToken,
     ) -> None:
         """İki nesne grafiğini birlikte, özyinelemesiz dolaşır."""
@@ -403,7 +408,7 @@ class PdfOutputValidator:
         source,
         candidate,
         structure: _Structure,
-        changed_image_ids: Collection[str],
+        changed_image_ids: Collection[tuple[int, int]],
     ) -> list[tuple]:
         """İki değeri karşılaştırır; sırada bekleyecek alt çiftleri döner."""
         if isinstance(source, Stream):
@@ -481,15 +486,28 @@ class PdfOutputValidator:
         source,
         candidate,
         structure: _Structure,
-        changed_image_ids: Collection[str],
+        changed_image_ids: Collection[tuple[int, int]],
     ) -> list[tuple]:
         ignored = {"/Length"}
-        number, generation = source.objgen
 
-        if f"{number} {generation} R" in changed_image_ids:
+        if source.objgen in changed_image_ids:
             self._check_reencoded_image(source, candidate)
-            ignored |= _ENCODING_KEYS | _SIZE_KEYS
-        elif not (
+            ignored |= _ENCODING_KEYS | _IMAGE_KEYS
+            color_space = base_color_space(source)
+
+            if color_space != source.ColorSpace:
+                # Paleti çözülen görselde palete ait /Decode kalamaz.
+                if "/Decode" in candidate:
+                    raise self._mismatch(structure)
+
+                ignored.add("/Decode")
+
+            return [
+                (color_space, candidate.ColorSpace, structure),
+                *self._entry_pairs(source, candidate, structure, ignored),
+            ]
+
+        if not (
             source.get("/Filter") == candidate.get("/Filter")
             and source.read_raw_bytes() == candidate.read_raw_bytes()
         ):
@@ -515,11 +533,14 @@ class PdfOutputValidator:
         """Çözülen baytlar birebir aynı olmalı. Flate adayı ayrıca tam ve
         artıksız olmalı: qpdf kırpık akışı hata vermeden çözebilir."""
         expected = source.read_bytes()
+        raw = candidate.read_raw_bytes()
 
+        # qpdf boş içeriği sıfır baytlık Flate akışı olarak yazar.
         # Predictor'lı akış, açılınca en çok satır başına bir bayt uzar.
-        if self._is_flate(candidate) and not self._is_whole_flate(
-            candidate.read_raw_bytes(),
-            2 * len(expected) + 1,
+        if (
+            self._is_flate(candidate)
+            and (raw or expected)
+            and not self._is_whole_flate(raw, 2 * len(expected) + 1)
         ):
             raise self._mismatch(structure)
 
@@ -557,19 +578,31 @@ class PdfOutputValidator:
         candidate,
     ) -> None:
         data = candidate.read_raw_bytes()
-
         # Filtre, bileşen sayısı ve piksel boyutu sözlükle uyumlu mu?
+        support = inspect_image(candidate, data)
+
         if (
-            inspect_image(candidate, data).unsupported_reason is not None
+            support.unsupported_reason is not None
             or candidate.Width > source.Width
             or candidate.Height > source.Height
         ):
             raise self._mismatch(_Structure.IMAGE)
 
+        if support.encoding == ImageEncoding.SAMPLES:
+            size = candidate.Width * candidate.Height * support.components
+
+            if (
+                not self._is_whole_flate(data, 2 * size)
+                or len(candidate.read_bytes()) != size
+            ):
+                raise self._mismatch(_Structure.IMAGE)
+
+            return
+
         try:
-            with Image.open(BytesIO(data)) as image:
+            with JpegImagePlugin.JpegImageFile(BytesIO(data)) as image:
                 image.load()
-        except (OSError, ValueError) as error:
+        except (OSError, SyntaxError, ValueError) as error:
             raise self._mismatch(_Structure.IMAGE) from error
 
     def _entry_pairs(

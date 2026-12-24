@@ -177,7 +177,6 @@ def test_shared_image_is_counted_once(
 
     image = result.images[0]
 
-    assert image.page_numbers == (1, 2)
     assert image.width_px == 400
     assert image.height_px == 300
 
@@ -273,42 +272,11 @@ def test_effective_dpi_uses_largest_display_size(
         144.0
     )
 
-def test_matrix_multiplication_preserves_nested_scaling():
-    service = PdfAnalysisService()
-
-    first = (
-        2.0,
-        0.0,
-        0.0,
-        2.0,
-        0.0,
-        0.0,
-    )
-
-    second = (
-        100.0,
-        0.0,
-        0.0,
-        75.0,
-        10.0,
-        20.0,
-    )
-
-    result = service._multiply_matrices(
-        first,
-        second,
-    )
-
-    assert result[0] == pytest.approx(200.0)
-    assert result[3] == pytest.approx(150.0)
-
-    assert result[4] == pytest.approx(20.0)
-    assert result[5] == pytest.approx(40.0)
-
-
 GUARDED_WIDTH = 1200
 CONTROL_WIDTH = 1000
 SMALL_DRAW = b"q 150 0 0 100 0 0 cm /Im1 Do Q"
+SMALL_SIZE = (150, 100)
+LARGE_SIZE = (600, 400)
 
 
 def _image(pdf, width=GUARDED_WIDTH):
@@ -362,33 +330,33 @@ def _large_form(pdf, image):
     )
 
 
-def _actions(path, pdf):
+def _sizes(path, pdf):
     pdf.save(path)
 
-    return _planned_actions(path)
+    return _measured_sizes(path)
 
 
-def _planned_actions(path):
+def _measured_sizes(path):
+    """Görselin sayfadaki en büyük boyutu; bilinemiyorsa None."""
     analysis = PdfAnalysisService().analyze(path)
     plan = AdaptiveCompressionPlanner().create_plan(
         analysis,
-        get_preset_options(CompressionProfile.BALANCED),
+        get_preset_options(CompressionProfile.STRONG),
     )
-    widths = {
-        image.object_id: image.width_px
-        for image in analysis.images
-    }
+    sizes = {}
 
-    return {
-        widths[image.object_id]: image.action
-        for image in plan.images
-    }
+    for image, planned in zip(analysis.images, plan.images, strict=True):
+        if image.max_display_width_points is None:
+            # Boyutu bilinmeyen görselin çözünürlüğü düşürülmez.
+            assert planned.action != ImageCompressionAction.DOWNSAMPLE
+            sizes[image.width_px] = None
+        else:
+            sizes[image.width_px] = (
+                pytest.approx(image.max_display_width_points),
+                pytest.approx(image.max_display_height_points),
+            )
 
-
-PROTECTED = {
-    GUARDED_WIDTH: ImageCompressionAction.KEEP,
-    CONTROL_WIDTH: ImageCompressionAction.DOWNSAMPLE,
-}
+    return sizes
 
 
 def _add_control_page(pdf):
@@ -399,14 +367,13 @@ def _add_control_page(pdf):
     )
 
 
-def _form_usage(pdf, image):
-    return {"XObject": Dictionary(Fm=_large_form(pdf, image))}
-
-
 def _nested_cyclic_form_usage(pdf, image):
     outer = _form(pdf, b"/Fm Do")
-    inner = _large_form(pdf, image)
-    inner.Resources.XObject.Fm = outer
+    inner = _form(
+        pdf,
+        b"q 600 0 0 400 0 0 cm /Im1 Do Q /Fm Do",
+        Dictionary(XObject=Dictionary(Im1=image, Fm=outer)),
+    )
     outer.Resources = Dictionary(XObject=Dictionary(Fm=inner))
 
     return {"XObject": Dictionary(Fm=outer)}
@@ -443,7 +410,6 @@ def _type3_usage(pdf, image):
 @pytest.mark.parametrize(
     "usage",
     [
-        _form_usage,
         _nested_cyclic_form_usage,
         _pattern_usage,
         _soft_mask_usage,
@@ -451,7 +417,7 @@ def _type3_usage(pdf, image):
     ],
 )
 @pytest.mark.parametrize("same_page", [True, False])
-def test_nested_image_usage_is_kept(
+def test_image_with_unknown_usage_is_not_measured(
     tmp_path,
     usage,
     same_page,
@@ -465,18 +431,59 @@ def test_nested_image_usage_is_kept(
         xobjects = resources.get("XObject", Dictionary())
         xobjects.Im1 = image
         resources["XObject"] = xobjects
-        _page(pdf, SMALL_DRAW, **resources)
+        _page(pdf, SMALL_DRAW + b" /Fm Do", **resources)
     else:
         _page(pdf, SMALL_DRAW, XObject=direct)
-        _page(pdf, b"q Q", **resources)
+        _page(pdf, b"/Fm Do", **resources)
 
     _add_control_page(pdf)
 
-    assert _actions(tmp_path / "nested.pdf", pdf) == PROTECTED
+    assert _sizes(tmp_path / "nested.pdf", pdf) == {
+        GUARDED_WIDTH: None,
+        CONTROL_WIDTH: SMALL_SIZE,
+    }
+
+
+def test_form_images_are_measured_through_every_matrix(tmp_path):
+    pdf = Pdf.new()
+    inner = _large_form(pdf, _image(pdf))
+    inner.Matrix = [0, 0.5, -0.5, 0, 30, 40]
+    outer = _form(
+        pdf,
+        b"q 2 0 0 2 0 0 cm /Fm Do Q 0.1 0 0 0.1 0 0 cm /Fm Do",
+        Dictionary(XObject=Dictionary(Fm=inner)),
+    )
+    _page(
+        pdf,
+        b"q 0.25 0 0 0.25 0 0 cm /Fm Do Q",
+        XObject=Dictionary(Fm=outer),
+    )
+
+    # 600 x 400 punto, 0,5 (form) x 2 (dış form) x 0,25 (sayfa).
+    assert _sizes(tmp_path / "form.pdf", pdf) == {
+        GUARDED_WIDTH: (150, 100)
+    }
+
+
+def test_repeated_nested_forms_are_measured_once(tmp_path):
+    """Her düzey bir alttakini 10 kez çizer: açılsa 10^15 çizim."""
+    pdf = Pdf.new()
+    form = _large_form(pdf, _image(pdf))
+
+    for _ in range(15):
+        form = _form(
+            pdf,
+            b"/Fm Do " * 10,
+            Dictionary(XObject=Dictionary(Fm=form)),
+        )
+
+    _page(pdf, b"/Fm Do", XObject=Dictionary(Fm=form))
+
+    assert _sizes(tmp_path / "bomb.pdf", pdf) == {GUARDED_WIDTH: LARGE_SIZE}
 
 
 @pytest.mark.parametrize("state_key", [False, True])
-def test_annotation_appearance_image_is_kept(
+def test_annotation_appearance_image_is_not_measured(
     tmp_path,
     state_key,
 ):
@@ -498,10 +505,13 @@ def test_annotation_appearance_image_is_kept(
     ]
     _add_control_page(pdf)
 
-    assert _actions(tmp_path / "annotation.pdf", pdf) == PROTECTED
+    assert _sizes(tmp_path / "annotation.pdf", pdf) == {
+        GUARDED_WIDTH: None,
+        CONTROL_WIDTH: SMALL_SIZE,
+    }
 
 
-def test_form_without_resources_keeps_page_images(tmp_path):
+def test_form_without_resources_hides_page_images(tmp_path):
     pdf = Pdf.new()
     _page(
         pdf,
@@ -513,18 +523,38 @@ def test_form_without_resources_keeps_page_images(tmp_path):
     )
     _add_control_page(pdf)
 
-    assert _actions(tmp_path / "inherit.pdf", pdf) == PROTECTED
+    assert _sizes(tmp_path / "inherit.pdf", pdf) == {
+        GUARDED_WIDTH: None,
+        CONTROL_WIDTH: SMALL_SIZE,
+    }
 
 
-def test_user_unit_page_images_are_kept(tmp_path):
+def test_cycle_through_unidentified_resources_ends(tmp_path):
+    """Type3 font ve kaynakları doğrudan nesne; döngü yalnızca ortak
+    font sözlüğünden geçer."""
+    pdf = Pdf.new()
+    fonts = pdf.make_indirect(Dictionary())
+    fonts.F1 = Dictionary(
+        Type=Name.Font,
+        Subtype=Name.Type3,
+        Resources=Dictionary(Font=fonts),
+    )
+    _page(pdf, b"q Q", Font=fonts)
+    _add_control_page(pdf)
+
+    assert _sizes(tmp_path / "cycle.pdf", pdf) == {CONTROL_WIDTH: None}
+
+
+def test_user_unit_scales_the_display_size(tmp_path):
     pdf = Pdf.new()
     image = _image(pdf)
     _page(pdf, SMALL_DRAW, XObject=Dictionary(Im1=image))
     page = _page(pdf, SMALL_DRAW, XObject=Dictionary(Im1=image))
     page.obj.UserUnit = 4
-    _add_control_page(pdf)
 
-    assert _actions(tmp_path / "user_unit.pdf", pdf) == PROTECTED
+    assert _sizes(tmp_path / "user_unit.pdf", pdf) == {
+        GUARDED_WIDTH: LARGE_SIZE
+    }
 
 
 @pytest.mark.parametrize(
@@ -535,58 +565,56 @@ def test_user_unit_page_images_are_kept(tmp_path):
     ],
     ids=["broken_syntax", "short_matrix"],
 )
-def test_unreadable_page_keeps_all_images(
+def test_unreadable_page_hides_only_its_images(
     tmp_path,
     content,
 ):
     pdf = Pdf.new()
-    _page(pdf, SMALL_DRAW, XObject=Dictionary(Im1=_image(pdf)))
+    image = _image(pdf)
+    _page(pdf, SMALL_DRAW, XObject=Dictionary(Im1=image))
     _add_control_page(pdf)
-    _page(pdf, content)
+    _page(pdf, content, XObject=Dictionary(Im1=image))
 
-    assert set(
-        _actions(tmp_path / "unreadable.pdf", pdf).values()
-    ) == {ImageCompressionAction.KEEP}
-
-
-def test_undecodable_content_keeps_all_images(tmp_path):
-    pdf = Pdf.new()
-    _add_control_page(pdf)
-    page = _page(pdf, b"")
-    page.obj.Contents.write(b"bozuk", filter=Name.FlateDecode)
-
-    assert _actions(tmp_path / "undecodable.pdf", pdf) == {
-        CONTROL_WIDTH: ImageCompressionAction.KEEP
+    assert _sizes(tmp_path / "unreadable.pdf", pdf) == {
+        GUARDED_WIDTH: None,
+        CONTROL_WIDTH: SMALL_SIZE,
     }
 
 
-def test_blank_page_does_not_disable_compression(tmp_path):
+def test_undecodable_content_hides_its_images(tmp_path):
+    pdf = Pdf.new()
+    image = _image(pdf)
+    _page(pdf, SMALL_DRAW, XObject=Dictionary(Im1=image))
+    page = _page(pdf, b"", XObject=Dictionary(Im1=image))
+    page.obj.Contents.write(b"bozuk", filter=Name.FlateDecode)
+
+    assert _sizes(tmp_path / "undecodable.pdf", pdf) == {GUARDED_WIDTH: None}
+
+
+def test_page_without_images_does_not_disable_compression(tmp_path):
     pdf = Pdf.new()
     _add_control_page(pdf)
     pdf.add_blank_page()
+    _page(pdf, b"/Im1 Do", XObject=Name.Bozuk)
 
-    assert _actions(tmp_path / "blank.pdf", pdf) == {
-        CONTROL_WIDTH: ImageCompressionAction.DOWNSAMPLE
-    }
+    assert _sizes(tmp_path / "blank.pdf", pdf) == {CONTROL_WIDTH: SMALL_SIZE}
 
 
-def test_earlier_usage_of_later_discovered_image_is_measured(
-    tmp_path,
-):
+def test_same_resource_name_in_form_and_page_is_not_mixed(tmp_path):
     pdf = Pdf.new()
     image = _image(pdf)
-    # Aynı kaynak adı, ilk sayfada görseli get_images'tan gizleyebilir.
     form = _large_form(pdf, _image(pdf, CONTROL_WIDTH))
     _page(
         pdf,
-        b"q 600 0 0 400 0 0 cm /Im1 Do Q /Fm Do",
+        b"q 300 0 0 200 0 0 cm /Im1 Do Q /Fm Do",
         XObject=Dictionary(Im1=image, Fm=form),
     )
     _page(pdf, SMALL_DRAW, XObject=Dictionary(Im1=image))
 
-    actions = _actions(tmp_path / "hidden.pdf", pdf)
-
-    assert actions[GUARDED_WIDTH] == ImageCompressionAction.KEEP
+    assert _sizes(tmp_path / "names.pdf", pdf) == {
+        GUARDED_WIDTH: (300, 200),
+        CONTROL_WIDTH: LARGE_SIZE,
+    }
 
 
 def _save_patched(pdf, path, old, new):
@@ -612,73 +640,52 @@ def _non_utf8_image_name(pdf):
     )
 
 
-def _non_utf8_operand(pdf):
-    _page(pdf, b"q /G#f6rsel Do Q")
-
-
-def _non_utf8_operator(pdf):
-    _page(
-        pdf,
-        SMALL_DRAW + b" z\xf6op",
-        XObject=Dictionary(Im1=_image(pdf)),
-    )
-
-
 def _broken_annotation(pdf):
     page = _page(pdf, b"q Q")
     page.obj.Annots = Array([5])
 
 
+# (sayfa, log bağlamı, hata türü, denetim görseli ölçülebilir mi). Hangi
+# görselleri çizdiği anlaşılamayan sayfa bütün ölçümleri geçersiz kılar.
 UNREADABLE_PAGES = {
     "image_name": (
         _non_utf8_image_name,
-        "görsel listesi",
+        "içerik akışı",
         "UnicodeDecodeError",
-    ),
-    "operand": (
-        _non_utf8_operand,
-        "görsel çizimi",
-        "UnicodeDecodeError",
-    ),
-    "operator": (
-        _non_utf8_operator,
-        "içerik işleci",
-        "UnicodeDecodeError",
+        True,
     ),
     "xobject_number": (
-        lambda pdf: _page(pdf, b"q Q", XObject=5),
-        "iç içe kaynaklar",
+        lambda pdf: _page(pdf, b"/Im1 Do", XObject=5),
+        "sayfa",
         "AttributeError",
-    ),
-    "xobject_name": (
-        lambda pdf: _page(pdf, b"q Q", XObject=Name.Bozuk),
-        "iç içe kaynaklar",
-        "TypeError",
+        False,
     ),
     "form_resources": (
         lambda pdf: _page(
             pdf,
-            b"q Q",
+            b"/Fm Do",
             XObject=Dictionary(Fm=_form(pdf, resources=5)),
         ),
-        "iç içe kaynaklar",
+        "sayfa",
         "AttributeError",
+        False,
     ),
     "annotation": (
         _broken_annotation,
-        "iç içe kaynaklar",
+        "sayfa",
         "AttributeError",
+        False,
     ),
 }
 
 
 @pytest.mark.parametrize("case", UNREADABLE_PAGES)
-def test_unreadable_pdf_object_keeps_all_images(
+def test_unreadable_pdf_object_hides_images(
     tmp_path,
     caplog,
     case,
 ):
-    build_page, context, error_name = UNREADABLE_PAGES[case]
+    build_page, context, error_name, measurable = UNREADABLE_PAGES[case]
     pdf = Pdf.new()
     build_page(pdf)
     _add_control_page(pdf)
@@ -690,10 +697,10 @@ def test_unreadable_pdf_object_keeps_all_images(
     )
 
     with caplog.at_level(logging.WARNING):
-        actions = _planned_actions(path)
+        sizes = _measured_sizes(path)
 
-    assert actions[CONTROL_WIDTH] == ImageCompressionAction.KEEP
-    assert set(actions.values()) == {ImageCompressionAction.KEEP}
+    assert sizes.pop(CONTROL_WIDTH) == (SMALL_SIZE if measurable else None)
+    assert set(sizes.values()) <= {None}
     _assert_read_error_logged(caplog, path, context, error_name)
 
 
@@ -773,12 +780,12 @@ def test_non_utf8_image_value_is_unknown(
     )
 
 
-def test_content_before_unreadable_operator_is_counted(
+def test_content_before_unreadable_name_is_counted(
     tmp_path,
     caplog,
 ):
     pdf = Pdf.new()
-    _page(pdf, b"0 0 1 1 re S z\xf6op BT (a) Tj ET")
+    _page(pdf, b"0 0 1 1 re S /G#f6rsel Do BT (a) Tj ET")
     path = tmp_path / "partial.pdf"
     pdf.save(path)
 
@@ -790,7 +797,7 @@ def test_content_before_unreadable_operator_is_counted(
     _assert_read_error_logged(
         caplog,
         path,
-        "sayfa 1, metin/vektör taraması",
+        "içerik akışı",
         "UnicodeDecodeError",
     )
 

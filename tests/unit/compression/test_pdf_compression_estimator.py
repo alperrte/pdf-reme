@@ -22,6 +22,7 @@ from pdf_reme.application.compression.presets import (
     get_preset_options,
 )
 from pdf_reme.application.pdf_analysis import (
+    ImageEncoding,
     PdfAnalysisResult,
     PdfImageAnalysis,
     UnsupportedImageReason,
@@ -57,14 +58,12 @@ def _image(
     dpi=400.0,
     filters=("/DCTDecode",),
     has_smask=False,
-    has_mask=False,
     is_image_mask=False,
     jpeg_quality=None,
     unsupported_reason=None,
 ):
     return PdfImageAnalysis(
         object_id="10 0 R",
-        page_numbers=(1,),
         width_px=2000,
         height_px=1000,
         stream_size_bytes=stream_size,
@@ -72,13 +71,14 @@ def _image(
         color_space="/DeviceRGB",
         bits_per_component=8,
         has_smask=has_smask,
-        has_mask=has_mask,
+        has_mask=False,
         is_image_mask=is_image_mask,
         max_display_width_points=360.0,
         max_display_height_points=180.0,
         effective_dpi_x=dpi,
         effective_dpi_y=dpi,
         jpeg_quality=jpeg_quality,
+        encoding=ImageEncoding.JPEG,
         unsupported_reason=unsupported_reason,
     )
 
@@ -222,50 +222,16 @@ def test_missing_dpi_does_not_apply_resize():
     )
 
 
-def test_masked_image_is_not_assumed_compressible():
-    image = _image(
-        has_mask=True
+def test_transparency_does_not_change_the_image_estimate():
+    """Maske ayrı bir akıştır; renk görseli olduğu gibi işlenir."""
+    plain, masked = (
+        _estimate(_analysis(_image(has_smask=has_smask)), _options())
+        for has_smask in (False, True)
     )
 
-    analysis = _analysis(image)
+    assert masked == plain
+    assert masked.estimated_max_size_bytes < masked.original_size_bytes
 
-    estimate = _estimate(
-        analysis,
-        _options(),
-    )
-
-    assert (
-        estimate.estimated_min_size_bytes
-        == analysis.file_size_bytes
-    )
-
-    assert (
-        estimate.estimated_max_size_bytes
-        == analysis.file_size_bytes
-    )
-
-
-def test_smask_image_is_estimated_conservatively():
-    image = _image(
-        has_smask=True
-    )
-
-    analysis = _analysis(image)
-
-    estimate = _estimate(
-        analysis,
-        _options(),
-    )
-
-    assert (
-        estimate.estimated_min_size_bytes
-        == analysis.file_size_bytes
-    )
-
-    assert (
-        estimate.estimated_max_size_bytes
-        == analysis.file_size_bytes
-    )
 
 def _assert_no_gain(estimate):
     assert (
@@ -283,8 +249,8 @@ def _assert_no_gain(estimate):
             filters=("/FlateDecode",),
             unsupported_reason=UnsupportedImageReason.FILTER,
         ),
-        _image(dpi=150.0, jpeg_quality=85),
-        _image(dpi=None, jpeg_quality=95),
+        _image(dpi=150.0, jpeg_quality=82),
+        _image(dpi=None, jpeg_quality=82),
     ],
     ids=["color_space", "flate", "within_dpi", "unknown_dpi"],
 )

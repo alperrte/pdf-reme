@@ -1,69 +1,90 @@
 import random
+import zlib
+from dataclasses import replace
 from io import BytesIO
 
 import pytest
-from PIL import Image, JpegImagePlugin
+from PIL import Image, ImageChops, ImageStat, JpegImagePlugin
 
 from pdf_reme.application.compression.optimization import (
-    ImageOptimizationResult,
+    ImageSource,
 )
 from pdf_reme.application.compression.plan import (
     ImageCompressionAction,
     ImageCompressionPlan,
 )
+from pdf_reme.application.pdf_analysis import ImageEncoding
+from pdf_reme.infrastructure.pdf import pdf_image_optimizer
 from pdf_reme.infrastructure.pdf.pdf_image_optimizer import (
     PdfImageOptimizer,
+    decoded_pixels,
+    sample_bits_per_pixel,
+)
+from pdf_reme.infrastructure.pdf.pdf_stream_optimizer import (
+    png_predictor_data,
 )
 
+SIZE = (400, 300)
+# JPEG'in fotoğrafta kanal ortalamasında bırakabileceği en büyük fark.
+COLOR_TOLERANCE = 3
 
-def _jpeg_bytes(
-    width=1200,
-    height=800,
-    quality=95,
-):
-    randomizer = random.Random(12345)
 
-    pixels = randomizer.randbytes(
-        width * height * 3
+def _photo(mode="RGB", size=SIZE):
+    """Yumuşak geçişli, hafif gürültülü, belirgin renkli görsel."""
+    bands = [
+        Image.linear_gradient("L").rotate(angle).resize(size)
+        for angle in (0, 90, 180, 270)
+    ][: len(Image.new(mode, (1, 1)).getbands())]
+    noise = Image.effect_noise(size, 12)
+
+    return Image.merge(
+        mode,
+        [
+            ImageChops.add(band, noise, offset=-128 + 20 * index)
+            for index, band in enumerate(bands)
+        ],
     )
 
-    image = Image.frombytes(
-        "RGB",
-        (width, height),
-        pixels,
+
+def _source(image, encoding=ImageEncoding.JPEG, **save_options):
+    if encoding == ImageEncoding.SAMPLES:
+        data = image.tobytes()
+        size = len(zlib.compress(data))
+    else:
+        output = BytesIO()
+        image.save(
+            output,
+            "JPEG" if encoding == ImageEncoding.JPEG else "JPEG2000",
+            **save_options,
+        )
+        data = output.getvalue()
+        size = len(data)
+
+    return ImageSource(
+        encoding=encoding,
+        components=len(image.getbands()),
+        width_px=image.width,
+        height_px=image.height,
+        data=data,
+        stream_size_bytes=size,
     )
 
-    output = BytesIO()
 
-    image.save(
-        output,
-        format="JPEG",
-        quality=quality,
-        optimize=True,
-        progressive=True,
-    )
+def _plan(target=SIZE, quality=60, planned_size=SIZE, action=None):
+    if action is None:
+        action = (
+            ImageCompressionAction.RECOMPRESS
+            if target == planned_size
+            else ImageCompressionAction.DOWNSAMPLE
+        )
 
-    image.close()
-
-    return output.getvalue()
-
-
-def _plan(
-    *,
-    action,
-    source_width=1200,
-    source_height=800,
-    target_width=1200,
-    target_height=800,
-    quality=80,
-):
     return ImageCompressionPlan(
         object_id="10 0 R",
         action=action,
-        source_width_px=source_width,
-        source_height_px=source_height,
-        target_width_px=target_width,
-        target_height_px=target_height,
+        source_width_px=planned_size[0],
+        source_height_px=planned_size[1],
+        target_width_px=target[0],
+        target_height_px=target[1],
         source_dpi=400.0,
         target_dpi=200.0,
         target_quality=quality,
@@ -71,368 +92,191 @@ def _plan(
     )
 
 
-def test_keep_returns_original_bytes():
-    source = _jpeg_bytes()
+def _optimize(source, *args, **options):
+    return PdfImageOptimizer().optimize(source, _plan(*args, **options))
 
-    result = PdfImageOptimizer().optimize_jpeg(
-        source,
-        _plan(
-            action=ImageCompressionAction.KEEP,
-            quality=None,
-        ),
+
+def test_keep_changes_nothing():
+    result = _optimize(
+        _source(_photo(), quality=95), action=ImageCompressionAction.KEEP
     )
 
-    assert result.data == source
-    assert result.changed is False
-    assert result.resized is False
-    assert result.saved_bytes == 0
+    assert not result.changed
 
 
-def test_downsample_reduces_dimensions():
-    source = _jpeg_bytes()
+@pytest.mark.parametrize("target", [SIZE, (200, 150), (90, 70)])
+@pytest.mark.parametrize("mode", ["RGB", "L", "CMYK"])
+@pytest.mark.parametrize("encoding", ImageEncoding)
+def test_colors_survive_every_encoding(encoding, mode, target):
+    image = _photo(mode)
+    options = {"quality": 95} if encoding == ImageEncoding.JPEG else {}
 
-    result = PdfImageOptimizer().optimize_jpeg(
-        source,
-        _plan(
-            action=ImageCompressionAction.DOWNSAMPLE,
-            target_width=600,
-            target_height=400,
-            quality=80,
-        ),
-    )
+    result = _optimize(_source(image, encoding, **options), target)
 
-    assert result.changed is True
-    assert result.resized is True
+    assert result.changed
+    assert result.resized == (target != SIZE)
+    assert result.encoding == ImageEncoding.JPEG
+    assert (result.width_px, result.height_px) == target
 
-    assert result.output_width_px == 600
-    assert result.output_height_px == 400
+    with Image.open(BytesIO(result.data)) as output:
+        assert (output.mode, output.size) == (mode, target)
+        # Pillow yazarken ve okurken aynı ters çevirmeyi yapar; kodlayıcı
+        # ham PDF değerini koruduğu için çıktı burada ters görünür.
+        actual = (
+            ImageChops.invert(output)
+            if mode == "CMYK" and encoding != ImageEncoding.JPEG
+            else output
+        )
+        expected = image.resize(target, Image.Resampling.LANCZOS)
 
-    assert (
-        result.optimized_size_bytes
-        < result.original_size_bytes
-    )
-
-
-def test_recompress_keeps_pixel_dimensions():
-    source = _jpeg_bytes(
-        quality=95
-    )
-
-    result = PdfImageOptimizer().optimize_jpeg(
-        source,
-        _plan(
-            action=ImageCompressionAction.RECOMPRESS,
-            quality=60,
-        ),
-    )
-
-    assert result.output_width_px == 1200
-    assert result.output_height_px == 800
-
-    assert result.resized is False
-    assert result.changed is True
-
-    assert (
-        result.optimized_size_bytes
-        < result.original_size_bytes
-    )
-
-
-def test_output_is_valid_jpeg():
-    source = _jpeg_bytes()
-
-    result = PdfImageOptimizer().optimize_jpeg(
-        source,
-        _plan(
-            action=ImageCompressionAction.DOWNSAMPLE,
-            target_width=600,
-            target_height=400,
-        ),
-    )
-
-    with Image.open(
-        BytesIO(result.data)
-    ) as image:
-        assert image.format == "JPEG"
-        assert image.size == (600, 400)
-
-
-def test_source_dimension_mismatch_is_rejected():
-    source = _jpeg_bytes(
-        width=1200,
-        height=800,
-    )
-
-    plan = _plan(
-        action=ImageCompressionAction.DOWNSAMPLE,
-        source_width=1000,
-        source_height=800,
-        target_width=500,
-        target_height=400,
-    )
-
-    with pytest.raises(
-        ValueError,
-        match="kaynak görsel boyutu",
-    ):
-        PdfImageOptimizer().optimize_jpeg(
-            source,
-            plan,
+        assert ImageStat.Stat(actual).mean == pytest.approx(
+            ImageStat.Stat(expected).mean, abs=COLOR_TOLERANCE
         )
 
 
-def test_empty_source_is_rejected():
-    with pytest.raises(
-        ValueError,
-        match="boş olamaz",
-    ):
-        PdfImageOptimizer().optimize_jpeg(
-            b"",
-            _plan(
-                action=ImageCompressionAction.KEEP,
-            ),
-        )
+def test_drawing_stays_lossless():
+    """Az renkli çizimde JPEG hem büyük hem de lekeli olurdu."""
+    drawing = Image.new("RGB", SIZE, "white")
+
+    for x in range(0, SIZE[0], 40):
+        drawing.paste((200, 30, 30), (x, 0, x + 8, SIZE[1]))
+
+    result = _optimize(_source(drawing, quality=100, subsampling=0))
+
+    assert result.encoding == ImageEncoding.SAMPLES
+    assert len(result.data) < 2000
 
 
-def test_changing_image_requires_quality():
-    source = _jpeg_bytes()
+def test_large_drawing_stays_lossless():
+    drawing = Image.new("RGB", (400, 1200), "white")
+    drawing.paste("navy", (50, 100, 350, 1100))
 
-    plan = _plan(
-        action=ImageCompressionAction.DOWNSAMPLE,
-        target_width=600,
-        target_height=400,
-        quality=None,
+    result = _optimize(_source(drawing), (200, 600), planned_size=drawing.size)
+
+    assert result.encoding == ImageEncoding.SAMPLES
+
+
+def test_large_mixed_page_skips_the_slow_lossless_encoding(monkeypatch):
+    page = Image.new("RGB", (400, 1200), "white")
+    page.paste(_photo(size=(400, 800)), (0, 0))
+    encoded_rows = []
+
+    def record(data, components, width):
+        encoded_rows.append(len(data) // (components * width))
+        return png_predictor_data(data, components, width)
+
+    monkeypatch.setattr(pdf_image_optimizer, "png_predictor_data", record)
+    result = _optimize(
+        _source(page, quality=95), page.size, planned_size=page.size
     )
 
-    with pytest.raises(
-        ValueError,
-        match="hedef kalite",
-    ):
-        PdfImageOptimizer().optimize_jpeg(
-            source,
-            plan,
-        )
-
-def _jpeg_bytes_for_mode(
-    mode: str,
-    width: int = 400,
-    height: int = 300,
-    quality: int = 95,
-) -> bytes:
-    randomizer = random.Random(54321)
-
-    channel_count = {
-        "L": 1,
-        "RGB": 3,
-        "CMYK": 4,
-    }[mode]
-
-    pixels = randomizer.randbytes(
-        width * height * channel_count
-    )
-
-    image = Image.frombytes(
-        mode,
-        (width, height),
-        pixels,
-    )
-
-    output = BytesIO()
-
-    image.save(
-        output,
-        format="JPEG",
-        quality=quality,
-        optimize=True,
-        progressive=True,
-    )
-
-    image.close()
-
-    return output.getvalue()
+    assert result.encoding == ImageEncoding.JPEG
+    assert encoded_rows
+    assert max(encoded_rows) < page.height
 
 
-def test_grayscale_jpeg_can_be_optimized():
-    source = _jpeg_bytes_for_mode(
-        "L",
-    )
+def test_unchanged_lossless_samples_are_left_to_the_stream_optimizer():
+    drawing = Image.new("L", SIZE, 255)
+    drawing.paste(0, (20, 20, 200, 40))
 
-    plan = _plan(
-        action=ImageCompressionAction.RECOMPRESS,
-        source_width=400,
-        source_height=300,
-        target_width=400,
-        target_height=300,
-        quality=60,
-    )
-
-    result = PdfImageOptimizer().optimize_jpeg(
-        source,
-        plan,
-    )
-
-    assert result.output_width_px == 400
-    assert result.output_height_px == 300
-
-    with Image.open(
-        BytesIO(result.data)
-    ) as image:
-        assert image.format == "JPEG"
+    assert not _optimize(_source(drawing, ImageEncoding.SAMPLES)).changed
 
 
-def test_cmyk_jpeg_can_be_optimized():
-    source = _jpeg_bytes_for_mode(
-        "CMYK",
-    )
-
-    plan = _plan(
-        action=ImageCompressionAction.RECOMPRESS,
-        source_width=400,
-        source_height=300,
-        target_width=400,
-        target_height=300,
-        quality=60,
-    )
-
-    result = PdfImageOptimizer().optimize_jpeg(
-        source,
-        plan,
-    )
-
-    assert result.output_width_px == 400
-    assert result.output_height_px == 300
-
-    with Image.open(
-        BytesIO(result.data)
-    ) as image:
-        assert image.format == "JPEG"
-
-
-def test_larger_optimized_output_falls_back_to_source(
-    monkeypatch,
-):
-    source = _jpeg_bytes(
-        width=400,
-        height=300,
-        quality=80,
-    )
-
-    optimizer = PdfImageOptimizer()
-
-    monkeypatch.setattr(
-        optimizer,
-        "_encode_jpeg",
-        lambda image, quality, subsampling: (
-            b"x" * (len(source) + 100)
-        ),
-    )
-
-    result = optimizer.optimize_jpeg(
-        source,
-        _plan(
-            action=ImageCompressionAction.RECOMPRESS,
-            source_width=400,
-            source_height=300,
-            target_width=400,
-            target_height=300,
-            quality=80,
-        ),
-    )
-
-    assert result.data == source
-    assert result.changed is False
-    assert result.resized is False
-    assert result.saved_bytes == 0
-    assert result.optimized_size_bytes == len(source)
-
-
-def test_savings_percent_is_calculated():
-
-    result = ImageOptimizationResult(
-        data=b"x" * 600,
-        original_size_bytes=1000,
-        optimized_size_bytes=600,
-        original_width_px=100,
-        original_height_px=100,
-        output_width_px=80,
-        output_height_px=80,
-        changed=True,
-        resized=True,
-    )
-
-    assert result.saved_bytes == 400
-    assert result.savings_percent == 40.0
-
-
-def test_savings_never_becomes_negative():
-
-    result = ImageOptimizationResult(
-        data=b"x" * 1200,
-        original_size_bytes=1000,
-        optimized_size_bytes=1200,
-        original_width_px=100,
-        original_height_px=100,
-        output_width_px=100,
-        output_height_px=100,
-        changed=False,
-        resized=False,
-    )
-
-    assert result.saved_bytes == 0
-    assert result.savings_percent == 0.0
-
-
-@pytest.mark.parametrize(
-    ("target_width", "target_height"),
-    [(1300, 800), (1200, 900)],
-)
-def test_upscale_is_rejected(
-    target_width,
-    target_height,
-):
-    plan = _plan(
-        action=ImageCompressionAction.DOWNSAMPLE,
-        target_width=target_width,
-        target_height=target_height,
-    )
-
-    with pytest.raises(
-        ValueError,
-        match="kaynaktan büyük",
-    ):
-        PdfImageOptimizer().optimize_jpeg(
-            _jpeg_bytes(),
-            plan,
-        )
-
-
-@pytest.mark.parametrize(
-    "action",
-    [ImageCompressionAction.DOWNSAMPLE, ImageCompressionAction.RECOMPRESS],
-)
-@pytest.mark.parametrize("sampling", [0, 1, 2])
-def test_chroma_resolution_of_the_source_is_kept(sampling, action):
-    source = Image.effect_noise((400, 300), 60).convert("RGB")
-    buffer = BytesIO()
-    source.save(buffer, "JPEG", quality=95, subsampling=sampling)
-    scale = 2 if action == ImageCompressionAction.DOWNSAMPLE else 1
-
-    result = PdfImageOptimizer().optimize_jpeg(
-        buffer.getvalue(),
-        _plan(
-            action=action,
-            source_width=400,
-            source_height=300,
-            target_width=400 // scale,
-            target_height=300 // scale,
-            quality=60,
-        ),
+def test_soft_mask_is_resized_without_jpeg():
+    result = _optimize(
+        _source(_photo("L"), ImageEncoding.SAMPLES), (200, 150), None
     )
 
     assert result.changed
+    assert result.encoding == ImageEncoding.SAMPLES
+
+
+def test_palette_is_resolved_before_resizing():
+    palette = bytes((250, 0, 0)) + bytes((0, 0, 250)) + bytes(254 * 3)
+    source = ImageSource(
+        encoding=ImageEncoding.SAMPLES,
+        components=3,
+        width_px=SIZE[0],
+        height_px=SIZE[1],
+        data=bytes(
+            random.Random(5).choices([0, 1], k=SIZE[0] * SIZE[1])
+        ),
+        stream_size_bytes=50_000,
+        palette=palette,
+    )
+
+    result = _optimize(source, (100, 75))
 
     with Image.open(BytesIO(result.data)) as output:
-        assert JpegImagePlugin.get_sampling(output) == sampling
+        red, green, blue = ImageStat.Stat(output).mean
+
+    # İndeksler değil renkler ortalanır: kırmızı ile mavinin arası.
+    assert red == pytest.approx(125, abs=10)
+    assert blue == pytest.approx(125, abs=10)
+    assert green < 10
+
+
+@pytest.mark.parametrize(
+    ("target", "quality"), [(SIZE, 85), ((390, 292), 88)]
+)
+def test_small_gain_is_not_worth_the_quality_loss(target, quality):
+    source = _source(_photo(), quality=80)
+
+    assert not _optimize(source, target, quality).changed
+
+
+def test_source_dimension_mismatch_is_rejected():
+    with pytest.raises(ValueError, match="uyuşmuyor"):
+        _optimize(_source(_photo()), (100, 100), planned_size=(300, 300))
+
+
+@pytest.mark.parametrize("target", [(401, 300), (400, 301), (0, 10)])
+def test_invalid_target_is_rejected(target):
+    with pytest.raises(ValueError, match="Hedef"):
+        _optimize(_source(_photo()), target)
+
+
+def test_corrupt_source_is_an_error():
+    source = _source(_photo())
+    broken = replace(source, data=source.data[:-4000])
+
+    with pytest.raises(OSError):
+        _optimize(broken, (200, 150))
+
+
+def test_memory_limit_applies_to_decoded_size(monkeypatch):
+    """Sınırı aşan JPEG, küçülterek açılabiliyorsa yine işlenir."""
+    monkeypatch.setattr(pdf_image_optimizer, "MAX_DECODED_PIXELS", 40_000)
+    source = _source(_photo(), quality=95)
+
+    assert _optimize(source, (200, 150)).changed
+    # Hedef yarıdan büyükse, sınırlı bir küçülme kabul edilir.
+    relaxed = _optimize(source, (230, 172))
+    assert (relaxed.width_px, relaxed.height_px) == (200, 150)
+
+    with pytest.raises(ValueError, match="bellekte"):
+        _optimize(source, (390, 290))
+
+    with pytest.raises(ValueError, match="bellekte"):
+        _optimize(_source(_photo(), ImageEncoding.SAMPLES), (200, 150))
+
+
+def test_decoded_pixels_follow_the_decoder_scale():
+    assert decoded_pixels(ImageEncoding.JPEG, (800, 800), (100, 100)) == 10_000
+    assert decoded_pixels(ImageEncoding.JPX, (800, 800), (200, 200)) == 40_000
+    assert (
+        decoded_pixels(ImageEncoding.SAMPLES, (800, 800), (100, 100))
+        == 640_000
+    )
+
+
+@pytest.mark.parametrize("sampling", [0, 2])
+def test_photo_loses_only_colour_resolution(sampling):
+    """Fotoğrafta renk çözünürlüğünün yarısı gözle fark edilmez."""
+    source = _source(_photo(), quality=95, subsampling=sampling)
+
+    with Image.open(BytesIO(_optimize(source).data)) as output:
+        assert JpegImagePlugin.get_sampling(output) == 2
 
 
 def test_small_coloured_cells_do_not_fade():
@@ -447,26 +291,31 @@ def test_small_coloured_cells_do_not_fade():
         ]
     )
     source = cells.resize((360, 360), Image.Resampling.NEAREST)
-    buffer = BytesIO()
-    source.save(buffer, "JPEG", quality=98, subsampling=0)
 
-    result = PdfImageOptimizer().optimize_jpeg(
-        buffer.getvalue(),
-        _plan(
-            action=ImageCompressionAction.RECOMPRESS,
-            source_width=360,
-            source_height=360,
-            target_width=360,
-            target_height=360,
-            quality=60,
-        ),
+    result = _optimize(
+        _source(source, quality=98, subsampling=0),
+        (360, 360),
+        planned_size=(360, 360),
     )
 
     assert result.changed
 
-    with Image.open(BytesIO(result.data)) as output:
-        red, _, blue_band = output.convert("RGB").getpixel((184, 181))
+    output = (
+        Image.open(BytesIO(result.data))
+        if result.encoding == ImageEncoding.JPEG
+        else source
+    )
+    red, _, blue_band = output.convert("RGB").getpixel((184, 181))
 
     # Sarı karenin merkezi mavi komşularına karışmaz.
     assert red > 200
     assert blue_band < 80
+
+
+def test_sample_estimate_separates_photo_from_blank():
+    photo = sample_bits_per_pixel(_source(_photo(), ImageEncoding.SAMPLES))
+    blank = sample_bits_per_pixel(
+        _source(Image.new("RGB", SIZE), ImageEncoding.SAMPLES)
+    )
+
+    assert blank < 0.1 < photo

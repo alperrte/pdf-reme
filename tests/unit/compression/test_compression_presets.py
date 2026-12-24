@@ -1,10 +1,14 @@
+from dataclasses import replace
+
 import pytest
 
 from pdf_reme.application.compression.options import (
     CompressionProfile,
+    PdfCompressionOptions,
 )
 from pdf_reme.application.compression.presets import (
     get_preset_options,
+    raster_options,
 )
 
 
@@ -18,21 +22,21 @@ from pdf_reme.application.compression.presets import (
     [
         (
             CompressionProfile.LIGHT,
-            200,
-            300,
-            88,
+            150,
+            220,
+            85,
         ),
         (
             CompressionProfile.BALANCED,
-            120,
-            200,
-            78,
+            96,
+            144,
+            72,
         ),
         (
             CompressionProfile.STRONG,
             72,
-            150,
-            60,
+            100,
+            52,
         ),
     ],
 )
@@ -60,3 +64,24 @@ def test_custom_profile_has_no_fixed_preset():
         get_preset_options(
             CompressionProfile.CUSTOM
         )
+
+
+def test_raster_keeps_text_readable_with_higher_settings():
+    options = replace(
+        get_preset_options(CompressionProfile.STRONG),
+        target_size_bytes=1000,
+        allow_raster_fallback=True,
+    )
+
+    raster = raster_options(options)
+
+    assert raster.max_dpi > options.max_dpi
+    assert raster.image_quality > options.image_quality
+    assert raster.target_size_bytes == 1000
+    assert raster.allow_raster_fallback
+
+
+def test_raster_uses_the_values_entered_by_the_user():
+    options = PdfCompressionOptions(CompressionProfile.CUSTOM, 50, 90, 40)
+
+    assert raster_options(options) == options

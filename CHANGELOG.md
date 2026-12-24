@@ -23,10 +23,18 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/) düzenini izler;
   renk profilleri ve metadata korunur; çıktı kaydedilmeden önce kaynakla karşılaştırılır.
 - **Güçlü profil artık sayfaları izinsiz görüntüye çevirmez.** V1.0 bunu haber vermeden yapabiliyor,
   metin seçilemez ve aranamaz hale geliyordu.
-- **Birçok PDF, V1.0'dakinden daha az küçülür.** V1.1 yalnızca güvenle işleyebildiği JPEG görselleri
-  yeniden kodlar; PNG kaynaklı görselleri kayıpsız iyileştirir. Ölçümler:
-  [docs/benchmarks/v1.1.md](docs/benchmarks/v1.1.md).
+- **Sıkıştırma güçlendi.** 32 gerçek PDF'te sayfalar görüntüye çevrilmeden toplam küçülme Hafif %39,
+  Dengeli %60, Güçlü %73. Fotoğraflar JPEG'e çevrilir; çizim ve ekran görüntüleri, çok yer kaplamıyorsa kayıpsız kalır.
+  CMYK, saydam, JPEG 2000, form içindeki ve çok büyük görseller de küçültülür. Ölçümler ve rakiplerle
+  karşılaştırma: [docs/benchmarks/v1.1.md](docs/benchmarks/v1.1.md).
+- Belgede birden çok kez bulunan aynı görsel, yazı tipi ve veri tek kopyaya indirilir.
 - Kazanç %1'in altındaysa orijinal dosya aynen korunur. Çıktı hiçbir zaman kaynaktan büyük olmaz.
+
+### Düzeltildi
+
+- V1.0'ın Güçlü profili, görüntüye çevirdiği sayfalarda birçok belgede zemini siyah yapıyor ve metni
+  okunmaz hale getiriyordu.
+- Belge seçicide ekran okuyucular belge adını okuyamıyordu.
 
 ### Güvenlik
 

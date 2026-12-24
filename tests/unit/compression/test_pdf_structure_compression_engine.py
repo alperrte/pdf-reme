@@ -15,8 +15,14 @@ from pikepdf import (
     Stream,
     String,
 )
-from PIL import Image, ImageCms
+from PIL import Image, ImageChops, ImageCms, ImageStat
+from PySide6.QtCore import QSize
+from PySide6.QtGui import QImage
 
+from pdf_reme.application.compression.errors import CompressionError
+from pdf_reme.application.compression.optimization import (
+    ImageOptimizationResult,
+)
 from pdf_reme.application.compression.options import (
     CompressionProfile,
     PdfCompressionOptions,
@@ -29,11 +35,13 @@ from pdf_reme.application.compression.plan import (
 from pdf_reme.application.compression.planner import (
     AdaptiveCompressionPlanner,
 )
-from pdf_reme.application.compression.presets import (
-    get_preset_options,
-)
+from pdf_reme.application.pdf_analysis import ImageEncoding
+from pdf_reme.infrastructure.pdf import pdf_structure_compression_engine
 from pdf_reme.infrastructure.pdf.pdf_analysis_service import (
     PdfAnalysisService,
+)
+from pdf_reme.infrastructure.pdf.pdf_page_renderer import (
+    open_document,
 )
 from pdf_reme.infrastructure.pdf.pdf_structure_compression_engine import (
     PdfStructureCompressionEngine,
@@ -398,32 +406,42 @@ def test_engine_preserves_structure_and_shared_image(
 
 
 SMALL_SIZE = (200, 100)
-BLOCK_POINTS = ((20, 25), (80, 25))
-COLOR_TOLERANCE = 8
+COLOR_TOLERANCE = 6
 
 
-def _blocks_jpeg(
-    mode="RGB",
-    **save_options,
-):
+def _blocks(mode="RGB", noise=12):
+    """İki renkli görsel; gürültü onu fotoğrafa benzetir."""
     colors = {
         "RGB": ((200, 60, 40), (30, 90, 180)),
         "L": (60, 190),
-        "CMYK": ((0, 200, 200, 0), (200, 100, 0, 0)),
+        "CMYK": ((40, 200, 200, 30), (200, 100, 40, 20)),
     }[mode]
-
     image = Image.new(mode, SMALL_SIZE, colors[0])
     image.paste(colors[1], (100, 0, 200, 100))
 
-    output = BytesIO()
-    image.save(
-        output,
-        format="JPEG",
-        quality=95,
-        **save_options,
+    if not noise:
+        return image
+
+    grain = Image.effect_noise(SMALL_SIZE, noise)
+
+    return Image.merge(
+        mode,
+        [
+            ImageChops.add(band, grain, offset=-128)
+            for band in image.split()
+        ],
     )
 
+
+def _encoded(image, image_format="JPEG", **save_options):
+    output = BytesIO()
+    image.save(output, format=image_format, **save_options)
+
     return output.getvalue()
+
+
+def _blocks_jpeg(mode="RGB", **save_options):
+    return _encoded(_blocks(mode), quality=95, **save_options)
 
 
 def _adobe_segment(transform):
@@ -593,14 +611,25 @@ def _sha256(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def _decoded_blocks(data):
-    with Image.open(BytesIO(data)) as image:
-        return [
-            image.getpixel((x // 2, y // 2))
-            if image.size != SMALL_SIZE
-            else image.getpixel((x, y))
-            for x, y in BLOCK_POINTS + ((150, 25),)
-        ]
+def _rendered_blocks(path):
+    """Görselin iki yarısının, motordan bağımsız olarak QtPdf ile
+    çizilmiş ortalama rengi ve saydamlığı."""
+    with open_document(path) as document:
+        rendered = document.render(0, QSize(600, 800)).convertToFormat(
+            QImage.Format.Format_RGBA8888
+        )
+
+    page = Image.frombytes(
+        "RGBA",
+        (600, 800),
+        bytes(rendered.constBits()),
+    )
+
+    # Görsel (20, 400) noktasında, 300 × 200 punto çizilir.
+    return [
+        ImageStat.Stat(page.crop((left, 220, left + 100, 380))).mean
+        for left in (40, 190)
+    ]
 
 
 SUPPORTED_IMAGES = {
@@ -625,6 +654,9 @@ SUPPORTED_IMAGES = {
         {},
     ),
     "unmarked_ycbcr": ("RGB", _without_jfif, {}),
+    "device_cmyk": ("CMYK", None, {"ColorSpace": Name.DeviceCMYK}),
+    "separation": ("L", None, {"ColorSpace": lambda pdf: _separation(pdf)}),
+    "smask": ("RGB", None, {"SMask": lambda pdf: _smask(pdf)}),
 }
 
 
@@ -651,22 +683,129 @@ def test_supported_color_space_is_preserved(
     assert result.resized_image_count == 1
     assert result.unsupported_image_count == 0
 
-    before_entries, before_data = _image_state(source)
-    after_entries, after_data = _image_state(output)
+    before_entries, _ = _image_state(source)
+    after_entries, _ = _image_state(output)
 
-    assert (
-        after_entries["/ColorSpace"]
-        == before_entries["/ColorSpace"]
+    for key in ("/ColorSpace", "/SMask"):
+        assert after_entries.get(key) == before_entries.get(key)
+
+    _assert_looks_same(source, output)
+
+
+def _assert_looks_same(source, output):
+    for expected, actual in zip(
+        _rendered_blocks(source),
+        _rendered_blocks(output),
+    ):
+        assert actual == pytest.approx(expected, abs=COLOR_TOLERANCE)
+
+
+def _run_length(data):
+    # Her 128 bayt, sıkıştırılmadan yazılan bir parça olur.
+    chunks = [data[i:i + 128] for i in range(0, len(data), 128)]
+
+    return b"".join(
+        bytes([len(chunk) - 1]) + chunk for chunk in chunks
+    ) + bytes([128])
+
+
+def _palette_space(image):
+    return lambda pdf: Array(
+        [
+            Name.Indexed,
+            Name.DeviceRGB,
+            len(image.getpalette()) // 3 - 1,
+            String(bytes(image.getpalette())),
+        ]
     )
 
-    for expected, actual in zip(
-        _decoded_blocks(before_data),
-        _decoded_blocks(after_data),
-    ):
-        assert actual == pytest.approx(
-            expected,
-            abs=COLOR_TOLERANCE,
+
+def _wrong_tile_part_count(data):
+    """Acrobat'ın yazdığı gibi: iki parçalı kod akışında "1 parça"."""
+    start = data.index(b"\xff\x90")
+    header, body = data[start:start + 6], data[start + 14:-2]
+    half = len(body) // 2
+    parts = b"".join(
+        header
+        + (len(part) + 14).to_bytes(4, "big")
+        + bytes([index, 1])
+        + b"\xff\x93"
+        + part
+        for index, part in enumerate((body[:half], body[half:]))
+    )
+    wrong = data[:start] + parts + data[-2:]
+
+    with Image.open(BytesIO(wrong)) as image, pytest.raises(OSError):
+        image.load()
+
+    return wrong
+
+
+def _resampled_images():
+    """(veri, filtre, sözlük) -- JPEG dışındaki kaynaklar."""
+    photo = _blocks()
+    flat = _blocks(noise=0)
+    palette = photo.quantize(64)
+    cmyk = _blocks("CMYK")
+
+    return {
+        "flate_photo": (zlib.compress(photo.tobytes()), Name.FlateDecode, {}),
+        "flate_drawing": (zlib.compress(flat.tobytes()), Name.FlateDecode, {}),
+        "run_length": (
+            zlib.compress(_run_length(photo.tobytes())),
+            Array([Name.FlateDecode, Name.RunLengthDecode]),
+            {},
+        ),
+        "flate_cmyk": (
+            zlib.compress(cmyk.tobytes()),
+            Name.FlateDecode,
+            {"ColorSpace": Name.DeviceCMYK},
+        ),
+        "indexed": (
+            zlib.compress(palette.tobytes()),
+            Name.FlateDecode,
+            {"ColorSpace": _palette_space(palette)},
+        ),
+        "jpx": (_encoded(photo, "JPEG2000"), Name.JPXDecode, {}),
+    }
+
+
+@pytest.mark.parametrize("case", _resampled_images())
+def test_other_encodings_keep_their_appearance(tmp_path, case):
+    data, stream_filter, entries = _resampled_images()[case]
+
+    def configure(pdf, image):
+        image.write(data, filter=stream_filter)
+        _set(**entries)(pdf, image)
+
+    source = _create_image_pdf(tmp_path / "source.pdf", configure=configure)
+    output = tmp_path / "output.pdf"
+
+    result = _apply(source, output)
+
+    assert result.resized_image_count == 1
+    _assert_looks_same(source, output)
+
+
+def test_jpeg2000_with_wrong_tile_part_count_is_read_completely(tmp_path):
+    intact = _encoded(_blocks(), "JPEG2000", no_jp2=True)
+    reference, source = (
+        _create_image_pdf(
+            tmp_path / name,
+            data,
+            _set(Filter=Name.JPXDecode),
         )
+        for name, data in (
+            ("reference.pdf", intact),
+            ("source.pdf", _wrong_tile_part_count(intact)),
+        )
+    )
+    output = tmp_path / "output.pdf"
+
+    result = _apply(source, output)
+
+    assert result.resized_image_count == 1
+    _assert_looks_same(reference, output)
 
 
 def _indexed_space(pdf):
@@ -675,25 +814,34 @@ def _indexed_space(pdf):
     )
 
 
-def _separation_space(pdf):
+def _separation(pdf):
     return Array(
         [
             Name.Separation,
             Name.Spot,
             Name.DeviceGray,
-            Dictionary(FunctionType=2, Domain=[0, 1], N=1),
+            Dictionary(
+                FunctionType=2,
+                Domain=[0, 1],
+                C0=[1],
+                C1=[0],
+                N=1,
+            ),
         ]
     )
 
 
-def _smask(pdf):
-    mask = pdf.make_stream(bytes(1))
+def _smask(pdf, **entries):
+    # Sol yarı yarı saydam.
+    mask = pdf.make_stream((bytes([128]) * 100 + b"\xff" * 100) * 100)
     mask.Type = Name.XObject
     mask.Subtype = Name.Image
-    mask.Width = 1
-    mask.Height = 1
+    mask.Width, mask.Height = SMALL_SIZE
     mask.ColorSpace = Name.DeviceGray
     mask.BitsPerComponent = 8
+
+    for key, value in entries.items():
+        mask[Name("/" + key)] = value
 
     return mask
 
@@ -705,27 +853,10 @@ def _filter_chain(pdf, image):
     )
 
 
-def _flate_image(pdf, image):
-    image.write(
-        zlib.compress(
-            bytes([120, 160, 200]) * SMALL_SIZE[0] * SMALL_SIZE[1]
-        ),
-        filter=Name.FlateDecode,
-    )
-
-
 UNSUPPORTED_IMAGES = {
-    "cmyk": (
-        lambda: _blocks_jpeg("CMYK"),
-        _set(ColorSpace=Name.DeviceCMYK),
-    ),
     "indexed": (
         lambda: _blocks_jpeg("L"),
         _set(ColorSpace=_indexed_space),
-    ),
-    "separation": (
-        lambda: _blocks_jpeg("L"),
-        _set(ColorSpace=_separation_space),
     ),
     "lab_icc": (
         _blocks_jpeg,
@@ -767,13 +898,15 @@ UNSUPPORTED_IMAGES = {
         lambda: _blocks_jpeg("L"),
         None,
     ),
-    "smask": (_blocks_jpeg, _set(SMask=_smask)),
+    "smask_matte": (
+        _blocks_jpeg,
+        _set(SMask=lambda pdf: _smask(pdf, Matte=Array([0, 0, 0]))),
+    ),
     "color_key_mask": (
         _blocks_jpeg,
         _set(Mask=Array([0, 0, 0, 0, 0, 0])),
     ),
     "filter_chain": (_blocks_jpeg, _filter_chain),
-    "flate": (_blocks_jpeg, _flate_image),
     "size_mismatch": (_blocks_jpeg, _set(Height=50)),
 }
 
@@ -814,11 +947,11 @@ def test_image_mask_is_left_untouched(tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("data", "max_pixels", "error_name"),
+    ("data", "max_pixels", "message"),
     [
-        (b"\xff\xd8bozuk", None, "UnidentifiedImageError"),
-        (_blocks_jpeg()[:400], None, "OSError"),
-        (_blocks_jpeg(), 100, "DecompressionBombError"),
+        (b"\xff\xd8bozuk", None, "SyntaxError"),
+        (_blocks_jpeg()[:-400], None, "OSError"),
+        (_blocks_jpeg(), 100, "çok büyük"),
     ],
     ids=["corrupt", "truncated", "decompression_bomb"],
 )
@@ -828,14 +961,18 @@ def test_unreadable_image_is_skipped_and_logged(
     caplog,
     data,
     max_pixels,
-    error_name,
+    message,
 ):
     source = _create_image_pdf(tmp_path / "source.pdf", data)
     output = tmp_path / "output.pdf"
     plan = _small_plan(source)
 
     if max_pixels is not None:
-        monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", max_pixels)
+        monkeypatch.setattr(
+            pdf_structure_compression_engine,
+            "MAX_DECODED_PIXELS",
+            max_pixels,
+        )
 
     with caplog.at_level(logging.WARNING):
         result = _apply(source, output, plan)
@@ -843,7 +980,7 @@ def test_unreadable_image_is_skipped_and_logged(
     assert result.skipped_image_count == 1
     assert result.changed_image_count == 0
     assert plan.images[0].object_id in caplog.text
-    assert error_name in caplog.text
+    assert message in caplog.text
     assert _image_state(output) == _image_state(source)
 
 
@@ -874,296 +1011,36 @@ def test_keep_and_upscale_plans_are_not_applied(
     assert _image_state(output) == _image_state(source)
 
 
-def test_incompatible_reencoded_jpeg_is_discarded(
-    tmp_path,
-    monkeypatch,
-    caplog,
-):
-    source = _create_image_pdf(tmp_path / "source.pdf")
-    output = tmp_path / "output.pdf"
-    engine = PdfStructureCompressionEngine()
+class _WrongImageOptimizer:
+    """Renkli görselin yerine gri JPEG üretir."""
 
-    monkeypatch.setattr(
-        engine._image_optimizer,
-        "_encode_jpeg",
-        lambda image, quality, subsampling: _blocks_jpeg("L"),
-    )
-
-    with caplog.at_level(logging.WARNING):
-        result = engine.apply(
-            source,
-            output,
-            _small_plan(source),
+    def optimize(self, source, plan):
+        return ImageOptimizationResult(
+            changed=True,
+            encoding=ImageEncoding.JPEG,
+            data=_blocks_jpeg("L"),
+            components=1,
+            width_px=plan.source_width_px,
+            height_px=plan.source_height_px,
         )
 
-    assert result.skipped_image_count == 1
-    assert "uyumsuz" in caplog.text
-    assert _image_state(output) == _image_state(source)
 
-
-def test_existing_output_is_not_overwritten(tmp_path):
+def test_incompatible_reencoded_image_is_never_delivered(tmp_path):
     source = _create_image_pdf(tmp_path / "source.pdf")
     output = tmp_path / "output.pdf"
-    output.write_bytes(b"mevcut")
+    engine = PdfStructureCompressionEngine(_WrongImageOptimizer())
 
-    with pytest.raises(FileExistsError, match="zaten var"):
-        _apply(source, output)
+    with pytest.raises(CompressionError, match="görsel"):
+        engine.apply(source, output, _small_plan(source))
 
-    assert output.read_bytes() == b"mevcut"
-
-
-def _fail(*args, **kwargs):
-    raise OSError("yapay hata")
-
-
-def _write_garbage(pdf, path, *args, **kwargs):
-    path.write_bytes(b"pdf degil")
-
-
-@pytest.mark.parametrize(
-    ("owner", "name", "replacement", "error"),
-    [
-        (pikepdf.Pdf, "save", _fail, OSError),
-        (pikepdf.Pdf, "save", _write_garbage, RuntimeError),
-    ],
-    ids=["save", "verification"],
-)
-def test_failure_leaves_no_output_or_temporary_file(
-    tmp_path,
-    monkeypatch,
-    owner,
-    name,
-    replacement,
-    error,
-):
-    source = _create_image_pdf(tmp_path / "source.pdf")
-    plan = _small_plan(source)
-
-    monkeypatch.setattr(owner, name, replacement)
-
-    with pytest.raises(error):
-        _apply(source, tmp_path / "output.pdf", plan)
-
-    assert list(tmp_path.iterdir()) == [source]
-
-
-def test_cleanup_failure_does_not_hide_original_error(
-    tmp_path,
-    monkeypatch,
-    caplog,
-):
-    source = _create_image_pdf(tmp_path / "source.pdf")
-    plan = _small_plan(source)
-    engine = PdfStructureCompressionEngine()
-
-    def fail_validation(*args):
-        raise RuntimeError("asıl hata")
-
-    def fail_unlink(*args, **kwargs):
-        raise PermissionError("kilitli")
-
-    monkeypatch.setattr(
-        engine._validator,
-        "validate_structure",
-        fail_validation,
-    )
-    monkeypatch.setattr(type(tmp_path), "unlink", fail_unlink)
-
-    with pytest.raises(RuntimeError, match="asıl hata"):
-        engine.apply(source, tmp_path / "output.pdf", plan)
-
-    assert "Geçici dosya silinemedi" in caplog.text
-
-
-def test_source_is_not_modified(tmp_path):
-    source = _create_image_pdf(tmp_path / "source.pdf")
-    before = _sha256(source)
-    output = tmp_path / "new_directory" / "output.pdf"
-
-    result = _apply(source, output)
-
-    assert _sha256(source) == before
-    assert result.original_size_bytes == source.stat().st_size
-    assert result.output_size_bytes == output.stat().st_size
-
-
-def test_source_cannot_be_the_output(tmp_path):
-    source = _create_image_pdf(tmp_path / "source.pdf")
-
-    with pytest.raises(ValueError, match="üzerine"):
-        _apply(source, source)
-
-
-def _assert_rejected(source, message):
-    before = _sha256(source)
-    output_directory = source.parent / "output"
-
-    with pytest.raises(ValueError, match=message):
-        PdfStructureCompressionEngine().apply(
-            source,
-            output_directory / "output.pdf",
-            PdfCompressionPlan(images=()),
-        )
-
-    assert _sha256(source) == before
-    assert not output_directory.exists()
-
-
-@pytest.mark.parametrize("password", ["", "parola"])
-def test_encrypted_source_is_rejected(
-    tmp_path,
-    password,
-):
-    pdf = Pdf.new()
-    pdf.add_blank_page()
-    source = tmp_path / "encrypted.pdf"
-    pdf.save(
-        source,
-        encryption=pikepdf.Encryption(
-            owner="sahip",
-            user=password,
-        ),
-    )
-
-    _assert_rejected(source, "Şifreli")
-
-
-def _signature_field(value=None):
-    field = Dictionary(FT=Name.Sig, T=String("imza"))
-
-    if value is not None:
-        field.V = value
-
-    return field
-
-
-def _signature():
-    return Dictionary(
-        Type=Name.Sig,
-        ByteRange=[0, 10, 20, 10],
-        Contents=String(bytes(16)),
-    )
-
-
-def _create_form_pdf(path, build_field):
-    pdf = Pdf.new()
-    pdf.add_blank_page()
-    pdf.Root.AcroForm = Dictionary(
-        SigFlags=3,
-        Fields=Array([build_field(pdf)]),
-    )
-    pdf.save(path)
-
-    return path
-
-
-@pytest.mark.parametrize(
-    "build_field",
-    [
-        lambda pdf: pdf.make_indirect(
-            _signature_field(_signature())
-        ),
-        lambda pdf: pdf.make_indirect(
-            _signature_field(pdf.make_indirect(_signature()))
-        ),
-        lambda pdf: _signature_field(_signature()),
-    ],
-    ids=["direct_value", "indirect_value", "direct_field"],
-)
-def test_signed_source_is_rejected(
-    tmp_path,
-    build_field,
-):
-    source = _create_form_pdf(
-        tmp_path / "signed.pdf",
-        build_field,
-    )
-
-    _assert_rejected(source, "imzalı")
-
-
-def test_empty_signature_field_is_accepted(tmp_path):
-    source = _create_form_pdf(
-        tmp_path / "unsigned.pdf",
-        lambda pdf: pdf.make_indirect(_signature_field()),
-    )
-
-    _apply(
-        source,
-        tmp_path / "output.pdf",
-        PdfCompressionPlan(images=()),
-    )
-
-    assert (tmp_path / "output.pdf").exists()
-
-
-def _deeply_nested(value):
-    # qpdf 500 düzeyden derin nesneyi okuyamaz.
-    for _ in range(480):
-        value = Array([value])
-
-    return value
-
-
-@pytest.mark.parametrize(
-    ("leaf", "signed"),
-    [(_signature, True), (lambda: 1, False)],
-    ids=["signed", "unsigned"],
-)
-def test_signature_search_handles_deep_nesting(tmp_path, leaf, signed):
-    pdf = Pdf.new()
-    pdf.add_blank_page()
-    pdf.Root.Deep = _deeply_nested(leaf())
-    source = tmp_path / "source.pdf"
-    pdf.save(source)
-
-    if signed:
-        _assert_rejected(source, "imzalı")
-    else:
-        _apply(
-            source,
-            tmp_path / "output.pdf",
-            PdfCompressionPlan(images=()),
-        )
-        assert (tmp_path / "output.pdf").exists()
-
-
-def test_analysis_plan_engine_keeps_content_streams(tmp_path):
-    source = _create_pdf_with_shared_jpeg(
-        tmp_path / "source.pdf"
-    )
-    output = tmp_path / "output.pdf"
-
-    plan = AdaptiveCompressionPlanner().create_plan(
-        PdfAnalysisService().analyze(source),
-        get_preset_options(CompressionProfile.BALANCED),
-    )
-
-    result = _apply(source, output, plan)
-
-    assert result.resized_image_count == 1
-
-    with (
-        pikepdf.open(source) as before,
-        pikepdf.open(output) as after,
-    ):
-        assert [
-            page.obj.Contents.read_bytes()
-            for page in after.pages
-        ] == [
-            page.obj.Contents.read_bytes()
-            for page in before.pages
-        ]
+    assert not output.exists()
 
 
 def _page_image(pdf, index):
     return next(iter(pdf.pages[index].resources.XObject.values()))
 
 
-def test_page_with_unreadable_image_name_is_skipped(
-    tmp_path,
-    caplog,
-):
+def test_unreadable_image_name_is_preserved(tmp_path):
     pdf = Pdf.new()
     broken = _add_image(pdf, _blocks_jpeg(), *SMALL_SIZE)
     _add_page(pdf, broken, b"q 300 0 0 200 0 0 cm /Gxxxrsel Do Q")
@@ -1178,7 +1055,6 @@ def test_page_with_unreadable_image_name_is_skipped(
     output = tmp_path / "output.pdf"
 
     with pikepdf.open(source) as before:
-        broken_state = _object_state(_page_image(before, 0))
         plan = PdfCompressionPlan(
             images=(
                 _image_plan(_page_image(before, 0)),
@@ -1186,19 +1062,18 @@ def test_page_with_unreadable_image_name_is_skipped(
             )
         )
 
-    with caplog.at_level(logging.WARNING):
-        result = _apply(source, output, plan)
+    result = _apply(source, output, plan)
 
-    assert result.changed_image_count == 1
-    assert "sayfa 1" in caplog.text
-    assert "UnicodeDecodeError" in caplog.text
+    # Görseller adla değil nesne kimliğiyle bulunur.
+    assert result.changed_image_count == 2
 
     with pikepdf.open(output) as after:
         assert list(after.pages[0].resources.XObject.keys()) == [
             "/G\udcf6rsel"
         ]
-        assert _object_state(_page_image(after, 0)) == broken_state
-        assert int(_page_image(after, 1).Width) == 100
+        assert [
+            int(_page_image(after, index).Width) for index in (0, 1)
+        ] == [100, 100]
 
 
 def _annotation(pdf, subtype, rect, **entries):

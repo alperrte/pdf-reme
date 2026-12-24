@@ -40,6 +40,7 @@ from pdf_reme.application.compression.target_optimizer import (
 from pdf_reme.infrastructure.pdf.pdf_compression_pipeline import (
     PdfCompressionPipeline,
 )
+from pdf_reme.infrastructure.pdf.pdf_image_usage import PdfImageUsage
 
 BALANCED = get_preset_options(CompressionProfile.BALANCED)
 TEXT = b"BT /F1 12 Tf 20 700 Td (PDF-REME metin) Tj ET"
@@ -760,8 +761,8 @@ def test_intermediate_target_is_reached_within_the_floors(
 
     for _, _, plan in attempts:
         for image in plan.images:
-            # 150 punto genişlikte 120 DPI = 250 piksel.
-            assert image.target_width_px >= 250
+            # 150 punto genişlikte 96 DPI = 200 piksel.
+            assert image.target_width_px >= 200
             assert image.target_quality >= 60
 
     with pikepdf.open(output) as pdf:
@@ -823,7 +824,7 @@ def test_unreachable_target_offers_the_smallest_candidate(
     )
 
     image = attempts[-1][2].images[0]
-    assert (image.target_width_px, image.target_quality) == (250, 60)
+    assert (image.target_width_px, image.target_quality) == (200, 60)
     assert outcome.attempt_count == 1
     assert not outcome.original_preserved
     assert outcome.target_reached is False
@@ -1059,21 +1060,18 @@ def _cancel_on_call(monkeypatch, owner, name, token):
 @pytest.mark.parametrize(
     ("stage", "name"),
     [
-        (lambda pipeline: pipeline._analysis_service, "_analyze_page_content"),
-        (
-            lambda pipeline: pipeline._analysis_service,
-            "_collect_page_image_usage",
-        ),
+        (lambda pipeline: PdfImageUsage, "add_page"),
+        (lambda pipeline: pipeline._analysis_service, "_analyze_image"),
         (lambda pipeline: pipeline._analysis_service, "_referenced_objects"),
         (lambda pipeline: pipeline._estimator, "estimate"),
-        (lambda pipeline: pipeline._engine, "_optimize_image"),
+        (lambda pipeline: pipeline._engine, "_prepare_image"),
         (lambda pipeline: pikepdf.Pdf, "save"),
         (lambda pipeline: pipeline._engine._validator, "_compare_values"),
         (lambda pipeline: pipeline._engine, "apply"),
     ],
     ids=[
-        "page_analysis",
         "page_usage",
+        "image_analysis",
         "stream_measurement",
         "preview",
         "image",
