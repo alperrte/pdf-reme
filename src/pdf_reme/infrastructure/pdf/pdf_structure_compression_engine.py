@@ -27,6 +27,9 @@ from pdf_reme.infrastructure.pdf.pdf_image_support import (
     inspect_image,
     is_safe_jpeg,
 )
+from pdf_reme.infrastructure.pdf.pdf_output_validator import (
+    PdfOutputValidator,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -59,10 +62,15 @@ class PdfStructureCompressionEngine:
     def __init__(
         self,
         image_optimizer: PdfImageOptimizer | None = None,
+        validator: PdfOutputValidator | None = None,
     ) -> None:
         self._image_optimizer = (
             image_optimizer
             or PdfImageOptimizer()
+        )
+        self._validator = (
+            validator
+            or PdfOutputValidator()
         )
 
     def apply(
@@ -85,7 +93,7 @@ class PdfStructureCompressionEngine:
             with self._open_source(source) as pdf:
                 self._reject_protected(pdf)
 
-                outcomes = self._optimize_images(
+                outcomes, changed_ids = self._optimize_images(
                     pdf,
                     plan,
                 )
@@ -105,13 +113,14 @@ class PdfStructureCompressionEngine:
                         pikepdf.ObjectStreamMode.generate
                     ),
                     compress_streams=True,
+                    # XMP metadata olduğu gibi korunur.
+                    fix_metadata_version=False,
                 )
-                page_count = len(pdf.pages)
 
-            self._verify_output(
+            self._validator.validate_structure(
                 source,
                 temp_path,
-                page_count,
+                changed_ids,
             )
 
             self._publish(
@@ -183,34 +192,43 @@ class PdfStructureCompressionEngine:
     ) -> bool:
         """Nesnede veya içine gömülü (dolaylı olmayan)
         sözlüklerde imza sözlüğü arar."""
-        if isinstance(value, pikepdf.Array):
-            children = value
-        elif isinstance(
-            value,
-            (pikepdf.Dictionary, pikepdf.Stream),
-        ):
-            if (
-                "/ByteRange" in value
-                and "/Contents" in value
+        # Özyineleme, derin iç içe nesnelerde sınırı aşar.
+        pending = [value]
+
+        while pending:
+            value = pending.pop()
+
+            if isinstance(value, pikepdf.Array):
+                children = value
+            elif isinstance(
+                value,
+                (pikepdf.Dictionary, pikepdf.Stream),
             ):
-                return True
+                if (
+                    "/ByteRange" in value
+                    and "/Contents" in value
+                ):
+                    return True
 
-            children = value.values()
-        else:
-            return False
+                children = value.values()
+            else:
+                continue
 
-        return any(
-            isinstance(child, pikepdf.Object)
-            and not child.is_indirect
-            and self._contains_signature(child)
-            for child in children
-        )
+            pending.extend(
+                child
+                for child in children
+                if isinstance(child, pikepdf.Object)
+                and not child.is_indirect
+            )
+
+        return False
 
     def _optimize_images(
         self,
         pdf: pikepdf.Pdf,
         plan: PdfCompressionPlan,
-    ) -> Counter:
+    ) -> tuple[Counter, set[str]]:
+        """Sonuç sayaçları ve verisi değişen görsel kimlikleri."""
         plans_by_id = {
             image.object_id: image
             for image in plan.images
@@ -218,6 +236,7 @@ class PdfStructureCompressionEngine:
 
         processed_objects: set[str] = set()
         outcomes: Counter = Counter()
+        changed_ids: set[str] = set()
 
         for page_number, page in enumerate(
             pdf.pages,
@@ -270,7 +289,13 @@ class PdfStructureCompressionEngine:
 
                 outcomes[outcome] += 1
 
-        return outcomes
+                if outcome in (
+                    _ImageOutcome.CHANGED,
+                    _ImageOutcome.RESIZED,
+                ):
+                    changed_ids.add(object_id)
+
+        return outcomes, changed_ids
 
     def _optimize_image(
         self,
@@ -366,42 +391,6 @@ class PdfStructureCompressionEngine:
         os.close(descriptor)
 
         return Path(name)
-
-    def _verify_output(
-        self,
-        source: Path,
-        candidate: Path,
-        page_count: int,
-    ) -> None:
-        source_problem_count = 0
-
-        try:
-            with pikepdf.open(candidate) as pdf:
-                candidate_page_count = len(pdf.pages)
-                problems = pdf.check_pdf_syntax()
-
-            # Gerçek PDF'ler uyarıyla gelebilir; yalnızca
-            # kaynakta olmayan yeni sorunlar hata sayılır.
-            if problems:
-                with pikepdf.open(source) as original:
-                    source_problem_count = len(
-                        original.check_pdf_syntax()
-                    )
-
-        except pikepdf.PdfError as error:
-            raise RuntimeError(
-                "Sıkıştırılmış PDF doğrulanamadı."
-            ) from error
-
-        if candidate_page_count != page_count:
-            raise RuntimeError(
-                "Sıkıştırılmış PDF sayfa sayısı uyuşmuyor."
-            )
-
-        if len(problems) > source_problem_count:
-            raise RuntimeError(
-                "Sıkıştırılmış PDF sözdizimi denetiminden geçemedi."
-            )
 
     def _publish(
         self,

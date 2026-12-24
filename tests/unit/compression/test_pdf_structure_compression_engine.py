@@ -902,16 +902,16 @@ def test_output_created_during_processing_is_not_overwritten(
     source = _create_image_pdf(tmp_path / "source.pdf")
     output = tmp_path / "output.pdf"
     engine = PdfStructureCompressionEngine()
-    verify = engine._verify_output
+    validate = engine._validator.validate_structure
 
-    def verify_then_create_target(*args):
-        verify(*args)
+    def validate_then_create_target(*args):
+        validate(*args)
         output.write_bytes(b"araya giren")
 
     monkeypatch.setattr(
-        engine,
-        "_verify_output",
-        verify_then_create_target,
+        engine._validator,
+        "validate_structure",
+        validate_then_create_target,
     )
 
     with pytest.raises(FileExistsError):
@@ -955,34 +955,6 @@ def test_failure_leaves_no_output_or_temporary_file(
         _apply(source, tmp_path / "output.pdf", plan)
 
     assert list(tmp_path.iterdir()) == [source]
-
-
-@pytest.mark.parametrize(
-    ("page_count", "content", "message"),
-    [
-        (2, b"q Q", "sayfa sayısı"),
-        (1, b"q ] Q", "sözdizimi"),
-    ],
-    ids=["page_count", "new_syntax_problem"],
-)
-def test_verification_rejects_damaged_candidate(
-    tmp_path,
-    page_count,
-    content,
-    message,
-):
-    source = _create_image_pdf(tmp_path / "source.pdf")
-    candidate = tmp_path / "candidate.pdf"
-    pdf = Pdf.new()
-    _add_page(pdf, _add_image(pdf, _blocks_jpeg(), *SMALL_SIZE), content)
-    pdf.save(candidate)
-
-    with pytest.raises(RuntimeError, match=message):
-        PdfStructureCompressionEngine()._verify_output(
-            source,
-            candidate,
-            page_count,
-        )
 
 
 def test_cleanup_failure_does_not_hide_original_error(
@@ -1129,6 +1101,37 @@ def test_empty_signature_field_is_accepted(tmp_path):
     )
 
     assert (tmp_path / "output.pdf").exists()
+
+
+def _deeply_nested(value):
+    # qpdf 500 düzeyden derin nesneyi okuyamaz.
+    for _ in range(480):
+        value = Array([value])
+
+    return value
+
+
+@pytest.mark.parametrize(
+    ("leaf", "signed"),
+    [(_signature, True), (lambda: 1, False)],
+    ids=["signed", "unsigned"],
+)
+def test_signature_search_handles_deep_nesting(tmp_path, leaf, signed):
+    pdf = Pdf.new()
+    pdf.add_blank_page()
+    pdf.Root.Deep = _deeply_nested(leaf())
+    source = tmp_path / "source.pdf"
+    pdf.save(source)
+
+    if signed:
+        _assert_rejected(source, "imzalı")
+    else:
+        _apply(
+            source,
+            tmp_path / "output.pdf",
+            PdfCompressionPlan(images=()),
+        )
+        assert (tmp_path / "output.pdf").exists()
 
 
 def test_analysis_plan_engine_keeps_content_streams(tmp_path):
