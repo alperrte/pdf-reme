@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-v1.0.0-2563EB" alt="Version 1.0.0" />
+  <img src="https://img.shields.io/badge/Version-v1.1.0-2563EB" alt="Version 1.1.0" />
   <img src="https://img.shields.io/badge/Platform-Windows%20x64-0078D4?logo=windows11&amp;logoColor=white" alt="Windows x64" />
   <img src="https://img.shields.io/badge/Document%20Processing-Local-059669" alt="Local document processing" />
   <img src="https://img.shields.io/badge/Python-3776AB?logo=python&amp;logoColor=white" alt="Python" />
@@ -64,10 +64,27 @@ Office → PDF conversion runs locally through the LibreOffice Runtime included 
 
 ### Compression and security
 
-- Light, balanced, and strong PDF compression profiles
+- Light, Balanced, Strong, and Custom PDF compression profiles
+- Optional target size, estimated result, and cancellable compression
+- Compression that preserves text, links, bookmarks, and forms; pages are converted to images only with your permission
 - Protect a PDF with a user password
 - Create an unlocked copy of a protected PDF when the password is known
 - AES-256-based PDF encryption
+
+| Profile | Image resolution | Image quality |
+| --- | --- | --- |
+| Light | 150–220 DPI | 85 |
+| Balanced | 96–144 DPI | 72 |
+| Strong | 72–100 DPI | 52 |
+| Custom | 36–600 DPI | 10–100 |
+
+Compression limits:
+
+- Savings depend on the document. PDFs with photos and color scans shrink the most; text-heavy or already compressed PDFs shrink little, or the original is kept.
+- Digitally signed and password-protected PDFs are not compressed.
+- Not every document can reach a target size; in that case you get the smallest result and see how far over it is.
+
+Measurements: [V1.1 compression report (Turkish)](docs/benchmarks/v1.1.md). Release changes: [CHANGELOG.md (Turkish)](CHANGELOG.md).
 
 ### Document management
 
@@ -119,7 +136,7 @@ Office → PDF conversion runs locally through the LibreOffice Runtime included 
   <tr>
     <td width="50%" valign="top">
       <img src="src/pdf_reme/resources/images/app_images/compress.png" alt="PDF-REME compression screen" width="100%" />
-      <br /><strong>Compress PDF</strong> — Choose from three optimization profiles.
+      <br /><strong>Compress PDF</strong> — Four profiles, a target size, and an estimated result.
     </td>
     <td width="50%" valign="top">
       <img src="src/pdf_reme/resources/images/app_images/encrypt.png" alt="PDF-REME encryption screen" width="100%" />
@@ -155,7 +172,7 @@ Document viewing and processing workflows run on the local machine; files are no
   <img src="src/pdf_reme/resources/images/git_images/yol-haritasi.png" alt="PDF-REME roadmap" width="100%" />
 </p>
 
-The development plan continues with advanced PDF tools and optimization in V1.1, content-level editing and PDF → Office conversion in V2, translation and digital signatures in V3, and local AI features in V4. These capabilities are not part of V1.
+V1.1 brings advanced PDF compression. The development plan continues with content-level editing and PDF → Office conversion in V2, translation and digital signatures in V3, and local AI features in V4. These capabilities are not part of V1.
 
 ## 💻 System requirements
 

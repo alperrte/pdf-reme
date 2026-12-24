@@ -1,0 +1,560 @@
+{
+  "documents": [
+    {
+      "id": "plos-pone-0263282",
+      "url": "https://journals.plos.org/plosone/article/file?id=10.1371/journal.pone.0263282&type=printable",
+      "sha256": "c2dc9d327d253dbd080bd5abad2db31e77354b4302071ccb51fac4976fb07f41",
+      "size_bytes": 2036341,
+      "pages": 14,
+      "producer": "PDFlib+PDI 9.3.1p2 (C++/Win64)",
+      "license": "CC-BY-4.0",
+      "features": [
+        "icc-rgb",
+        "cmyk"
+      ],
+      "expected": "compress"
+    },
+    {
+      "id": "plos-pone-0000217",
+      "url": "https://journals.plos.org/plosone/article/file?id=10.1371/journal.pone.0000217&type=printable",
+      "sha256": "afc9fbe66e69e233b39681af3c60f0a6b219361e3cb969dda450d2b400c19834",
+      "size_bytes": 185118,
+      "pages": 8,
+      "producer": "Acrobat Distiller 6.0.1 (Windows)",
+      "license": "CC-BY-4.0",
+      "features": [
+        "gray",
+        "icc-rgb"
+      ],
+      "expected": "compress"
+    },
+    {
+      "id": "plos-pone-0115253",
+      "url": "https://journals.plos.org/plosone/article/file?id=10.1371/journal.pone.0115253&type=printable",
+      "sha256": "2a23f07d7040f286f8910b47f4d95bcc9aefc302a281df37ae5b868cc4c6e092",
+      "size_bytes": 1794628,
+      "pages": 39,
+      "producer": "Acrobat Distiller 9.0.0 (Windows)",
+      "license": "CC-BY-4.0",
+      "features": [
+        "gray",
+        "rgb",
+        "many-images"
+      ],
+      "expected": "compress"
+    },
+    {
+      "id": "plos-pone-0080000",
+      "url": "https://journals.plos.org/plosone/article/file?id=10.1371/journal.pone.0080000&type=printable",
+      "sha256": "e4be2abcc55e3ff52f85c26c24b235bc4529a54b25131ce551a7bde1d3b3cd1a",
+      "size_bytes": 721924,
+      "pages": 14,
+      "producer": "Antenna House PDF Output Library 6.1.425 (Linux64)",
+      "license": "CC-BY-4.0",
+      "features": [
+        "rgb"
+      ],
+      "expected": "compress"
+    },
+    {
+      "id": "plos-pone-0200000",
+      "url": "https://journals.plos.org/plosone/article/file?id=10.1371/journal.pone.0200000&type=printable",
+      "sha256": "ffaae5fdcfbc3c396d1d87e62d78ea0e114e265590c37618a9e8e1be3340a50d",
+      "size_bytes": 17519975,
+      "pages": 18,
+      "producer": "PDFlib+PDI 8.0.2p1 (C++/Win64); modified using iTextSharp™ 5.5.3 ©2000-2014 iText Group NV (AGPL-version)",
+      "license": "CC-BY-4.0",
+      "features": [
+        "cmyk",
+        "large"
+      ],
+      "expected": "compress"
+    },
+    {
+      "id": "plos-pbio-0020449",
+      "url": "https://journals.plos.org/plosbiology/article/file?id=10.1371/journal.pbio.0020449&type=printable",
+      "sha256": "0aadfcaa7d429ada058895ef4217c5dd3a4f021f91c4ae5634ee9b1d8e66aa77",
+      "size_bytes": 1055928,
+      "pages": 18,
+      "producer": "Acrobat Distiller 6.0.1 for Macintosh",
+      "license": "CC-BY-4.0",
+      "features": [
+        "icc-rgb"
+      ],
+      "expected": "compress"
+    },
+    {
+      "id": "elife-24231",
+      "url": "https://cdn.elifesciences.org/articles/24231/elife-24231-v1.pdf",
+      "sha256": "622b3e78098e3a802c34211bf06e23b61b82cdbc173899dac2c47ce2f08fdb4d",
+      "size_bytes": 13486066,
+      "pages": 59,
+      "producer": "GPL Ghostscript 9.15",
+      "license": "CC-BY-4.0",
+      "features": [
+        "cmyk",
+        "large"
+      ],
+      "expected": "compress"
+    },
+    {
+      "id": "elife-00013",
+      "url": "https://cdn.elifesciences.org/articles/00013/elife-00013-v1.pdf",
+      "sha256": "e30da20db1e6110506ef7cf40f0edac86adb5a617d7379133e6510342c3085dc",
+      "size_bytes": 1448597,
+      "pages": 16,
+      "producer": "Adobe PDF Library 9.0",
+      "license": "CC-BY-4.0",
+      "features": [
+        "separation"
+      ],
+      "expected": "compress"
+    },
+    {
+      "id": "copernicus-tc-7-375",
+      "url": "https://tc.copernicus.org/articles/7/375/2013/tc-7-375-2013.pdf",
+      "sha256": "c1a5f9487021246f6934c754630fd66bd5b25138f8dd5304e4885a31b92825ba",
+      "size_bytes": 6334829,
+      "pages": 19,
+      "producer": "pdfeTeX-1.303",
+      "license": "CC-BY-4.0",
+      "features": [
+        "rgb",
+        "many-images"
+      ],
+      "expected": "compress"
+    },
+    {
+      "id": "copernicus-hess-11-1633",
+      "url": "https://hess.copernicus.org/articles/11/1633/2007/hess-11-1633-2007.pdf",
+      "sha256": "09dc9bb8f5cf2f2fafe18ee65222e5c7ff443053af2f79a059b852e1bd916866",
+      "size_bytes": 1712278,
+      "pages": 12,
+      "producer": "pdfeTeX-1.303",
+      "license": "CC-BY-4.0",
+      "features": [
+        "icc-rgb",
+        "form-xobject"
+      ],
+      "expected": "compress"
+    },
+    {
+      "id": "nist-cswp-29",
+      "url": "https://nvlpubs.nist.gov/nistpubs/CSWP/NIST.CSWP.29.pdf",
+      "sha256": "3c31f46fee98cac0c4323453e5109291a213b4de7fef8c058af9bf67f717433c",
+      "size_bytes": 1518858,
+      "pages": 32,
+      "producer": "Adobe PDF Library 23.8.53",
+      "license": "US-Government-public-domain",
+      "features": [
+        "rgb",
+        "outline",
+        "form"
+      ],
+      "expected": "compress"
+    },
+    {
+      "id": "usgs-70158918",
+      "url": "https://pubs.usgs.gov/unnumbered/70158918/report.pdf",
+      "sha256": "3e0a76707c8243afd7cfb768a1fd946a2eeaf6d7f2d930b933d026a1ce5ec138",
+      "size_bytes": 6330408,
+      "pages": 27,
+      "producer": "Adobe Acrobat 10.1.14 Paper Capture Plug-in",
+      "license": "US-Government-public-domain",
+      "features": [
+        "scan",
+        "gray"
+      ],
+      "expected": "compress"
+    },
+    {
+      "id": "usgs-mf1875",
+      "url": "https://pubs.usgs.gov/mf/1875/plate-1.pdf",
+      "sha256": "8542e233caf6d0f1ee89a9eafc35b4fbed2535b7e419cf32a0e2d5a3a19ed6a6",
+      "size_bytes": 14952624,
+      "pages": 1,
+      "producer": "Adobe Acrobat 10.1.16 Image Conversion Plug-in",
+      "license": "US-Government-public-domain",
+      "features": [
+        "scan",
+        "gray",
+        "large"
+      ],
+      "expected": "compress"
+    },
+    {
+      "id": "usgs-ofr1987147",
+      "url": "https://pubs.usgs.gov/of/1987/0147/ofr1987147.pdf",
+      "sha256": "19804785cc133a3b93c340c1d33789102660fa9aa0cb5dda87672994778ca644",
+      "size_bytes": 136732,
+      "pages": 3,
+      "producer": "Acrobat 5.0 Scan Plug-in for Windows",
+      "license": "US-Government-public-domain",
+      "features": [
+        "scan",
+        "ccitt"
+      ],
+      "expected": "compress"
+    },
+    {
+      "id": "usgs-ofr1999068",
+      "url": "https://pubs.usgs.gov/of/1999/0068/report.pdf",
+      "sha256": "119c2e84f079de681fe84bf3fff7863ec719da9dad96368c1e1f938e14c98e01",
+      "size_bytes": 8058065,
+      "pages": 82,
+      "producer": "SAFER Create 3.000",
+      "license": "US-Government-public-domain",
+      "features": [
+        "scan",
+        "jbig2",
+        "jpx",
+        "cal-gray",
+        "icc-rgb"
+      ],
+      "expected": "compress"
+    },
+    {
+      "id": "usgs-fs2003022",
+      "url": "https://pubs.usgs.gov/fs/2003/0022/report.pdf",
+      "sha256": "40d969481c655ccd441d5c943d926c606a408f79dc3ca54ccb253936c3e60d85",
+      "size_bytes": 261503,
+      "pages": 2,
+      "producer": "Acrobat Distiller 5.0 (Windows)",
+      "license": "US-Government-public-domain",
+      "features": [
+        "icc-rgb"
+      ],
+      "expected": "compress"
+    },
+    {
+      "id": "usgs-ofr20121187",
+      "url": "https://pubs.usgs.gov/of/2012/1187/pdf/ofr20121187.pdf",
+      "sha256": "acdf5a4cbf465ca768c72bd13dff6bcf528a5f549a34bcc92bb9b6e877ed2457",
+      "size_bytes": 17371885,
+      "pages": 131,
+      "producer": "Microsoft® Word 2010",
+      "license": "US-Government-public-domain",
+      "features": [
+        "rgb",
+        "soft-mask",
+        "large"
+      ],
+      "expected": "compress"
+    },
+    {
+      "id": "usgs-fs20173057",
+      "url": "https://pubs.usgs.gov/fs/2017/3057/fs20173057.pdf",
+      "sha256": "301b65d1ce045b44bbdc54217653f757b1d9868b50faeb516bb01e98c50eeb8a",
+      "size_bytes": 491359,
+      "pages": 4,
+      "producer": "Adobe PDF Library 15.0",
+      "license": "US-Government-public-domain",
+      "features": [
+        "jpx",
+        "soft-mask"
+      ],
+      "expected": "compress"
+    },
+    {
+      "id": "usgs-fs2000029",
+      "url": "https://pubs.usgs.gov/fs/2000/0029/report.pdf",
+      "sha256": "8d79d0e8a5be6e5bed7c5ce3fa9c4288329d2452892879e519c9ecf537ae8d46",
+      "size_bytes": 198348,
+      "pages": 23,
+      "producer": "Acrobat Distiller Command 3.01 for Solaris 2.3 and later (SPARC)",
+      "license": "US-Government-public-domain",
+      "features": [
+        "rotated"
+      ],
+      "expected": "compress"
+    },
+    {
+      "id": "usgs-fs20093058",
+      "url": "https://pubs.usgs.gov/fs/2009/3058/pdf/fs2009-3058.pdf",
+      "sha256": "628da436bcf441585bb47f5156f1f4af765b71151f6815e12a4646e8762a76da",
+      "size_bytes": 733118,
+      "pages": 2,
+      "producer": "Adobe PDF Library 9.0",
+      "license": "US-Government-public-domain",
+      "features": [
+        "encrypted"
+      ],
+      "expected": "reject-encrypted"
+    },
+    {
+      "id": "irs-fw4-2023",
+      "url": "https://www.irs.gov/pub/irs-prior/fw4--2023.pdf",
+      "sha256": "317d5f830475bde6867554415b80c1c4eed94d21b6390fe7fcdc119d3b4e96d4",
+      "size_bytes": 188715,
+      "pages": 4,
+      "producer": "Designer 6.5",
+      "license": "US-Government-public-domain",
+      "features": [
+        "signed",
+        "form"
+      ],
+      "expected": "reject-signed"
+    },
+    {
+      "id": "pypdf-geotopo",
+      "url": "https://raw.githubusercontent.com/py-pdf/sample-files/ef81aaf7595f8662f063375a9cd5cb6671ffb295/009-pdflatex-geotopo/GeoTopo.pdf",
+      "sha256": "a0b9242aef9b5a2c4850160cc9aaf64f5c7b8be705d6872ae28aebf5ab512540",
+      "size_bytes": 5321132,
+      "pages": 117,
+      "producer": "pdfTeX-1.40.16",
+      "license": "CC-BY-SA-4.0",
+      "features": [
+        "rgb",
+        "flate",
+        "outline",
+        "text"
+      ],
+      "expected": "compress"
+    },
+    {
+      "id": "pypdf-pdflatex-forms",
+      "url": "https://raw.githubusercontent.com/py-pdf/sample-files/ef81aaf7595f8662f063375a9cd5cb6671ffb295/010-pdflatex-forms/pdflatex-forms.pdf",
+      "sha256": "fc6265298caafffeee9dd2d7f3ae2e53ab9f61ec0561369429d442f731d339da",
+      "size_bytes": 27712,
+      "pages": 1,
+      "producer": "pdfTeX-1.40.23",
+      "license": "CC-BY-SA-4.0",
+      "features": [
+        "form",
+        "no-images"
+      ],
+      "expected": "compress"
+    },
+    {
+      "id": "pypdf-libreoffice-form",
+      "url": "https://raw.githubusercontent.com/py-pdf/sample-files/ef81aaf7595f8662f063375a9cd5cb6671ffb295/012-libreoffice-form/libreoffice-form.pdf",
+      "sha256": "9105eeef8c8cafdb141b7edd768a5e08adffe320d1d4f89e1a7112a2b37d1c57",
+      "size_bytes": 34186,
+      "pages": 1,
+      "producer": "LibreOffice 6.4",
+      "license": "CC-BY-SA-4.0",
+      "features": [
+        "form",
+        "no-images"
+      ],
+      "expected": "compress"
+    },
+    {
+      "id": "pypdf-pdflatex-outline",
+      "url": "https://raw.githubusercontent.com/py-pdf/sample-files/ef81aaf7595f8662f063375a9cd5cb6671ffb295/006-pdflatex-outline/pdflatex-outline.pdf",
+      "sha256": "17b5a4dac75613b82749c7538fc93991a385a5d419cc9832fdba24c1726a031a",
+      "size_bytes": 48722,
+      "pages": 4,
+      "producer": "pdfTeX-1.40.23",
+      "license": "CC-BY-SA-4.0",
+      "features": [
+        "outline",
+        "no-images"
+      ],
+      "expected": "compress"
+    },
+    {
+      "id": "pypdf-google-doc",
+      "url": "https://raw.githubusercontent.com/py-pdf/sample-files/ef81aaf7595f8662f063375a9cd5cb6671ffb295/011-google-doc-document/google-doc-document.pdf",
+      "sha256": "69f6b7f493b1bc55d518942976cbeadc4ec0a36f6d8a6dc24feffc516d35b2c9",
+      "size_bytes": 80100,
+      "pages": 1,
+      "producer": "Skia/PDF m103 Google Docs Renderer",
+      "license": "CC-BY-SA-4.0",
+      "features": [
+        "rgb",
+        "flate"
+      ],
+      "expected": "compress"
+    },
+    {
+      "id": "pypdf-ocg-map",
+      "url": "https://raw.githubusercontent.com/py-pdf/sample-files/ef81aaf7595f8662f063375a9cd5cb6671ffb295/029-optional-content-groups/ocg_map_test.pdf",
+      "sha256": "0d2b6fbcc9e58bda84d4f910d63499451b1825841572ef35616e24ab27f20182",
+      "size_bytes": 313834,
+      "pages": 1,
+      "producer": "",
+      "license": "CC-BY-SA-4.0",
+      "features": [
+        "user-unit",
+        "layers"
+      ],
+      "expected": "compress"
+    },
+    {
+      "id": "pypdf-cropped-rotated",
+      "url": "https://raw.githubusercontent.com/py-pdf/sample-files/ef81aaf7595f8662f063375a9cd5cb6671ffb295/027-cropped-rotated-scaled/cropped-rotated-scaled.pdf",
+      "sha256": "cc195eac510b81123de4f55ac9f8185f2120975a7b75a106460b98615737aacd",
+      "size_bytes": 272039,
+      "pages": 4,
+      "producer": "pypdf",
+      "license": "CC-BY-SA-4.0",
+      "features": [
+        "rotated",
+        "cropped"
+      ],
+      "expected": "compress"
+    },
+    {
+      "id": "govdocs-000016",
+      "url": "https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/000.zip",
+      "member": "000/000016.pdf",
+      "sha256": "58fe21359f9caba5bb1224d65026c5333f9747c1fe8d9d94d8f21294ecc1f53a",
+      "size_bytes": 150586,
+      "pages": 4,
+      "producer": "Acrobat Distiller 4.05 for Windows",
+      "license": "GovDocs1-freely-redistributable",
+      "features": [
+        "cal-rgb",
+        "outline"
+      ],
+      "expected": "compress"
+    },
+    {
+      "id": "govdocs-000168",
+      "url": "https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/000.zip",
+      "member": "000/000168.pdf",
+      "sha256": "b93260f763d014acca7721e46fe0bc7e810dd281c351f03dd7a949857c3c9903",
+      "size_bytes": 552417,
+      "pages": 25,
+      "producer": "",
+      "license": "GovDocs1-freely-redistributable",
+      "features": [
+        "cal-gray",
+        "form",
+        "outline"
+      ],
+      "expected": "compress"
+    },
+    {
+      "id": "govdocs-000155",
+      "url": "https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/000.zip",
+      "member": "000/000155.pdf",
+      "sha256": "5c4ccaaadf5acb5b7589c77fefd522fd2cca7baf454d36b1fe54eed731f8409a",
+      "size_bytes": 1339527,
+      "pages": 41,
+      "producer": "Acrobat Distiller 7.0 (Windows)",
+      "license": "GovDocs1-freely-redistributable",
+      "features": [
+        "icc-rgb",
+        "rotated"
+      ],
+      "expected": "compress"
+    },
+    {
+      "id": "govdocs-100003",
+      "url": "https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/100.zip",
+      "member": "100/100003.pdf",
+      "sha256": "d57afdf60feb06424066ae5c13151b07fa461f7ff461a93c625e1c9d0367f727",
+      "size_bytes": 1021449,
+      "pages": 22,
+      "producer": "Mac OS X 10.4.8 Quartz PDFContext",
+      "license": "GovDocs1-freely-redistributable",
+      "features": [
+        "icc-rgb",
+        "quartz"
+      ],
+      "expected": "compress"
+    },
+    {
+      "id": "govdocs-200195",
+      "url": "https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/200.zip",
+      "member": "200/200195.pdf",
+      "sha256": "a1e86f559cdc7a535a614401583d9819a50981e1048d653fefe5bee312765c54",
+      "size_bytes": 310496,
+      "pages": 4,
+      "producer": "Acrobat Distiller 5.0.5 for Macintosh",
+      "license": "GovDocs1-freely-redistributable",
+      "features": [
+        "cal-rgb",
+        "gray"
+      ],
+      "expected": "compress"
+    },
+    {
+      "id": "govdocs-500007",
+      "url": "https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/500.zip",
+      "member": "500/500007.pdf",
+      "sha256": "68e8d471bfc16bc8a9636f9de0e6355b446f5c81e6de6f1c1c9113208434f83f",
+      "size_bytes": 421410,
+      "pages": 3,
+      "producer": "Mac OS X 10.4.8 Quartz PDFContext",
+      "license": "GovDocs1-freely-redistributable",
+      "features": [
+        "icc-gray",
+        "cal-rgb",
+        "quartz"
+      ],
+      "expected": "compress"
+    },
+    {
+      "id": "usgs-fs1996157",
+      "url": "https://pubs.usgs.gov/fs/1996/0157/report.pdf",
+      "sha256": "aa13d8aaab19421482fe9604199611f7f4487785b7a4dad9afabffa0866c5f44",
+      "size_bytes": 3624501,
+      "pages": 8,
+      "producer": "SAFER Create 3.000",
+      "license": "US-Government-public-domain",
+      "features": [
+        "scan",
+        "jpx"
+      ],
+      "expected": "compress"
+    },
+    {
+      "id": "usgs-fs2002152",
+      "url": "https://pubs.usgs.gov/fs/2002/0152/report.pdf",
+      "sha256": "31aa10f75f85f390c2924494b03eb8d0d38ad25fdfbe2e816e30da6f01953d45",
+      "size_bytes": 4669089,
+      "pages": 8,
+      "producer": "SAFER Create 3.000",
+      "license": "US-Government-public-domain",
+      "features": [
+        "scan",
+        "icc-rgb"
+      ],
+      "expected": "compress"
+    },
+    {
+      "id": "usgs-fs20063056",
+      "url": "https://pubs.usgs.gov/fs/2006/3056/fs2006-3056.pdf",
+      "sha256": "66deed256e89004b1697aedc62274a7f23e67e501351ae64082d310d2755eeec",
+      "size_bytes": 3031157,
+      "pages": 3,
+      "producer": "Adobe PDF Library 6.0",
+      "license": "US-Government-public-domain",
+      "features": [
+        "cmyk"
+      ],
+      "expected": "compress"
+    },
+    {
+      "id": "usgs-fs2000028",
+      "url": "https://pubs.usgs.gov/fs/0028-00/report.pdf",
+      "sha256": "2844213229d1e8f9862b3a887a5e92c8004fca1b45b29213a712ccd3c1699f11",
+      "size_bytes": 2035193,
+      "pages": 4,
+      "producer": "Adobe PDF Library 2.0",
+      "license": "US-Government-public-domain",
+      "features": [
+        "rgb",
+        "flate"
+      ],
+      "expected": "compress"
+    },
+    {
+      "id": "usgs-fs20083073",
+      "url": "https://pubs.usgs.gov/fs/2008/3073/pdf/FS08-3073_508.pdf",
+      "sha256": "7d8ad6b040241bc998ce4d949c57acb21d3db993c3e3288d677c8bf3ec4edb8e",
+      "size_bytes": 6317589,
+      "pages": 4,
+      "producer": "Adobe PDF Library 8.0",
+      "license": "US-Government-public-domain",
+      "features": [
+        "cmyk",
+        "flate"
+      ],
+      "expected": "compress"
+    }
+  ]
+}

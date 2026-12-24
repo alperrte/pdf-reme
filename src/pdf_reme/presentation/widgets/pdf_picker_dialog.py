@@ -1,5 +1,4 @@
 import qtawesome as qta
-
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
@@ -29,6 +28,10 @@ _SHADOW_MARGIN = 26
 _DIALOG_WIDTH = 480
 _ROW_HEIGHT = 58
 _LIST_HEIGHT = 292
+
+
+def _document_meta(document: Document) -> str:
+    return format_document_meta(document, date=document.created_at)
 
 
 class PdfPickerDialog(QDialog):
@@ -193,6 +196,11 @@ class PdfPickerDialog(QDialog):
             item = QListWidgetItem()
             item.setData(Qt.ItemDataRole.UserRole, document.stored_path)
             item.setSizeHint(QSize(0, _ROW_HEIGHT))
+            # Satırı widget çizer; ekran okuyucu yalnızca öğeyi görür.
+            item.setData(
+                Qt.ItemDataRole.AccessibleTextRole,
+                f"{document.display_name}, {_document_meta(document)}",
+            )
 
             self._list.addItem(item)
             self._list.setItemWidget(item, self._build_row(document))
@@ -238,9 +246,7 @@ class PdfPickerDialog(QDialog):
         name_label = QLabel(document.display_name)
         name_label.setObjectName("appDialogItemName")
 
-        detail_label = QLabel(
-            format_document_meta(document, date=document.created_at)
-        )
+        detail_label = QLabel(_document_meta(document))
         detail_label.setObjectName("appDialogItemDetail")
 
         text_column.addStretch(1)

@@ -1,9 +1,12 @@
+from collections.abc import Callable
+
 from PySide6.QtCore import QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import (
     QFrame,
     QLabel,
     QProgressBar,
+    QPushButton,
     QVBoxLayout,
     QWidget,
 )
@@ -75,6 +78,7 @@ class BusyOverlay(QFrame):
         super().__init__(parent)
 
         self._theme_manager = get_theme_manager()
+        self._on_cancel: Callable[[], None] | None = None
 
         self.setObjectName("busyOverlay")
         self.hide()
@@ -106,15 +110,28 @@ class BusyOverlay(QFrame):
         self._detail_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._detail_label.hide()
 
+        self._cancel_button = QPushButton()
+        self._cancel_button.setObjectName("opSecondaryButton")
+        self._cancel_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._cancel_button.clicked.connect(self._cancel)
+        self._cancel_button.hide()
+
         layout.addWidget(self._spinner, 0, Qt.AlignmentFlag.AlignHCenter)
         layout.addWidget(self._label)
         layout.addWidget(self._progress_bar, 0, Qt.AlignmentFlag.AlignHCenter)
         layout.addWidget(self._percent_label)
         layout.addWidget(self._detail_label)
+        layout.addWidget(self._cancel_button, 0, Qt.AlignmentFlag.AlignHCenter)
 
         self.apply_theme()
 
-    def show_busy(self, text: str, with_progress: bool = False) -> None:
+    def show_busy(
+        self,
+        text: str,
+        with_progress: bool = False,
+        on_cancel: Callable[[], None] | None = None,
+    ) -> None:
+        """`on_cancel` verilirse İptal düğmesi gösterilir; Esc de iptal eder."""
         self._label.setText(text)
 
         self._progress_bar.setValue(0)
@@ -128,6 +145,13 @@ class BusyOverlay(QFrame):
         self.raise_()
         self.show()
         self._spinner.start()
+
+        self._on_cancel = on_cancel
+        self._cancel_button.setVisible(on_cancel is not None)
+        if on_cancel is not None:
+            self._cancel_button.setText(get_language_manager().tr("busy.cancel"))
+            self._cancel_button.setEnabled(True)
+            self._cancel_button.setFocus()
 
     def set_progress(self, percent: int, text: str = "") -> None:
         percent = max(0, min(100, int(percent)))
@@ -144,6 +168,14 @@ class BusyOverlay(QFrame):
         self._spinner.stop()
         self.hide()
 
+    def _cancel(self) -> None:
+        if self._on_cancel is None or not self._cancel_button.isEnabled():
+            return
+
+        self._cancel_button.setEnabled(False)
+        self._cancel_button.setText(get_language_manager().tr("busy.cancelling"))
+        self._on_cancel()
+
     def apply_theme(self) -> None:
         self._spinner.set_color(self._theme_manager.accent_hex("blue"))
 
@@ -152,4 +184,7 @@ class BusyOverlay(QFrame):
         event.accept()
 
     def keyPressEvent(self, event) -> None:
+        if event.key() == Qt.Key.Key_Escape:
+            self._cancel()
+
         event.accept()

@@ -1,8 +1,8 @@
+from collections.abc import Callable
 from datetime import datetime
 
 from pdf_reme.infrastructure.database.models.document import Document
 from pdf_reme.presentation.i18n import get_language_manager
-
 
 # document_type -> (qtawesome ikonu, tema aksan rengi)
 # Kartlar, satırlar ve filtre çipleri aynı eşlemeyi kullanır.
@@ -36,6 +36,7 @@ def format_document_meta(
     document: Document,
     *,
     date: datetime | None,
+    format_size: Callable[[int], str] = format_file_size,
 ) -> str:
     language_manager = get_language_manager()
 
@@ -51,7 +52,7 @@ def format_document_meta(
         )
 
     parts.append(
-        format_file_size(
+        format_size(
             document.file_size
         )
     )

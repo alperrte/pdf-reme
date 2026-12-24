@@ -5,6 +5,7 @@ Pillow
 platformdirs
 pytest
 pytest-qt
+pytest-cov
 ruff
 alembic
 pikepdf

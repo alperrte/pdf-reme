@@ -33,6 +33,8 @@ import pdf_reme.infrastructure.database.models.document  # noqa: F401
 assert str(data) in str(engine.url) or "pdfreme_test" in str(engine.url)
 Base.metadata.create_all(bind=engine)
 
+from pdf_reme.application.compression.options import CompressionProfile
+from pdf_reme.application.compression.presets import get_preset_options
 from pdf_reme.presentation import backend_gateway as gw
 
 files = data / "files"
@@ -173,20 +175,21 @@ assert reason_of(
 # --- sıkıştır ---
 for level in ("light", "balanced", "strong"):
     reports = []
+    options = get_preset_options(CompressionProfile(level))
     result = gw.compress_pdf(
-        c, f"kucuk_{level}", level, lambda percent, text: reports.append(percent)
+        c, f"kucuk_{level}", options, lambda percent, text: reports.append(percent)
     )
     in_tmp(result.document)
-    assert result.level == level
-    assert result.saved_bytes >= 0
-    assert result.original_size == Path(c).stat().st_size
-    assert result.compressed_size <= result.original_size
+    outcome = result.outcome
+    assert outcome.profile.value == level
+    assert result.document.generation_type == f"pdf_compress_{level}"
+    assert outcome.saved_bytes >= 0
+    assert outcome.original_size_bytes == Path(c).stat().st_size
+    assert outcome.output_size_bytes <= outcome.original_size_bytes
     assert count_of(result.document) == 9
     assert reports and reports[-1] == 100 and reports == sorted(reports), reports
-assert reason_of(lambda: gw.compress_pdf(c, "x", "ultra")) in (
-    "invalid_input",
-    "conversion_failed",
-)
+light = get_preset_options(CompressionProfile.LIGHT)
+assert reason_of(lambda: gw.compress_pdf(c, "../x", light)) == "invalid_name"
 
 # --- depolama özeti ve geçici dosya temizliği ---
 from pdf_reme.shared.paths.app_paths import AppPaths
@@ -241,7 +244,7 @@ assert reason_of(
         gw.SplitRequest(encrypted.stored_path, "parts", "x", part_count=2)
     )
 ) in ("encrypted", "corrupt_pdf")
-assert reason_of(lambda: gw.compress_pdf(encrypted.stored_path, "x", "light")) == "encrypted"
+assert reason_of(lambda: gw.compress_pdf(encrypted.stored_path, "x", light)) == "encrypted"
 
 # Sahip parolası ayrı verilebilir
 owned = gw.encrypt_pdf(b, "sahipli", "kullanici1", "sahip1")
@@ -277,6 +280,7 @@ def test_gateway_merge_split_compress_security_flows(tmp_path):
 
     result = subprocess.run(
         [sys.executable, "-c", SCENARIO],
+        check=False,
         env=env,
         capture_output=True,
         text=True,

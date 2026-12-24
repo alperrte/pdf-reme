@@ -98,13 +98,20 @@ Write-Host "Surum dosyasi yazildi: $versionIssPath"
 if ($Build) {
     Write-Step 'PyInstaller ile uygulama derleniyor'
     $venvPython = Join-Path $ProjectRoot 'venv\Scripts\python.exe'
-    $python = if (Test-Path $venvPython) { $venvPython } else { 'python' }
+    $python = if (Test-Path $venvPython) { $venvPython } else { (Get-Command python -CommandType Application | Select-Object -First 1).Source }
+    # PyInstaller eksik DLL'leri PATH'te arar; makinedeki baska programlarin (JDK, Git)
+    # DLL'leri pakete girmesin diye PATH yalnizca Windows klasorlerini icerir.
+    $originalPath = $env:PATH
+    $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
     Push-Location $ProjectRoot
     try {
         & $python -m PyInstaller --noconfirm --clean $SpecFile
         if ($LASTEXITCODE -ne 0) { throw "PyInstaller basarisiz (kod $LASTEXITCODE)" }
     }
-    finally { Pop-Location }
+    finally {
+        Pop-Location
+        $env:PATH = $originalPath
+    }
 }
 
 if (-not (Test-Path (Join-Path $AppDist 'PDF-REME.exe'))) {
