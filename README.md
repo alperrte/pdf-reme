@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-v1.0.0-2563EB" alt="Sürüm 1.0.0" />
+  <img src="https://img.shields.io/badge/Version-v1.1.0-2563EB" alt="Sürüm 1.1.0" />
   <img src="https://img.shields.io/badge/Platform-Windows%20x64-0078D4?logo=windows11&amp;logoColor=white" alt="Windows x64" />
   <img src="https://img.shields.io/badge/Document%20Processing-Local-059669" alt="Yerel belge işleme" />
   <img src="https://img.shields.io/badge/Python-3776AB?logo=python&amp;logoColor=white" alt="Python" />
@@ -64,10 +64,27 @@ Office → PDF işlemleri, dağıtım paketine dahil edilen LibreOffice Runtime 
 
 ### Sıkıştırma ve güvenlik
 
-- Hafif, dengeli ve güçlü PDF sıkıştırma profilleri
+- Hafif, Dengeli, Güçlü ve Özel PDF sıkıştırma profilleri
+- İsteğe bağlı hedef boyut, tahmini sonuç ve iptal edilebilir sıkıştırma
+- Metni, bağlantıları, yer imlerini ve formları koruyan sıkıştırma; sayfalar yalnızca izninizle görüntüye çevrilir
 - PDF’i kullanıcı parolasıyla koruma
 - Parola biliniyorsa korumalı PDF’in kilidini kaldırarak yeni bir kopya oluşturma
 - AES-256 tabanlı PDF şifreleme
+
+| Profil | Görsel çözünürlüğü | Görsel kalitesi |
+| --- | --- | --- |
+| Hafif | 200–300 DPI | 88 |
+| Dengeli | 120–200 DPI | 78 |
+| Güçlü | 72–150 DPI | 60 |
+| Özel | 36–600 DPI | 10–100 |
+
+Sıkıştırma sınırları:
+
+- Kazanç belgeye bağlıdır. Yalnızca güvenle işlenebilen JPEG görseller küçültülür; metin ağırlıklı veya zaten sıkıştırılmış PDF’ler az küçülür ya da orijinali korunur.
+- Dijital imzalı ve parola korumalı PDF’ler sıkıştırılmaz.
+- Hedef boyuta her belgede ulaşılamaz; bu durumda en küçük sonuç ve aşım miktarı gösterilir.
+
+Ölçümler: [V1.1 sıkıştırma raporu](docs/benchmarks/v1.1.md). Sürüm değişiklikleri: [CHANGELOG.md](CHANGELOG.md).
 
 ### Belge yönetimi
 
@@ -119,7 +136,7 @@ Office → PDF işlemleri, dağıtım paketine dahil edilen LibreOffice Runtime 
   <tr>
     <td width="50%" valign="top">
       <img src="src/pdf_reme/resources/images/app_images/compress.png" alt="PDF-REME sıkıştırma ekranı" width="100%" />
-      <br /><strong>PDF Sıkıştır</strong> — İhtiyaca uygun üç optimizasyon profili.
+      <br /><strong>PDF Sıkıştır</strong> — Dört profil, hedef boyut ve tahmini sonuç.
     </td>
     <td width="50%" valign="top">
       <img src="src/pdf_reme/resources/images/app_images/encrypt.png" alt="PDF-REME şifreleme ekranı" width="100%" />
@@ -155,7 +172,7 @@ Belge görüntüleme ve işleme akışları yerel makinede çalışır; belgeler
   <img src="src/pdf_reme/resources/images/git_images/yol-haritasi.png" alt="PDF-REME yol haritası" width="100%" />
 </p>
 
-Geliştirme planı; V1.1’de gelişmiş PDF araçları ve optimizasyon, V2’de içerik düzeyinde düzenleme ve PDF → Office, V3’te çeviri ve dijital imza, V4’te ise yerel yapay zekâ özellikleriyle devam eder. Bu yetenekler V1’in parçası değildir.
+V1.1 gelişmiş PDF sıkıştırmayı getirir. Geliştirme planı; V2’de içerik düzeyinde düzenleme ve PDF → Office, V3’te çeviri ve dijital imza, V4’te ise yerel yapay zekâ özellikleriyle devam eder. Bu yetenekler V1’in parçası değildir.
 
 ## 💻 Sistem gereksinimleri
 
