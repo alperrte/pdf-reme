@@ -1,0 +1,1146 @@
+import hashlib
+import logging
+import random
+import zlib
+from io import BytesIO
+
+import pikepdf
+import pytest
+from pikepdf import (
+    Array,
+    Dictionary,
+    Name,
+    Pdf,
+    Stream,
+    String,
+)
+from PIL import Image, ImageCms
+
+from pdf_reme.application.compression.options import (
+    CompressionProfile,
+)
+from pdf_reme.application.compression.plan import (
+    ImageCompressionAction,
+    ImageCompressionPlan,
+    PdfCompressionPlan,
+)
+from pdf_reme.application.compression.planner import (
+    AdaptiveCompressionPlanner,
+)
+from pdf_reme.application.compression.presets import (
+    get_preset_options,
+)
+from pdf_reme.infrastructure.pdf.pdf_analysis_service import (
+    PdfAnalysisService,
+)
+from pdf_reme.infrastructure.pdf.pdf_structure_compression_engine import (
+    PdfStructureCompressionEngine,
+)
+
+
+def _create_jpeg(
+    width=1200,
+    height=800,
+    quality=95,
+):
+    randomizer = random.Random(
+        12345
+    )
+
+    pixels = randomizer.randbytes(
+        width * height * 3
+    )
+
+    image = Image.frombytes(
+        "RGB",
+        (width, height),
+        pixels,
+    )
+
+    output = BytesIO()
+
+    image.save(
+        output,
+        format="JPEG",
+        quality=quality,
+        optimize=True,
+        progressive=True,
+    )
+
+    image.close()
+
+    return output.getvalue()
+
+
+def _add_image(
+    pdf,
+    data,
+    width=1200,
+    height=800,
+):
+    image_stream = Stream(
+        pdf,
+        data,
+    )
+
+    image_stream.Type = Name.XObject
+    image_stream.Subtype = Name.Image
+    image_stream.Width = width
+    image_stream.Height = height
+    image_stream.ColorSpace = Name.DeviceRGB
+    image_stream.BitsPerComponent = 8
+    image_stream.Filter = Name.DCTDecode
+
+    return pdf.make_indirect(
+        image_stream
+    )
+
+
+def _add_page(
+    pdf,
+    image_ref,
+    content=b"q 300 0 0 200 20 400 cm /Im1 Do Q",
+    **resources,
+):
+    page = Dictionary(
+        Type=Name.Page,
+        MediaBox=[0, 0, 600, 800],
+        Resources=Dictionary(
+            XObject=Dictionary(Im1=image_ref),
+            **resources,
+        ),
+        Contents=pdf.make_stream(content),
+    )
+
+    pdf.pages.append(
+        pikepdf.Page(page)
+    )
+
+
+def _create_pdf_with_jpeg(path):
+    pdf = Pdf.new()
+
+    _add_page(
+        pdf,
+        _add_image(pdf, _create_jpeg()),
+    )
+
+    pdf.save(path)
+
+    return path
+
+
+def _create_pdf_with_shared_jpeg(path):
+    pdf = Pdf.new()
+
+    image_ref = _add_image(
+        pdf,
+        _create_jpeg(),
+    )
+
+    font = pdf.make_indirect(
+        Dictionary(
+            Type=Name.Font,
+            Subtype=Name.Type1,
+            BaseFont=Name.Helvetica,
+        )
+    )
+
+    # Page 1: text + shared image
+    _add_page(
+        pdf,
+        image_ref,
+        b"BT "
+        b"/F1 12 Tf "
+        b"40 700 Td "
+        b"(PDF-REME) Tj "
+        b"ET "
+        b"q "
+        b"300 0 0 200 "
+        b"20 400 cm "
+        b"/Im1 Do "
+        b"Q",
+        Font=Dictionary(F1=font),
+    )
+
+    # Page 2: vector + aynı shared image
+    _add_page(
+        pdf,
+        image_ref,
+        b"10 10 100 100 re S "
+        b"q "
+        b"300 0 0 200 "
+        b"20 400 cm "
+        b"/Im1 Do "
+        b"Q",
+    )
+
+    pdf.save(path)
+
+    return path
+
+
+def test_engine_downsamples_real_pdf_image(
+    tmp_path,
+):
+    source = _create_pdf_with_jpeg(
+        tmp_path / "source.pdf"
+    )
+
+    output = (
+        tmp_path
+        / "compressed.pdf"
+    )
+
+    with pikepdf.open(source) as pdf:
+        raw_image = next(
+            iter(
+                pdf.pages[0]
+                .get_images()
+                .values()
+            )
+        )
+
+        object_id = (
+            f"{raw_image.objgen[0]} "
+            f"{raw_image.objgen[1]} R"
+        )
+
+    plan = PdfCompressionPlan(
+        images=(
+            ImageCompressionPlan(
+                object_id=object_id,
+                action=(
+                    ImageCompressionAction.DOWNSAMPLE
+                ),
+                source_width_px=1200,
+                source_height_px=800,
+                target_width_px=600,
+                target_height_px=400,
+                source_dpi=288.0,
+                target_dpi=144.0,
+                target_quality=80,
+                reason="test",
+            ),
+        )
+    )
+
+    result = (
+        PdfStructureCompressionEngine()
+        .apply(
+            source,
+            output,
+            plan,
+        )
+    )
+
+    assert output.exists()
+
+    assert result.planned_image_count == 1
+    assert result.changed_image_count == 1
+    assert result.resized_image_count == 1
+    assert result.unsupported_image_count == 0
+
+    with pikepdf.open(output) as pdf:
+        assert len(pdf.pages) == 1
+
+        raw_image = next(
+            iter(
+                pdf.pages[0]
+                .get_images()
+                .values()
+            )
+        )
+
+        assert int(
+            raw_image.Width
+        ) == 600
+
+        assert int(
+            raw_image.Height
+        ) == 400
+
+        assert (
+            str(raw_image.Filter)
+            == "/DCTDecode"
+        )
+
+        jpeg_bytes = (
+            raw_image.read_raw_bytes()
+        )
+
+    with Image.open(
+        BytesIO(jpeg_bytes)
+    ) as image:
+        assert image.format == "JPEG"
+        assert image.size == (
+            600,
+            400,
+        )
+
+
+def test_engine_preserves_structure_and_shared_image(
+    tmp_path,
+):
+    source = _create_pdf_with_shared_jpeg(
+        tmp_path / "shared_source.pdf"
+    )
+
+    output = (
+        tmp_path
+        / "shared_compressed.pdf"
+    )
+
+    with pikepdf.open(source) as pdf:
+        raw_image = next(
+            iter(
+                pdf.pages[0]
+                .get_images()
+                .values()
+            )
+        )
+
+        object_id = (
+            f"{raw_image.objgen[0]} "
+            f"{raw_image.objgen[1]} R"
+        )
+
+    plan = PdfCompressionPlan(
+        images=(
+            ImageCompressionPlan(
+                object_id=object_id,
+                action=(
+                    ImageCompressionAction.DOWNSAMPLE
+                ),
+                source_width_px=1200,
+                source_height_px=800,
+                target_width_px=600,
+                target_height_px=400,
+                source_dpi=288.0,
+                target_dpi=144.0,
+                target_quality=80,
+                reason="test",
+            ),
+        )
+    )
+
+    result = (
+        PdfStructureCompressionEngine()
+        .apply(
+            source,
+            output,
+            plan,
+        )
+    )
+
+    assert result.planned_image_count == 1
+
+    # Aynı XObject iki sayfada kullanılıyor.
+    # Sadece bir kez optimize edilmeli.
+    assert result.changed_image_count == 1
+    assert result.resized_image_count == 1
+
+    with pikepdf.open(output) as pdf:
+        assert len(pdf.pages) == 2
+
+        first_image = next(
+            iter(
+                pdf.pages[0]
+                .get_images()
+                .values()
+            )
+        )
+
+        second_image = next(
+            iter(
+                pdf.pages[1]
+                .get_images()
+                .values()
+            )
+        )
+
+        # Shared resource olarak kalmalı.
+        assert (
+            tuple(first_image.objgen)
+            == tuple(second_image.objgen)
+        )
+
+        assert int(first_image.Width) == 600
+        assert int(first_image.Height) == 400
+
+        assert int(second_image.Width) == 600
+        assert int(second_image.Height) == 400
+
+        first_operators = {
+            str(operator)
+            for _operands, operator
+            in pikepdf.parse_content_stream(
+                pdf.pages[0]
+            )
+        }
+
+        second_operators = {
+            str(operator)
+            for _operands, operator
+            in pikepdf.parse_content_stream(
+                pdf.pages[1]
+            )
+        }
+
+        # Text yapısı kaybolmadı.
+        assert "Tj" in first_operators
+
+        # Vector çizim yapısı kaybolmadı.
+        assert "re" in second_operators
+        assert "S" in second_operators
+
+
+SMALL_SIZE = (200, 100)
+BLOCK_POINTS = ((20, 25), (80, 25))
+COLOR_TOLERANCE = 8
+
+
+def _blocks_jpeg(
+    mode="RGB",
+    **save_options,
+):
+    colors = {
+        "RGB": ((200, 60, 40), (30, 90, 180)),
+        "L": (60, 190),
+        "CMYK": ((0, 200, 200, 0), (200, 100, 0, 0)),
+    }[mode]
+
+    image = Image.new(mode, SMALL_SIZE, colors[0])
+    image.paste(colors[1], (100, 0, 200, 100))
+
+    output = BytesIO()
+    image.save(
+        output,
+        format="JPEG",
+        quality=95,
+        **save_options,
+    )
+
+    return output.getvalue()
+
+
+def _adobe_segment(transform):
+    return (
+        b"\xff\xee\x00\x0eAdobe\x00\x64\x00\x00\x00\x00"
+        + bytes([transform])
+    )
+
+
+def _without_jfif(data):
+    # SOI (2 bayt) + 18 baytlık JFIF APP0 bölümü
+    assert data[6:10] == b"JFIF"
+    return data[:2] + data[20:]
+
+
+def _icc_stream(
+    pdf,
+    components,
+    data_space,
+):
+    profile = ImageCms.ImageCmsProfile(
+        ImageCms.createProfile("sRGB")
+    ).tobytes()
+
+    stream = pdf.make_stream(
+        profile[:16] + data_space + profile[20:]
+    )
+    stream.N = components
+
+    return stream
+
+
+def _icc_space(
+    components,
+    data_space,
+):
+    return lambda pdf: Array(
+        [
+            Name.ICCBased,
+            _icc_stream(pdf, components, data_space),
+        ]
+    )
+
+
+def _cal_space(family):
+    return lambda pdf: Array(
+        [
+            family,
+            Dictionary(WhitePoint=[0.9505, 1, 1.089]),
+        ]
+    )
+
+
+def _create_image_pdf(
+    path,
+    data=None,
+    configure=None,
+    size=SMALL_SIZE,
+):
+    pdf = Pdf.new()
+
+    image_ref = _add_image(
+        pdf,
+        data if data is not None else _blocks_jpeg(),
+        *size,
+    )
+
+    if configure is not None:
+        configure(pdf, image_ref)
+
+    _add_page(pdf, image_ref)
+
+    pdf.save(path)
+
+    return path
+
+
+def _set(**entries):
+    def configure(pdf, image):
+        for key, value in entries.items():
+            image[Name("/" + key)] = (
+                value(pdf) if callable(value) else value
+            )
+
+    return configure
+
+
+def _first_image(pdf):
+    # get_images(), ImageMask görsellerini listelemez.
+    return pdf.pages[0].resources.XObject.Im1
+
+
+def _image_state(path):
+    with pikepdf.open(path) as pdf:
+        image = _first_image(pdf)
+
+        entries = {
+            key: repr(value)
+            for key, value in image.items()
+        }
+
+        return entries, image.read_raw_bytes()
+
+
+def _small_plan(
+    path,
+    action=ImageCompressionAction.DOWNSAMPLE,
+    target=(100, 50),
+):
+    with pikepdf.open(path) as pdf:
+        number, generation = _first_image(pdf).objgen
+
+    return PdfCompressionPlan(
+        images=(
+            ImageCompressionPlan(
+                object_id=f"{number} {generation} R",
+                action=action,
+                source_width_px=SMALL_SIZE[0],
+                source_height_px=SMALL_SIZE[1],
+                target_width_px=target[0],
+                target_height_px=target[1],
+                source_dpi=300.0,
+                target_dpi=150.0,
+                target_quality=80,
+                reason="test",
+            ),
+        )
+    )
+
+
+def _apply(source, output, plan=None):
+    return PdfStructureCompressionEngine().apply(
+        source,
+        output,
+        plan or _small_plan(source),
+    )
+
+
+def _sha256(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _decoded_blocks(data):
+    with Image.open(BytesIO(data)) as image:
+        return [
+            image.getpixel((x // 2, y // 2))
+            if image.size != SMALL_SIZE
+            else image.getpixel((x, y))
+            for x, y in BLOCK_POINTS + ((150, 25),)
+        ]
+
+
+SUPPORTED_IMAGES = {
+    "device_rgb": ("RGB", None, {}),
+    "device_gray": ("L", None, {"ColorSpace": Name.DeviceGray}),
+    "cal_rgb": ("RGB", None, {"ColorSpace": _cal_space(Name.CalRGB)}),
+    "cal_gray": ("L", None, {"ColorSpace": _cal_space(Name.CalGray)}),
+    "icc_rgb": ("RGB", None, {"ColorSpace": _icc_space(3, b"RGB ")}),
+    "icc_gray": ("L", None, {"ColorSpace": _icc_space(1, b"GRAY")}),
+    "default_entries": (
+        "RGB",
+        None,
+        {
+            "Filter": Array([Name.DCTDecode]),
+            "Decode": Array([0, 1, 0, 1, 0, 1]),
+            "DecodeParms": Array([Dictionary(ColorTransform=1)]),
+        },
+    ),
+    "adobe_ycbcr": (
+        "RGB",
+        lambda data: data[:2] + _adobe_segment(1) + data[20:],
+        {},
+    ),
+    "unmarked_ycbcr": ("RGB", _without_jfif, {}),
+}
+
+
+@pytest.mark.parametrize("case", SUPPORTED_IMAGES)
+def test_supported_color_space_is_preserved(
+    tmp_path,
+    case,
+):
+    mode, transform, entries = SUPPORTED_IMAGES[case]
+    data = _blocks_jpeg(mode)
+
+    if transform is not None:
+        data = transform(data)
+
+    source = _create_image_pdf(
+        tmp_path / "source.pdf",
+        data,
+        _set(**entries),
+    )
+    output = tmp_path / "output.pdf"
+
+    result = _apply(source, output)
+
+    assert result.resized_image_count == 1
+    assert result.unsupported_image_count == 0
+
+    before_entries, before_data = _image_state(source)
+    after_entries, after_data = _image_state(output)
+
+    assert (
+        after_entries["/ColorSpace"]
+        == before_entries["/ColorSpace"]
+    )
+
+    for expected, actual in zip(
+        _decoded_blocks(before_data),
+        _decoded_blocks(after_data),
+    ):
+        assert actual == pytest.approx(
+            expected,
+            abs=COLOR_TOLERANCE,
+        )
+
+
+def _indexed_space(pdf):
+    return Array(
+        [Name.Indexed, Name.DeviceRGB, 255, String(bytes(768))]
+    )
+
+
+def _separation_space(pdf):
+    return Array(
+        [
+            Name.Separation,
+            Name.Spot,
+            Name.DeviceGray,
+            Dictionary(FunctionType=2, Domain=[0, 1], N=1),
+        ]
+    )
+
+
+def _smask(pdf):
+    mask = pdf.make_stream(bytes(1))
+    mask.Type = Name.XObject
+    mask.Subtype = Name.Image
+    mask.Width = 1
+    mask.Height = 1
+    mask.ColorSpace = Name.DeviceGray
+    mask.BitsPerComponent = 8
+
+    return mask
+
+
+def _filter_chain(pdf, image):
+    image.write(
+        zlib.compress(_blocks_jpeg()),
+        filter=Array([Name.FlateDecode, Name.DCTDecode]),
+    )
+
+
+def _flate_image(pdf, image):
+    image.write(
+        zlib.compress(
+            bytes([120, 160, 200]) * SMALL_SIZE[0] * SMALL_SIZE[1]
+        ),
+        filter=Name.FlateDecode,
+    )
+
+
+UNSUPPORTED_IMAGES = {
+    "cmyk": (
+        lambda: _blocks_jpeg("CMYK"),
+        _set(ColorSpace=Name.DeviceCMYK),
+    ),
+    "indexed": (
+        lambda: _blocks_jpeg("L"),
+        _set(ColorSpace=_indexed_space),
+    ),
+    "separation": (
+        lambda: _blocks_jpeg("L"),
+        _set(ColorSpace=_separation_space),
+    ),
+    "lab_icc": (
+        _blocks_jpeg,
+        _set(ColorSpace=_icc_space(3, b"Lab ")),
+    ),
+    "icc_component_mismatch": (
+        _blocks_jpeg,
+        _set(ColorSpace=_icc_space(1, b"RGB ")),
+    ),
+    "inverted_decode": (
+        _blocks_jpeg,
+        _set(Decode=Array([1, 0, 1, 0, 1, 0])),
+    ),
+    "color_transform_0": (
+        _blocks_jpeg,
+        _set(DecodeParms=Dictionary(ColorTransform=0)),
+    ),
+    "adobe_transform_0": (
+        lambda: (
+            _blocks_jpeg()[:2]
+            + _adobe_segment(0)
+            + _blocks_jpeg()[20:]
+        ),
+        None,
+    ),
+    "jfif_adobe_conflict": (
+        lambda: (
+            _blocks_jpeg()[:20]
+            + _adobe_segment(0)
+            + _blocks_jpeg()[20:]
+        ),
+        None,
+    ),
+    "rgb_component_ids": (
+        lambda: _blocks_jpeg(keep_rgb=True),
+        None,
+    ),
+    "gray_jpeg_declared_rgb": (
+        lambda: _blocks_jpeg("L"),
+        None,
+    ),
+    "smask": (_blocks_jpeg, _set(SMask=_smask)),
+    "color_key_mask": (
+        _blocks_jpeg,
+        _set(Mask=Array([0, 0, 0, 0, 0, 0])),
+    ),
+    "filter_chain": (_blocks_jpeg, _filter_chain),
+    "flate": (_blocks_jpeg, _flate_image),
+}
+
+
+@pytest.mark.parametrize("case", UNSUPPORTED_IMAGES)
+def test_unsupported_image_is_left_untouched(
+    tmp_path,
+    case,
+):
+    create_data, configure = UNSUPPORTED_IMAGES[case]
+    source = _create_image_pdf(
+        tmp_path / "source.pdf",
+        create_data(),
+        configure,
+    )
+    output = tmp_path / "output.pdf"
+
+    result = _apply(source, output)
+
+    assert result.unsupported_image_count == 1
+    assert result.changed_image_count == 0
+    assert result.skipped_image_count == 0
+    assert _image_state(output) == _image_state(source)
+
+
+def test_image_mask_is_left_untouched(tmp_path):
+    source = _create_image_pdf(
+        tmp_path / "source.pdf",
+        configure=_set(ImageMask=True),
+    )
+    output = tmp_path / "output.pdf"
+
+    result = _apply(source, output)
+
+    # pikepdf stencil maskeyi görsel olarak listelemediği için sayılmaz.
+    assert result.changed_image_count == 0
+    assert _image_state(output) == _image_state(source)
+
+
+@pytest.mark.parametrize(
+    ("data", "max_pixels", "error_name"),
+    [
+        (b"\xff\xd8bozuk", None, "UnidentifiedImageError"),
+        (_blocks_jpeg()[:400], None, "OSError"),
+        (_blocks_jpeg(), 100, "DecompressionBombError"),
+    ],
+    ids=["corrupt", "truncated", "decompression_bomb"],
+)
+def test_unreadable_image_is_skipped_and_logged(
+    tmp_path,
+    monkeypatch,
+    caplog,
+    data,
+    max_pixels,
+    error_name,
+):
+    source = _create_image_pdf(tmp_path / "source.pdf", data)
+    output = tmp_path / "output.pdf"
+    plan = _small_plan(source)
+
+    if max_pixels is not None:
+        monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", max_pixels)
+
+    with caplog.at_level(logging.WARNING):
+        result = _apply(source, output, plan)
+
+    assert result.skipped_image_count == 1
+    assert result.changed_image_count == 0
+    assert plan.images[0].object_id in caplog.text
+    assert error_name in caplog.text
+    assert _image_state(output) == _image_state(source)
+
+
+@pytest.mark.parametrize(
+    ("action", "target"),
+    [
+        (ImageCompressionAction.KEEP, SMALL_SIZE),
+        (ImageCompressionAction.DOWNSAMPLE, (400, 200)),
+    ],
+    ids=["keep", "upscale"],
+)
+def test_keep_and_upscale_plans_are_not_applied(
+    tmp_path,
+    action,
+    target,
+):
+    source = _create_image_pdf(tmp_path / "source.pdf")
+    output = tmp_path / "output.pdf"
+
+    result = _apply(
+        source,
+        output,
+        _small_plan(source, action, target),
+    )
+
+    assert result.skipped_image_count == 1
+    assert result.changed_image_count == 0
+    assert _image_state(output) == _image_state(source)
+
+
+def test_incompatible_reencoded_jpeg_is_discarded(
+    tmp_path,
+    monkeypatch,
+    caplog,
+):
+    source = _create_image_pdf(tmp_path / "source.pdf")
+    output = tmp_path / "output.pdf"
+    engine = PdfStructureCompressionEngine()
+
+    monkeypatch.setattr(
+        engine._image_optimizer,
+        "_encode_jpeg",
+        lambda image, quality: _blocks_jpeg("L"),
+    )
+
+    with caplog.at_level(logging.WARNING):
+        result = engine.apply(
+            source,
+            output,
+            _small_plan(source),
+        )
+
+    assert result.skipped_image_count == 1
+    assert "uyumsuz" in caplog.text
+    assert _image_state(output) == _image_state(source)
+
+
+def test_existing_output_is_not_overwritten(tmp_path):
+    source = _create_image_pdf(tmp_path / "source.pdf")
+    output = tmp_path / "output.pdf"
+    output.write_bytes(b"mevcut")
+
+    with pytest.raises(FileExistsError, match="zaten var"):
+        _apply(source, output)
+
+    assert output.read_bytes() == b"mevcut"
+
+
+def test_output_created_during_processing_is_not_overwritten(
+    tmp_path,
+    monkeypatch,
+):
+    source = _create_image_pdf(tmp_path / "source.pdf")
+    output = tmp_path / "output.pdf"
+    engine = PdfStructureCompressionEngine()
+    verify = engine._verify_output
+
+    def verify_then_create_target(*args):
+        verify(*args)
+        output.write_bytes(b"araya giren")
+
+    monkeypatch.setattr(
+        engine,
+        "_verify_output",
+        verify_then_create_target,
+    )
+
+    with pytest.raises(FileExistsError):
+        engine.apply(source, output, _small_plan(source))
+
+    assert output.read_bytes() == b"araya giren"
+    assert sorted(tmp_path.iterdir()) == [output, source]
+
+
+def _fail(*args, **kwargs):
+    raise OSError("yapay hata")
+
+
+def _write_garbage(pdf, path, *args, **kwargs):
+    path.write_bytes(b"pdf degil")
+
+
+@pytest.mark.parametrize(
+    ("owner", "name", "replacement", "error"),
+    [
+        (pikepdf.Pdf, "save", _fail, OSError),
+        (pikepdf.Pdf, "save", _write_garbage, RuntimeError),
+        (PdfStructureCompressionEngine, "_publish", _fail, OSError),
+    ],
+    ids=["save", "verification", "publish"],
+)
+def test_failure_leaves_no_output_or_temporary_file(
+    tmp_path,
+    monkeypatch,
+    owner,
+    name,
+    replacement,
+    error,
+):
+    source = _create_image_pdf(tmp_path / "source.pdf")
+    plan = _small_plan(source)
+
+    monkeypatch.setattr(owner, name, replacement)
+
+    with pytest.raises(error):
+        _apply(source, tmp_path / "output.pdf", plan)
+
+    assert list(tmp_path.iterdir()) == [source]
+
+
+@pytest.mark.parametrize(
+    ("page_count", "content", "message"),
+    [
+        (2, b"q Q", "sayfa sayısı"),
+        (1, b"q ] Q", "sözdizimi"),
+    ],
+    ids=["page_count", "new_syntax_problem"],
+)
+def test_verification_rejects_damaged_candidate(
+    tmp_path,
+    page_count,
+    content,
+    message,
+):
+    source = _create_image_pdf(tmp_path / "source.pdf")
+    candidate = tmp_path / "candidate.pdf"
+    pdf = Pdf.new()
+    _add_page(pdf, _add_image(pdf, _blocks_jpeg(), *SMALL_SIZE), content)
+    pdf.save(candidate)
+
+    with pytest.raises(RuntimeError, match=message):
+        PdfStructureCompressionEngine()._verify_output(
+            source,
+            candidate,
+            page_count,
+        )
+
+
+def test_cleanup_failure_does_not_hide_original_error(
+    tmp_path,
+    monkeypatch,
+    caplog,
+):
+    source = _create_image_pdf(tmp_path / "source.pdf")
+    plan = _small_plan(source)
+    engine = PdfStructureCompressionEngine()
+
+    def fail_publish(*args):
+        raise RuntimeError("asıl hata")
+
+    def fail_unlink(*args, **kwargs):
+        raise PermissionError("kilitli")
+
+    monkeypatch.setattr(engine, "_publish", fail_publish)
+    monkeypatch.setattr(type(tmp_path), "unlink", fail_unlink)
+
+    with pytest.raises(RuntimeError, match="asıl hata"):
+        engine.apply(source, tmp_path / "output.pdf", plan)
+
+    assert "Geçici dosya silinemedi" in caplog.text
+
+
+def test_source_is_not_modified(tmp_path):
+    source = _create_image_pdf(tmp_path / "source.pdf")
+    before = _sha256(source)
+    output = tmp_path / "new_directory" / "output.pdf"
+
+    result = _apply(source, output)
+
+    assert _sha256(source) == before
+    assert result.original_size_bytes == source.stat().st_size
+    assert result.output_size_bytes == output.stat().st_size
+
+
+def test_source_cannot_be_the_output(tmp_path):
+    source = _create_image_pdf(tmp_path / "source.pdf")
+
+    with pytest.raises(ValueError, match="üzerine"):
+        _apply(source, source)
+
+
+def _assert_rejected(source, message):
+    before = _sha256(source)
+    output_directory = source.parent / "output"
+
+    with pytest.raises(ValueError, match=message):
+        PdfStructureCompressionEngine().apply(
+            source,
+            output_directory / "output.pdf",
+            PdfCompressionPlan(images=()),
+        )
+
+    assert _sha256(source) == before
+    assert not output_directory.exists()
+
+
+@pytest.mark.parametrize("password", ["", "parola"])
+def test_encrypted_source_is_rejected(
+    tmp_path,
+    password,
+):
+    pdf = Pdf.new()
+    pdf.add_blank_page()
+    source = tmp_path / "encrypted.pdf"
+    pdf.save(
+        source,
+        encryption=pikepdf.Encryption(
+            owner="sahip",
+            user=password,
+        ),
+    )
+
+    _assert_rejected(source, "Şifreli")
+
+
+def _signature_field(value=None):
+    field = Dictionary(FT=Name.Sig, T=String("imza"))
+
+    if value is not None:
+        field.V = value
+
+    return field
+
+
+def _signature():
+    return Dictionary(
+        Type=Name.Sig,
+        ByteRange=[0, 10, 20, 10],
+        Contents=String(bytes(16)),
+    )
+
+
+def _create_form_pdf(path, build_field):
+    pdf = Pdf.new()
+    pdf.add_blank_page()
+    pdf.Root.AcroForm = Dictionary(
+        SigFlags=3,
+        Fields=Array([build_field(pdf)]),
+    )
+    pdf.save(path)
+
+    return path
+
+
+@pytest.mark.parametrize(
+    "build_field",
+    [
+        lambda pdf: pdf.make_indirect(
+            _signature_field(_signature())
+        ),
+        lambda pdf: pdf.make_indirect(
+            _signature_field(pdf.make_indirect(_signature()))
+        ),
+        lambda pdf: _signature_field(_signature()),
+    ],
+    ids=["direct_value", "indirect_value", "direct_field"],
+)
+def test_signed_source_is_rejected(
+    tmp_path,
+    build_field,
+):
+    source = _create_form_pdf(
+        tmp_path / "signed.pdf",
+        build_field,
+    )
+
+    _assert_rejected(source, "imzalı")
+
+
+def test_empty_signature_field_is_accepted(tmp_path):
+    source = _create_form_pdf(
+        tmp_path / "unsigned.pdf",
+        lambda pdf: pdf.make_indirect(_signature_field()),
+    )
+
+    _apply(
+        source,
+        tmp_path / "output.pdf",
+        PdfCompressionPlan(images=()),
+    )
+
+    assert (tmp_path / "output.pdf").exists()
+
+
+def test_analysis_plan_engine_keeps_content_streams(tmp_path):
+    source = _create_pdf_with_shared_jpeg(
+        tmp_path / "source.pdf"
+    )
+    output = tmp_path / "output.pdf"
+
+    plan = AdaptiveCompressionPlanner().create_plan(
+        PdfAnalysisService().analyze(source),
+        get_preset_options(CompressionProfile.BALANCED),
+    )
+
+    result = _apply(source, output, plan)
+
+    assert result.resized_image_count == 1
+
+    with (
+        pikepdf.open(source) as before,
+        pikepdf.open(output) as after,
+    ):
+        assert [
+            page.obj.Contents.read_bytes()
+            for page in after.pages
+        ] == [
+            page.obj.Contents.read_bytes()
+            for page in before.pages
+        ]

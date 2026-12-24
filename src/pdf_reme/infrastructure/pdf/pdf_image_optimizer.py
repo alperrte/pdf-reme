@@ -146,6 +146,11 @@ class PdfImageOptimizer:
                 "Hedef görsel boyutu sıfırdan büyük olmalıdır."
             )
 
+        if width > image.width or height > image.height:
+            raise ValueError(
+                "Hedef görsel boyutu kaynaktan büyük olamaz."
+            )
+
         resized = image.resize(
             (width, height),
             Image.Resampling.LANCZOS,

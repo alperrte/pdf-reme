@@ -29,6 +29,8 @@ class PdfAnalysisService:
         "sh",
     }
 
+    _TILING_PATTERN = 1
+
     def analyze(
         self,
         input_path: str | Path,
@@ -58,6 +60,7 @@ class PdfAnalysisService:
 
         text_page_count = 0
         vector_page_count = 0
+        all_pages_readable = True
 
         for page_number, page in enumerate(
             pdf.pages,
@@ -73,17 +76,47 @@ class PdfAnalysisService:
             if has_vector:
                 vector_page_count += 1
 
-            self._collect_page_images(
+            if not self._collect_page_images(
                 page=page,
                 page_number=page_number,
                 images=images,
-            )
+            ):
+                all_pages_readable = False
 
-            self._collect_page_image_usage(
+        unmeasurable_ids: set[str] = set()
+
+        # Kullanım, tüm görseller toplandıktan sonra ölçülür; aksi halde
+        # sonraki sayfada keşfedilen görselin önceki kullanımı kaçar.
+        for page_number, page in enumerate(
+            pdf.pages,
+            start=1,
+        ):
+            if not self._collect_page_image_usage(
+                pdf=pdf,
                 page=page,
                 page_number=page_number,
                 images=images,
-            )
+            ):
+                all_pages_readable = False
+
+            try:
+                unmeasurable_ids |= (
+                    self._find_unmeasurable_image_ids(
+                        page,
+                        page_number,
+                    )
+                )
+            except Exception:
+                all_pages_readable = False
+
+        # Okunamayan sayfa hangi görselleri kullandığını gizler.
+        if not all_pages_readable:
+            unmeasurable_ids = set(images)
+
+        # Görüntülenme boyutu bilinmeyen görseli planner KEEP yapar.
+        for object_id in unmeasurable_ids & images.keys():
+            images[object_id]["max_display_width_points"] = None
+            images[object_id]["max_display_height_points"] = None
 
         analyzed_images = tuple(
             self._build_image_analysis(
@@ -107,11 +140,11 @@ class PdfAnalysisService:
         page,
         page_number: int,
         images: dict[str, dict],
-    ) -> None:
+    ) -> bool:
         try:
             page_images = page.get_images()
         except Exception:
-            return
+            return False
 
         for resource_name, raw_image in page_images.items():
             object_id = self._object_id(
@@ -162,6 +195,8 @@ class PdfAnalysisService:
             images[object_id]["page_numbers"].add(
                 page_number
             )
+
+        return True
 
     def _build_image_analysis(
 
@@ -327,22 +362,32 @@ class PdfAnalysisService:
 
     def _collect_page_image_usage(
         self,
+        pdf,
         page,
         page_number: int,
         images: dict[str, dict],
-    ) -> None:
+    ) -> bool:
+        """Sayfa güvenle okunamadıysa False döner."""
         try:
-            resources = page.Resources
-            xobjects = resources.get(
+            xobjects = page.resources.get(
                 "/XObject",
                 {},
             )
 
+            # qpdf bozuk içeriği hata vermeden kırpar;
+            # tek iz ayrıştırma sırasında oluşan uyarılardır.
+            pdf.get_warnings()
+
             instructions = (
                 pikepdf.parse_content_stream(page)
             )
+
+            if pdf.get_warnings():
+                return False
         except Exception:
-            return
+            return False
+
+        readable = True
 
         ctm = (
             1.0,
@@ -370,6 +415,7 @@ class PdfAnalysisService:
 
             if operation == "cm":
                 if len(operands) < 6:
+                    readable = False
                     continue
 
                 try:
@@ -378,6 +424,7 @@ class PdfAnalysisService:
                         for value in operands[:6]
                     )
                 except (TypeError, ValueError):
+                    readable = False
                     continue
 
                 ctm = self._multiply_matrices(
@@ -412,6 +459,7 @@ class PdfAnalysisService:
                     continue
 
             except Exception:
+                readable = False
                 continue
 
             object_id = self._object_id(
@@ -463,6 +511,122 @@ class PdfAnalysisService:
                         "max_display_height_points"
                     ] = display_height
 
+        return readable
+
+    def _find_unmeasurable_image_ids(
+        self,
+        page,
+        page_number: int,
+    ) -> set[str]:
+        """Görüntülenme boyutu sayfa içeriğinden güvenle
+        ölçülemeyen görseller: iç içe kaynaklardan kullanılanlar
+        ve UserUnit uygulanan sayfadakiler."""
+        resources = page.resources
+
+        direct_ids = self._resource_image_ids(
+            resources,
+            page_number,
+        )
+
+        unmeasurable: set[str] = set()
+
+        if page.obj.get("/UserUnit", 1) != 1:
+            unmeasurable |= direct_ids
+
+        pending = list(
+            self._resource_owners(resources)
+        )
+
+        pending.extend(
+            appearance
+            for appearance in self._appearance_streams(page)
+            if "/Resources" in appearance
+        )
+
+        visited: set[tuple[int, int]] = set()
+
+        while pending:
+            owner = pending.pop()
+
+            if owner.is_indirect:
+                if owner.objgen in visited:
+                    continue
+
+                visited.add(owner.objgen)
+
+            nested = owner.get("/Resources")
+
+            # Kaynak sözlüğü olmayan form veya Type3 font,
+            # sayfanın kaynaklarını kullanır.
+            if nested is None:
+                unmeasurable |= direct_ids
+                continue
+
+            unmeasurable |= self._resource_image_ids(
+                nested,
+                page_number,
+            )
+
+            pending.extend(
+                self._resource_owners(nested)
+            )
+
+        return unmeasurable
+
+    def _resource_image_ids(
+        self,
+        resources,
+        page_number: int,
+    ) -> set[str]:
+        return {
+            self._object_id(
+                raw_image=xobject,
+                page_number=page_number,
+                resource_name=resource_name,
+            )
+            for resource_name, xobject in resources.get(
+                "/XObject",
+                {},
+            ).items()
+            if xobject.get("/Subtype") == pikepdf.Name.Image
+        }
+
+    def _resource_owners(
+        self,
+        resources,
+    ):
+        """Kendi kaynak sözlüğünden görsel çizebilen nesneler."""
+        for xobject in resources.get("/XObject", {}).values():
+            if xobject.get("/Subtype") == pikepdf.Name.Form:
+                yield xobject
+
+        for pattern in resources.get("/Pattern", {}).values():
+            if pattern.get("/PatternType") == self._TILING_PATTERN:
+                yield pattern
+
+        for state in resources.get("/ExtGState", {}).values():
+            soft_mask = state.get("/SMask")
+
+            if (
+                isinstance(soft_mask, pikepdf.Dictionary)
+                and "/G" in soft_mask
+            ):
+                yield soft_mask.G
+
+        for font in resources.get("/Font", {}).values():
+            if font.get("/Subtype") == pikepdf.Name.Type3:
+                yield font
+
+    def _appearance_streams(
+        self,
+        page,
+    ):
+        for annotation in page.obj.get("/Annots", []):
+            for appearance in annotation.get("/AP", {}).values():
+                if isinstance(appearance, pikepdf.Stream):
+                    yield appearance
+                else:
+                    yield from appearance.values()
 
     def _multiply_matrices(
         self,

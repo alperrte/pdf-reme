@@ -1,9 +1,12 @@
-from io import BytesIO
 import random
+from io import BytesIO
 
 import pytest
 from PIL import Image
 
+from pdf_reme.application.compression.optimization import (
+    ImageOptimizationResult,
+)
 from pdf_reme.application.compression.plan import (
     ImageCompressionAction,
     ImageCompressionPlan,
@@ -12,9 +15,6 @@ from pdf_reme.infrastructure.pdf.pdf_image_optimizer import (
     PdfImageOptimizer,
 )
 
-from pdf_reme.application.compression.optimization import (
-    ImageOptimizationResult,
-)
 
 def _jpeg_bytes(
     width=1200,
@@ -380,3 +380,27 @@ def test_savings_never_becomes_negative():
 
     assert result.saved_bytes == 0
     assert result.savings_percent == 0.0
+
+
+@pytest.mark.parametrize(
+    ("target_width", "target_height"),
+    [(1300, 800), (1200, 900)],
+)
+def test_upscale_is_rejected(
+    target_width,
+    target_height,
+):
+    plan = _plan(
+        action=ImageCompressionAction.DOWNSAMPLE,
+        target_width=target_width,
+        target_height=target_height,
+    )
+
+    with pytest.raises(
+        ValueError,
+        match="kaynaktan büyük",
+    ):
+        PdfImageOptimizer().optimize_jpeg(
+            _jpeg_bytes(),
+            plan,
+        )
