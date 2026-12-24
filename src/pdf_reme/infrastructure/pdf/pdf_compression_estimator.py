@@ -1,8 +1,9 @@
 from pdf_reme.application.compression.estimate import (
     PdfCompressionEstimate,
 )
-from pdf_reme.application.compression.options import (
-    PdfCompressionOptions,
+from pdf_reme.application.compression.plan import (
+    ImageCompressionPlan,
+    PdfCompressionPlan,
 )
 from pdf_reme.application.pdf_analysis import (
     PdfAnalysisResult,
@@ -11,10 +12,34 @@ from pdf_reme.application.pdf_analysis import (
 
 
 class PdfCompressionEstimator:
+    """Plan uygulanınca oluşacak dosya boyutunun aralığını verir."""
+
+    # Katsayıların tümü, 1425 gerçek PDF ve üç hazır profilde motorun
+    # ürettiği çıktı boyutlarına göre kalibre edildi. Çiftler (alt, üst).
+
+    # Stream dışı baytlardan object stream kaydı sonrası kalan oran.
+    _STRUCTURE_RATIO = (0.03, 0.80)
+    # Sıkıştırılmamış stream'lerden Flate sonrası kalan oran.
+    _COMPRESSIBLE_RATIO = (0.35, 0.90)
+    # Küçük dosyalarda object stream ve xref'in sabit maliyeti oranı aşar.
+    _CONTAINER_OVERHEAD_BYTES = 200
+
+    # Yeni/eski boyut = piksel oranı ^ a * (kaynak / hedef ölçek) ^ b
+    _AREA_EXPONENT = 0.78
+    _QUALITY_EXPONENT = 0.72
+    _QUALITY_SCALE_OFFSET = 10
+    _IMAGE_SPREAD = (0.74, 1.28)
+    # Yoğun (gürültülü) görseller modelden çok daha fazla küçülebiliyor.
+    _DENSE_BITS_PER_PIXEL = 3.0
+    _DENSE_IMAGE_SPREAD = (0.36, 1.28)
+    # Kaynak kalitesi ölçülemezse tipik bir değer ve daha geniş aralık.
+    _ASSUMED_SOURCE_QUALITY = 85
+    _UNKNOWN_QUALITY_SPREAD = (0.30, 1.40)
+
     def estimate(
         self,
         analysis: PdfAnalysisResult,
-        options: PdfCompressionOptions,
+        plan: PdfCompressionPlan,
     ) -> PdfCompressionEstimate:
         original_size = analysis.file_size_bytes
 
@@ -23,224 +48,101 @@ class PdfCompressionEstimator:
                 "PDF dosya boyutu sıfırdan büyük olmalıdır."
             )
 
-        image_bytes = min(
-            analysis.total_image_stream_bytes,
-            original_size,
-        )
-
-        non_image_bytes = max(
+        other_bytes = max(
             0,
-            original_size - image_bytes,
+            original_size
+            - analysis.structure_bytes
+            - analysis.compressible_bytes
+            - analysis.unreferenced_bytes
+            - analysis.total_image_stream_bytes,
         )
-
-        estimated_min_images = 0
-        estimated_max_images = 0
+        minimum, maximum = (
+            other_bytes
+            + analysis.structure_bytes * structure_ratio
+            + analysis.compressible_bytes * compressible_ratio
+            for structure_ratio, compressible_ratio in zip(
+                self._STRUCTURE_RATIO,
+                self._COMPRESSIBLE_RATIO,
+            )
+        )
+        maximum = min(
+            maximum + self._CONTAINER_OVERHEAD_BYTES,
+            other_bytes
+            + analysis.structure_bytes
+            + analysis.compressible_bytes,
+        )
+        changes = {
+            image_plan.object_id: image_plan
+            for image_plan in plan.images
+            if image_plan.changes_image
+        }
 
         for image in analysis.images:
-            minimum, maximum = (
-                self._estimate_image_size(
-                    image=image,
-                    options=options,
-                )
+            image_min, image_max = self._estimate_image_size(
+                image,
+                changes.get(image.object_id),
             )
+            minimum += image_min
+            maximum += image_max
 
-            estimated_min_images += minimum
-            estimated_max_images += maximum
-
-        estimated_min = (
-            non_image_bytes
-            + estimated_min_images
-        )
-
-        estimated_max = (
-            non_image_bytes
-            + estimated_max_images
-        )
-
-        estimated_min = max(
-            1,
-            round(estimated_min),
-        )
-
-        estimated_max = max(
-            estimated_min,
-            round(estimated_max),
-        )
+        # Büyüyen çıktı yerine kaynak korunacağı için tavan orijinaldir.
+        estimated_max = min(original_size, max(1, round(maximum)))
 
         return PdfCompressionEstimate(
             original_size_bytes=original_size,
-            estimated_min_size_bytes=estimated_min,
+            estimated_min_size_bytes=max(
+                1,
+                min(round(minimum), estimated_max),
+            ),
             estimated_max_size_bytes=estimated_max,
         )
 
     def _estimate_image_size(
         self,
         image: PdfImageAnalysis,
-        options: PdfCompressionOptions,
-    ) -> tuple[int, int]:
-        original_size = image.stream_size_bytes
-
-        if original_size <= 0:
-            return 0, 0
-
-        if not self._is_safe_candidate(image):
-            return original_size, original_size
-
-        resize_factor = self._resize_area_factor(
-            image=image,
-            options=options,
-        )
-
-        quality_min, quality_max = (
-            self._quality_factor_range(
-                image=image,
-                image_quality=options.image_quality,
-            )
-        )
-
-        minimum_ratio = min(
-            1.0,
-            resize_factor * quality_min,
-        )
-
-        maximum_ratio = min(
-            1.0,
-            resize_factor * quality_max,
-        )
-
-        estimated_min = max(
-            1,
-            round(
-                original_size
-                * minimum_ratio
-            ),
-        )
-
-        estimated_max = max(
-            estimated_min,
-            round(
-                original_size
-                * maximum_ratio
-            ),
-        )
-
-        return (
-            estimated_min,
-            estimated_max,
-        )
-
-    def _resize_area_factor(
-        self,
-        image: PdfImageAnalysis,
-        options: PdfCompressionOptions,
-    ) -> float:
-        dpi_values = [
-            value
-            for value in (
-                image.effective_dpi_x,
-                image.effective_dpi_y,
-            )
-            if value is not None
-            and value > 0
-        ]
-
-        if not dpi_values:
-            return 1.0
-
-        # Uniform resize yapacağımız için en düşük eksen DPI'sını
-        # esas almak, diğer ekseni gereğinden fazla düşürmemizi engeller.
-        effective_dpi = min(dpi_values)
-
-        if effective_dpi <= options.max_dpi:
-            return 1.0
-
-        target_dpi = max(
-            options.min_dpi,
-            min(
-                options.max_dpi,
-                effective_dpi,
-            ),
-        )
-
-        scale = (
-            target_dpi
-            / effective_dpi
-        )
-
-        # En ve boy aynı oranda küçüleceği için piksel miktarı
-        # scale² oranında değişir.
-        return scale * scale
-
-    def _quality_factor_range(
-        self,
-        image: PdfImageAnalysis,
-        image_quality: int,
+        image_plan: ImageCompressionPlan | None,
     ) -> tuple[float, float]:
-        quality = image_quality / 100.0
+        size = image.stream_size_bytes
 
-        filters = set(
-            image.filters
+        if image_plan is None:
+            return size, size
+
+        source_pixels = (
+            image_plan.source_width_px * image_plan.source_height_px
         )
+        area_ratio = (
+            image_plan.target_width_px
+            * image_plan.target_height_px
+            / source_pixels
+        )
+        source_quality = image.jpeg_quality
 
-        if "/DCTDecode" in filters:
-            center = (
-                0.35
-                + 0.65 * quality
-            )
-
-            minimum = center * 0.28
-            maximum = center * 1.10
-
-        elif "/FlateDecode" in filters:
-            # Flate tabanlı fotoğraf/görüntüler JPEG'e geçtiğinde
-            # daha yüksek küçülme potansiyeline sahip olabilir.
-            center = (
-                0.25
-                + 0.55 * quality
-            )
-
-            minimum = center * 0.70
-            maximum = center * 1.20
-
+        if source_quality is None:
+            source_quality = self._ASSUMED_SOURCE_QUALITY
+            spread = self._UNKNOWN_QUALITY_SPREAD
+        elif size * 8 / source_pixels >= self._DENSE_BITS_PER_PIXEL:
+            spread = self._DENSE_IMAGE_SPREAD
         else:
-            # Bilinmeyen veya farklı filtrelerde daha konservatif
-            # bir tahmin kullan.
-            center = (
-                0.70
-                + 0.30 * quality
-            )
+            spread = self._IMAGE_SPREAD
 
-            minimum = center * 0.85
-            maximum = center * 1.10
+        ratio = area_ratio**self._AREA_EXPONENT * (
+            self._quantization_scale(source_quality)
+            / self._quantization_scale(image_plan.target_quality)
+        ) ** self._QUALITY_EXPONENT
 
-        return (
-            self._clamp_ratio(minimum),
-            self._clamp_ratio(maximum),
+        # Optimizer büyüyen sonucu atıp kaynağı korur.
+        minimum, maximum = (
+            min(size, size * ratio * factor)
+            for factor in spread
         )
 
-    def _is_safe_candidate(
+        return minimum, maximum
+
+    def _quantization_scale(
         self,
-        image: PdfImageAnalysis,
-    ) -> bool:
-        if image.is_image_mask:
-            return False
-
-        if image.has_mask:
-            return False
-
-        # SMask/transparency desteğini ImageOptimizer aşamasında
-        # ayrıca ele alacağız. Estimator şimdilik bunun için
-        # agresif kazanç vaat etmesin.
-        if image.has_smask:
-            return False
-
-        return True
-
-    def _clamp_ratio(
-        self,
-        value: float,
+        quality: int,
     ) -> float:
-        return max(
-            0.05,
-            min(1.0, value),
-        )
+        """IJG kalite değerinin quantization tablosu ölçeği (%)."""
+        scale = 5000 / quality if quality < 50 else 200 - 2 * quality
+
+        return scale + self._QUALITY_SCALE_OFFSET

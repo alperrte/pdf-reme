@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from pdf_reme.application.compression.options import (
     CompressionProfile,
     PdfCompressionOptions,
@@ -13,6 +15,7 @@ from pdf_reme.application.compression.planner import (
 from pdf_reme.application.pdf_analysis import (
     PdfAnalysisResult,
     PdfImageAnalysis,
+    UnsupportedImageReason,
 )
 
 
@@ -35,6 +38,8 @@ def _image(
     has_smask=False,
     has_mask=False,
     is_image_mask=False,
+    jpeg_quality=None,
+    unsupported_reason=None,
 ):
     return PdfImageAnalysis(
         object_id=object_id,
@@ -52,6 +57,8 @@ def _image(
         max_display_height_points=288.0,
         effective_dpi_x=dpi_x,
         effective_dpi_y=dpi_y,
+        jpeg_quality=jpeg_quality,
+        unsupported_reason=unsupported_reason,
     )
 
 
@@ -412,3 +419,66 @@ def test_planner_preserves_image_order():
         "10 0 R",
         "20 0 R",
     ]
+
+def _plan_single(**image_options):
+    return (
+        AdaptiveCompressionPlanner()
+        .create_plan(
+            _analysis(_image(**image_options)),
+            _options(),
+        )
+        .images[0]
+    )
+
+
+def test_quality_at_margin_is_recompressed_without_resize():
+    image = _plan_single(dpi_x=180.0, dpi_y=180.0, jpeg_quality=90)
+
+    assert image.action == ImageCompressionAction.RECOMPRESS
+    assert (image.target_width_px, image.target_height_px) == (2400, 1600)
+    assert image.source_dpi == image.target_dpi == 180.0
+    assert image.target_quality == 80
+    assert image.reason == "source_quality_above_target"
+
+
+@pytest.mark.parametrize("jpeg_quality", [89, 80, None])
+def test_quality_below_margin_is_kept(jpeg_quality):
+    image = _plan_single(
+        dpi_x=180.0,
+        dpi_y=180.0,
+        jpeg_quality=jpeg_quality,
+    )
+
+    assert image.action == ImageCompressionAction.KEEP
+    assert image.reason == "already_within_dpi_limit"
+
+
+def test_unknown_dpi_is_kept_despite_high_quality():
+    image = _plan_single(dpi_x=None, dpi_y=None, jpeg_quality=100)
+
+    assert image.action == ImageCompressionAction.KEEP
+    assert image.reason == "effective_dpi_unknown"
+
+
+@pytest.mark.parametrize("reason", UnsupportedImageReason)
+def test_unsupported_image_is_kept_with_its_reason(reason):
+    image = _plan_single(jpeg_quality=100, unsupported_reason=reason)
+
+    assert image.action == ImageCompressionAction.KEEP
+    assert image.reason == f"unsupported_{reason.value}"
+    assert image.target_quality is None
+
+
+def test_mask_reason_takes_precedence():
+    image = _plan_single(
+        has_smask=True,
+        unsupported_reason=UnsupportedImageReason.MASK,
+    )
+
+    assert image.reason == "unsafe_mask_or_transparency"
+
+
+def test_downsample_that_rounds_to_source_size_is_not_planned():
+    image = _plan_single(dpi_x=200.02, dpi_y=200.02, jpeg_quality=80)
+
+    assert image.action == ImageCompressionAction.KEEP

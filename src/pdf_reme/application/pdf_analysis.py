@@ -1,5 +1,17 @@
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
+
+
+class UnsupportedImageReason(str, Enum):
+    MASK = "mask"
+    BITS_PER_COMPONENT = "bits_per_component"
+    FILTER = "filter"
+    COLOR_SPACE = "color_space"
+    DECODE = "decode"
+    # Renk dönüşümü, bileşen veya boyut uyuşmazlığı dahil.
+    JPEG_ENCODING = "jpeg_encoding"
+    UNREADABLE = "unreadable"
 
 
 @dataclass(frozen=True)
@@ -25,6 +37,9 @@ class PdfImageAnalysis:
     effective_dpi_x: float | None = None
     effective_dpi_y: float | None = None
 
+    unsupported_reason: UnsupportedImageReason | None = None
+    jpeg_quality: int | None = None
+
 
 @dataclass(frozen=True)
 class PdfAnalysisResult:
@@ -36,6 +51,13 @@ class PdfAnalysisResult:
 
     text_page_count: int
     vector_page_count: int
+
+    # Stream dışı baytlar: sıkıştırılmamış nesne ve xref kısmı.
+    structure_bytes: int = 0
+    # Görsel olmayan, kayıpsız yeniden sıkıştırılabilecek stream'ler.
+    compressible_bytes: int = 0
+    # Hiçbir nesnenin başvurmadığı, kayıtta atılacak stream'ler.
+    unreferenced_bytes: int = 0
 
     @property
     def image_count(self) -> int:

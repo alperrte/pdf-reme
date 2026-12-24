@@ -87,7 +87,44 @@ def compress_legacy(source: Path, output: Path, level: str) -> dict:
     }
 
 
-ENGINES = {"legacy": compress_legacy}
+def compress_structure(source: Path, output: Path, level: str) -> dict:
+    from pdf_reme.application.compression.options import CompressionProfile
+    from pdf_reme.application.compression.planner import (
+        AdaptiveCompressionPlanner,
+    )
+    from pdf_reme.application.compression.presets import get_preset_options
+    from pdf_reme.infrastructure.pdf.pdf_analysis_service import (
+        PdfAnalysisService,
+    )
+    from pdf_reme.infrastructure.pdf.pdf_compression_estimator import (
+        PdfCompressionEstimator,
+    )
+    from pdf_reme.infrastructure.pdf.pdf_structure_compression_engine import (
+        PdfStructureCompressionEngine,
+    )
+
+    analysis = PdfAnalysisService().analyze(source)
+    plan = AdaptiveCompressionPlanner().create_plan(
+        analysis,
+        get_preset_options(CompressionProfile(level)),
+    )
+    estimate = PdfCompressionEstimator().estimate(analysis, plan)
+    result = PdfStructureCompressionEngine().apply(source, output, plan)
+    original = result.original_size_bytes
+
+    return {
+        "original_bytes": original,
+        "output_bytes": min(original, result.output_size_bytes),
+        "used_original": result.output_size_bytes >= original,
+        "estimated_min_bytes": estimate.estimated_min_size_bytes,
+        "estimated_max_bytes": estimate.estimated_max_size_bytes,
+    }
+
+
+ENGINES = {
+    "legacy": compress_legacy,
+    "structure": compress_structure,
+}
 
 
 def run_single(source: Path, engine: str, level: str) -> dict:
@@ -151,6 +188,24 @@ def run_in_subprocess(source: Path, engine: str, level: str) -> dict:
     }
 
 
+def print_estimate_accuracy(rows: list[dict]) -> None:
+    estimated = [row for row in rows if "estimated_min_bytes" in row]
+
+    if not estimated:
+        return
+
+    hits = sum(
+        row["estimated_min_bytes"]
+        <= row["output_bytes"]
+        <= row["estimated_max_bytes"]
+        for row in estimated
+    )
+    print(
+        f"{'':9} tahmin aralığında={hits}/{len(estimated)} "
+        f"(%{hits / len(estimated) * 100:.1f})"
+    )
+
+
 def print_summary(records: list[dict]) -> None:
     for level in LEVELS:
         rows = [
@@ -171,6 +226,7 @@ def print_summary(records: list[dict]) -> None:
             f"süre={sum(row['seconds'] for row in rows):.1f}s "
             f"tepe bellek={max(row['peak_mb'] or 0 for row in rows)} MB"
         )
+        print_estimate_accuracy(rows)
 
     failures = [row for row in records if row["status"] != "ok"]
 

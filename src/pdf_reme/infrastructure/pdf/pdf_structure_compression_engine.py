@@ -3,9 +3,7 @@ import os
 import tempfile
 from collections import Counter
 from enum import Enum
-from io import BytesIO
 from pathlib import Path
-from typing import ClassVar
 
 import pikepdf
 from pikepdf import Name
@@ -19,8 +17,15 @@ from pdf_reme.application.compression.plan import (
     ImageCompressionPlan,
     PdfCompressionPlan,
 )
+from pdf_reme.application.pdf_analysis import (
+    UnsupportedImageReason,
+)
 from pdf_reme.infrastructure.pdf.pdf_image_optimizer import (
     PdfImageOptimizer,
+)
+from pdf_reme.infrastructure.pdf.pdf_image_support import (
+    inspect_image,
+    is_safe_jpeg,
 )
 
 logger = logging.getLogger(__name__)
@@ -43,19 +48,6 @@ class PdfStructureCompressionEngine:
         "değişiklik imzayı geçersiz kılar."
     )
 
-    _BITS_PER_COMPONENT = 8
-    _JPEG_MODES: ClassVar[dict[int, str]] = {
-        1: "L",
-        3: "RGB",
-    }
-    _ICC_DATA_SPACES: ClassVar[dict[int, bytes]] = {
-        1: b"GRAY",
-        3: b"RGB ",
-    }
-    _ICC_SIGNATURE = b"acsp"
-    _RGB_COMPONENT_IDS = tuple(b"RGB")
-    _YCBCR_COMPONENT_IDS = (1, 2, 3)
-    _ADOBE_YCBCR_TRANSFORM = 1
     # PDF adları UTF-8 olmayabilir (UnicodeDecodeError ⊂ ValueError).
     _IMAGE_LISTING_ERRORS = (
         pikepdf.PdfError,
@@ -107,7 +99,13 @@ class PdfStructureCompressionEngine:
                     output.parent
                 )
 
-                pdf.save(temp_path)
+                pdf.save(
+                    temp_path,
+                    object_stream_mode=(
+                        pikepdf.ObjectStreamMode.generate
+                    ),
+                    compress_streams=True,
+                )
                 page_count = len(pdf.pages)
 
             self._verify_output(
@@ -281,23 +279,26 @@ class PdfStructureCompressionEngine:
         image_plan: ImageCompressionPlan,
     ) -> _ImageOutcome:
         try:
-            components = (
-                self._supported_component_count(
-                    raw_image
-                )
-            )
-
-            if components is None:
-                return _ImageOutcome.UNSUPPORTED
-
             source_bytes = (
                 raw_image.read_raw_bytes()
             )
-
-            if not self._is_safe_jpeg(
+            support = inspect_image(
+                raw_image,
                 source_bytes,
-                components,
+            )
+
+            if (
+                support.unsupported_reason
+                == UnsupportedImageReason.UNREADABLE
             ):
+                logger.warning(
+                    "Görsel atlandı (object %s): %s",
+                    object_id,
+                    support.error_name,
+                )
+                return _ImageOutcome.SKIPPED
+
+            if support.unsupported_reason is not None:
                 return _ImageOutcome.UNSUPPORTED
 
             result = (
@@ -316,9 +317,9 @@ class PdfStructureCompressionEngine:
                 result.output_height_px,
             )
 
-            if not self._is_safe_jpeg(
+            if not is_safe_jpeg(
                 result.data,
-                components,
+                support.components,
                 size,
             ):
                 logger.warning(
@@ -352,211 +353,6 @@ class PdfStructureCompressionEngine:
             return _ImageOutcome.RESIZED
 
         return _ImageOutcome.CHANGED
-
-    def _supported_component_count(
-        self,
-        raw_image,
-    ) -> int | None:
-        """İzin listesindeki görselin renk bileşeni sayısı;
-        liste dışındaysa None."""
-        if any(
-            key in raw_image
-            for key in (
-                "/SMask",
-                "/Mask",
-                "/ImageMask",
-            )
-        ):
-            return None
-
-        if (
-            raw_image.get("/BitsPerComponent")
-            != self._BITS_PER_COMPONENT
-        ):
-            return None
-
-        filters = self._single_item(
-            raw_image.get("/Filter")
-        )
-
-        if filters != Name.DCTDecode:
-            return None
-
-        components = self._color_component_count(
-            raw_image.get("/ColorSpace")
-        )
-
-        if (
-            components is None
-            or not self._is_default_range(
-                raw_image.get("/Decode"),
-                components,
-            )
-            or not self._is_default_decode_parms(
-                raw_image.get("/DecodeParms"),
-                components,
-            )
-        ):
-            return None
-
-        return components
-
-    def _color_component_count(
-        self,
-        color_space,
-    ) -> int | None:
-        if color_space == Name.DeviceRGB:
-            return 3
-
-        if color_space == Name.DeviceGray:
-            return 1
-
-        if (
-            not isinstance(color_space, pikepdf.Array)
-            or len(color_space) != 2
-        ):
-            return None
-
-        family = color_space[0]
-
-        if family == Name.CalRGB:
-            return 3
-
-        if family == Name.CalGray:
-            return 1
-
-        if family == Name.ICCBased:
-            return self._icc_component_count(
-                color_space[1]
-            )
-
-        return None
-
-    def _icc_component_count(
-        self,
-        profile,
-    ) -> int | None:
-        if not isinstance(profile, pikepdf.Stream):
-            return None
-
-        components = profile.get("/N")
-
-        if (
-            not isinstance(components, int)
-            or components not in self._ICC_DATA_SPACES
-            or not self._is_default_range(
-                profile.get("/Range"),
-                components,
-            )
-        ):
-            return None
-
-        data = profile.read_bytes()
-
-        if (
-            data[36:40] != self._ICC_SIGNATURE
-            or data[16:20]
-            != self._ICC_DATA_SPACES[components]
-        ):
-            return None
-
-        return components
-
-    def _is_default_range(
-        self,
-        value,
-        components: int,
-    ) -> bool:
-        """/Decode ve ICC /Range için varsayılan: her bileşende 0-1."""
-        if value is None:
-            return True
-
-        return (
-            isinstance(value, pikepdf.Array)
-            and list(value) == [0, 1] * components
-        )
-
-    def _is_default_decode_parms(
-        self,
-        value,
-        components: int,
-    ) -> bool:
-        parameters = self._single_item(value)
-
-        if parameters is None:
-            return True
-
-        if not isinstance(
-            parameters,
-            pikepdf.Dictionary,
-        ):
-            return False
-
-        items = dict(parameters.items())
-
-        return not items or (
-            components == 3
-            and items == {"/ColorTransform": 1}
-        )
-
-    def _single_item(
-        self,
-        value,
-    ):
-        """Tek elemanlı diziyi elemanına indirger."""
-        if (
-            isinstance(value, pikepdf.Array)
-            and len(value) == 1
-        ):
-            return value[0]
-
-        return value
-
-    def _is_safe_jpeg(
-        self,
-        data: bytes,
-        components: int,
-        size: tuple[int, int] | None = None,
-    ) -> bool:
-        with Image.open(
-            BytesIO(data)
-        ) as image:
-            if (
-                image.format != "JPEG"
-                or image.layers != components
-                or image.mode != self._JPEG_MODES[components]
-                or image.bits != self._BITS_PER_COMPONENT
-                or (size is not None and image.size != size)
-            ):
-                return False
-
-            return (
-                components == 1
-                or self._is_certainly_ycbcr(image)
-            )
-
-    def _is_certainly_ycbcr(
-        self,
-        image,
-    ) -> bool:
-        component_ids = tuple(
-            layer[0]
-            for layer in image.layer
-        )
-
-        if component_ids == self._RGB_COMPONENT_IDS:
-            return False
-
-        if "adobe" in image.info:
-            return (
-                image.info.get("adobe_transform")
-                == self._ADOBE_YCBCR_TRANSFORM
-            )
-
-        return (
-            "jfif" in image.info
-            or component_ids == self._YCBCR_COMPONENT_IDS
-        )
 
     def _create_temp_path(
         self,

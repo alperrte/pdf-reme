@@ -1,13 +1,19 @@
 import random
 from io import BytesIO
+from pathlib import Path
 
+import pytest
 from PIL import Image
 
 from pdf_reme.application.compression.options import (
     CompressionProfile,
     PdfCompressionOptions,
 )
+from pdf_reme.application.compression.planner import (
+    AdaptiveCompressionPlanner,
+)
 from pdf_reme.application.pdf_analysis import (
+    PdfAnalysisResult,
     PdfImageAnalysis,
 )
 from pdf_reme.infrastructure.pdf.pdf_compression_estimator import (
@@ -82,6 +88,27 @@ def _recompress_jpeg(
         return output.getvalue()
 
 
+def _estimate_single_image(image, options):
+    """Yalnızca tek görselden oluşan dosyanın tahmin aralığı."""
+    analysis = PdfAnalysisResult(
+        source_path=Path("test.pdf"),
+        file_size_bytes=image.stream_size_bytes,
+        page_count=1,
+        images=(image,),
+        text_page_count=0,
+        vector_page_count=0,
+    )
+    estimate = PdfCompressionEstimator().estimate(
+        analysis,
+        AdaptiveCompressionPlanner().create_plan(analysis, options),
+    )
+
+    return (
+        estimate.estimated_min_size_bytes,
+        estimate.estimated_max_size_bytes,
+    )
+
+
 def test_jpeg_estimate_contains_real_recompressed_size():
     original = _create_noisy_jpeg(
         width=1200,
@@ -112,6 +139,7 @@ def test_jpeg_estimate_contains_real_recompressed_size():
         max_display_height_points=144.0,
         effective_dpi_x=400.0,
         effective_dpi_y=400.0,
+        jpeg_quality=95,
     )
 
     options = PdfCompressionOptions(
@@ -121,18 +149,13 @@ def test_jpeg_estimate_contains_real_recompressed_size():
         image_quality=80,
     )
 
-    predicted_min, predicted_max = (
-        PdfCompressionEstimator()
-        ._estimate_image_size(
-            image=image,
-            options=options,
-        )
+    predicted_min, predicted_max = _estimate_single_image(
+        image,
+        options,
     )
 
     assert predicted_min <= len(actual)
     assert len(actual) <= predicted_max
-
-import pytest
 
 
 @pytest.mark.parametrize(
@@ -197,6 +220,7 @@ def test_jpeg_estimator_calibration_range(
         max_display_height_points=144.0,
         effective_dpi_x=effective_dpi,
         effective_dpi_y=effective_dpi,
+        jpeg_quality=source_quality,
     )
 
     options = PdfCompressionOptions(
@@ -206,12 +230,9 @@ def test_jpeg_estimator_calibration_range(
         image_quality=target_quality,
     )
 
-    predicted_min, predicted_max = (
-        PdfCompressionEstimator()
-        ._estimate_image_size(
-            image=image,
-            options=options,
-        )
+    predicted_min, predicted_max = _estimate_single_image(
+        image,
+        options,
     )
 
     assert predicted_min <= len(actual)

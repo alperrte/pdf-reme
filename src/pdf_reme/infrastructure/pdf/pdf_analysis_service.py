@@ -8,6 +8,9 @@ from pdf_reme.application.pdf_analysis import (
     PdfAnalysisResult,
     PdfImageAnalysis,
 )
+from pdf_reme.infrastructure.pdf.pdf_image_support import (
+    inspect_image,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +41,18 @@ class PdfAnalysisService:
     )
 
     _TILING_PATTERN = 1
+
+    _UNCOMPRESSED_FILTERS = frozenset(
+        {
+            "/LZWDecode",
+            "/ASCII85Decode",
+            "/ASCIIHexDecode",
+            "/RunLengthDecode",
+        }
+    )
+
+    # Kayıtta yeniden üretilen nesne ve xref kapsayıcıları.
+    _CONTAINER_STREAM_TYPES = frozenset({"/ObjStm", "/XRef"})
 
     # Bozuk PDF nesnelerinden beklenen hatalar. PDF adları UTF-8
     # olmayabilir; UnicodeDecodeError bir ValueError'dur.
@@ -150,9 +165,15 @@ class PdfAnalysisService:
             for object_id, metadata in images.items()
         )
 
+        file_size = source_path.stat().st_size
+
         return PdfAnalysisResult(
             source_path=source_path,
-            file_size_bytes=source_path.stat().st_size,
+            file_size_bytes=file_size,
+            **self._measure_streams(
+                pdf,
+                file_size,
+            ),
             page_count=len(pdf.pages),
             images=analyzed_images,
             text_page_count=text_page_count,
@@ -186,6 +207,14 @@ class PdfAnalysisService:
                 context = (
                     f"sayfa {page_number}, object {object_id}"
                 )
+                data = self._read_stream(
+                    raw_image,
+                    context,
+                )
+                support = inspect_image(
+                    raw_image,
+                    data,
+                )
                 images[object_id] = {
                     "page_numbers": set(),
                     "width_px": self._safe_int(
@@ -196,12 +225,11 @@ class PdfAnalysisService:
                         raw_image.get("/Height"),
                         context,
                     ),
-                    "stream_size_bytes": (
-                        self._stream_size(
-                            raw_image,
-                            context,
-                        )
+                    "stream_size_bytes": len(data or b""),
+                    "unsupported_reason": (
+                        support.unsupported_reason
                     ),
+                    "jpeg_quality": support.jpeg_quality,
                     "filters": self._filters(
                         raw_image.get("/Filter"),
                         context,
@@ -272,6 +300,8 @@ class PdfAnalysisService:
             has_smask=metadata["has_smask"],
             has_mask=metadata["has_mask"],
             is_image_mask=metadata["is_image_mask"],
+            unsupported_reason=metadata["unsupported_reason"],
+            jpeg_quality=metadata["jpeg_quality"],
             max_display_width_points=(
                 max_display_width
             ),
@@ -338,21 +368,118 @@ class PdfAnalysisService:
             f"{resource_name}"
         )
 
-    def _stream_size(
+    def _read_stream(
         self,
         raw_image,
         context: str,
-    ) -> int:
+    ) -> bytes | None:
         try:
-            return len(
-                raw_image.read_raw_bytes()
-            )
+            return raw_image.read_raw_bytes()
         except self._PDF_OBJECT_ERRORS as error:
             self._log_read_error(
-                f"{context}, stream boyutu",
+                f"{context}, stream verisi",
                 error,
             )
-            return 0
+            return None
+
+    def _measure_streams(
+        self,
+        pdf,
+        file_size: int,
+    ) -> dict[str, int]:
+        """Tahmin için stream dışı, sıkıştırılabilir ve
+        başvurusuz bayt toplamları."""
+        referenced = self._referenced_objects(pdf)
+        total = compressible = unreferenced = 0
+
+        for item in pdf.objects:
+            try:
+                if not isinstance(item, pikepdf.Stream):
+                    continue
+
+                length = max(0, int(item.get("/Length", 0)))
+                total += length
+                kind = str(item.get("/Type"))
+
+                if kind in self._CONTAINER_STREAM_TYPES:
+                    continue
+
+                if (
+                    referenced is not None
+                    and item.objgen not in referenced
+                ):
+                    unreferenced += length
+                elif self._is_compressible(item, kind):
+                    compressible += length
+            except self._PDF_OBJECT_ERRORS as error:
+                self._log_read_error("stream bilgisi", error)
+
+        return {
+            "structure_bytes": max(0, file_size - total),
+            "compressible_bytes": compressible,
+            "unreferenced_bytes": unreferenced,
+        }
+
+    def _is_compressible(
+        self,
+        stream,
+        kind: str,
+    ) -> bool:
+        if stream.get("/Subtype") == pikepdf.Name.Image:
+            return False
+
+        if kind == "/Metadata":
+            return True
+
+        filters = self._filters(
+            stream.get("/Filter"),
+            "stream filtresi",
+        )
+
+        return (
+            "/Filter" not in stream
+            or bool(self._UNCOMPRESSED_FILTERS.intersection(filters))
+        )
+
+    def _referenced_objects(
+        self,
+        pdf,
+    ) -> set[tuple[int, int]] | None:
+        """Trailer'dan erişilen dolaylı nesneler. Okunamayan nesne
+        varsa hiçbir şey başvurusuz sayılamaz; None döner."""
+        referenced: set[tuple[int, int]] = set()
+        pending = [pdf.trailer]
+
+        try:
+            while pending:
+                item = pending.pop()
+
+                if item.is_indirect:
+                    if item.objgen in referenced:
+                        continue
+
+                    referenced.add(item.objgen)
+
+                if isinstance(item, pikepdf.Array):
+                    children = item
+                elif isinstance(
+                    item,
+                    (pikepdf.Dictionary, pikepdf.Stream),
+                ):
+                    children = item.values()
+                else:
+                    continue
+
+                pending.extend(
+                    child
+                    for child in children
+                    if isinstance(child, pikepdf.Object)
+                )
+        except self._PDF_OBJECT_ERRORS as error:
+            self._log_read_error("nesne başvuruları", error)
+            return None
+
+        return referenced
 
     def _filters(
         self,

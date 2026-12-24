@@ -19,6 +19,7 @@ from PIL import Image, ImageCms
 
 from pdf_reme.application.compression.options import (
     CompressionProfile,
+    PdfCompressionOptions,
 )
 from pdf_reme.application.compression.plan import (
     ImageCompressionAction,
@@ -756,6 +757,7 @@ UNSUPPORTED_IMAGES = {
     ),
     "filter_chain": (_blocks_jpeg, _filter_chain),
     "flate": (_blocks_jpeg, _flate_image),
+    "size_mismatch": (_blocks_jpeg, _set(Height=50)),
 }
 
 
@@ -1427,3 +1429,88 @@ def test_compression_preserves_document_structure(tmp_path):
         assert page["fonts"]["/F1"]["/BaseFont"]
 
     assert _document_structure(output) == before
+
+
+def _plan_from_analysis(path):
+    options = PdfCompressionOptions(
+        profile=CompressionProfile.CUSTOM,
+        min_dpi=100,
+        max_dpi=200,
+        image_quality=75,
+    )
+
+    return AdaptiveCompressionPlanner().create_plan(
+        PdfAnalysisService().analyze(path),
+        options,
+    )
+
+
+def test_recompression_shrinks_once_without_resizing(tmp_path):
+    pdf = Pdf.new()
+    _add_page(
+        pdf,
+        _add_image(pdf, _create_jpeg()),
+        # 1200 piksel 600 point'te 144 DPI: sınırın altında.
+        b"q 600 0 0 400 0 0 cm /Im1 Do Q",
+    )
+    source = tmp_path / "source.pdf"
+    pdf.save(source)
+    first = tmp_path / "first.pdf"
+    second = tmp_path / "second.pdf"
+
+    plan = _plan_from_analysis(source)
+    result = _apply(source, first, plan)
+
+    assert plan.images[0].action == ImageCompressionAction.RECOMPRESS
+    assert result.changed_image_count == 1
+    assert result.resized_image_count == 0
+    assert result.output_size_bytes < result.original_size_bytes
+
+    with pikepdf.open(first) as output:
+        image = _first_image(output)
+        assert (int(image.Width), int(image.Height)) == (1200, 800)
+
+    second_plan = _plan_from_analysis(first)
+
+    assert second_plan.changed_image_count == 0
+
+    _apply(first, second, second_plan)
+
+    assert _image_state(second) == _image_state(first)
+
+
+def test_output_is_saved_with_object_streams(tmp_path):
+    source = _create_pdf_with_shared_jpeg(tmp_path / "source.pdf")
+    output = tmp_path / "output.pdf"
+
+    _apply(source, output, PdfCompressionPlan(images=()))
+
+    with pikepdf.open(output) as pdf:
+        assert len(pdf.pages) == 2
+        assert any(
+            isinstance(item, Stream) and item.get("/Type") == Name.ObjStm
+            for item in pdf.objects
+        )
+        assert pdf.check_pdf_syntax() == []
+
+
+def test_predictor_flate_image_is_not_reencoded(tmp_path):
+    width, height = SMALL_SIZE
+    # PNG "Up" filtreli satırlar.
+    rows = b"".join(
+        b"\x02" + bytes([row % 3]) * width
+        for row in range(height)
+    )
+    source = _create_image_pdf(
+        tmp_path / "source.pdf",
+        configure=lambda pdf, image: image.write(
+            zlib.compress(rows),
+            filter=Name.FlateDecode,
+            decode_parms=Dictionary(Predictor=12, Columns=width),
+        ),
+    )
+    output = tmp_path / "output.pdf"
+
+    _apply(source, output, PdfCompressionPlan(images=()))
+
+    assert _image_state(output) == _image_state(source)

@@ -25,6 +25,9 @@ from pdf_reme.application.compression.planner import (
 from pdf_reme.application.compression.presets import (
     get_preset_options,
 )
+from pdf_reme.application.pdf_analysis import (
+    UnsupportedImageReason,
+)
 from pdf_reme.infrastructure.pdf.pdf_analysis_service import (
     PdfAnalysisService,
 )
@@ -309,7 +312,11 @@ SMALL_DRAW = b"q 150 0 0 100 0 0 cm /Im1 Do Q"
 
 
 def _image(pdf, width=GUARDED_WIDTH):
-    image = pdf.make_stream(b"x")
+    buffer = BytesIO()
+    # Planner yalnızca güvenle işlenebilen JPEG'i küçültür.
+    Image.new("RGB", (width, 800)).save(buffer, format="JPEG")
+    image = pdf.make_stream(buffer.getvalue())
+    image.Filter = Name.DCTDecode
     image.Type = Name.XObject
     image.Subtype = Name.Image
     image.Width = width
@@ -786,3 +793,66 @@ def test_content_before_unreadable_operator_is_counted(
         "sayfa 1, metin/vektör taraması",
         "UnicodeDecodeError",
     )
+
+
+def test_analyzer_reports_image_support_and_quality(tmp_path):
+    pdf = Pdf.new()
+    supported = _image(pdf)
+    broken = pdf.make_indirect(Stream(pdf, b"bozuk"))
+
+    for key, value in supported.items():
+        if key != "/Length":
+            broken[key] = value
+
+    _page(
+        pdf,
+        b"q 1 0 0 1 0 0 cm /Good Do /Bad Do Q",
+        XObject=Dictionary(Good=supported, Bad=broken),
+    )
+    path = tmp_path / "support.pdf"
+    pdf.save(path)
+
+    good, bad = sorted(
+        PdfAnalysisService().analyze(path).images,
+        key=lambda image: image.unsupported_reason is not None,
+    )
+
+    assert good.unsupported_reason is None
+    assert good.jpeg_quality is not None
+    assert bad.unsupported_reason == UnsupportedImageReason.UNREADABLE
+    assert bad.jpeg_quality is None
+    assert bad.stream_size_bytes == len(b"bozuk")
+
+
+def test_analyzer_measures_non_image_streams(tmp_path):
+    pdf = Pdf.new()
+    _page(pdf, b"0 0 m 10 10 l S " * 100)
+    metadata = pdf.make_stream(b"<x/>" * 50)
+    metadata.Type = Name.Metadata
+    pdf.Root.Metadata = metadata
+    path = tmp_path / "streams.pdf"
+    pdf.save(path, compress_streams=False, fix_metadata_version=False)
+
+    result = PdfAnalysisService().analyze(path)
+
+    assert result.compressible_bytes == 1600 + 200
+    assert result.unreferenced_bytes == 0
+    assert result.structure_bytes == result.file_size_bytes - 1800
+
+
+def test_analyzer_measures_unreferenced_streams(tmp_path):
+    pdf = Pdf.new()
+    _page(pdf, b"")
+    orphan = pdf.make_stream(b"x" * 500)
+    pdf.Root.Orphan = orphan
+    path = tmp_path / "orphan.pdf"
+    pdf.save(path, compress_streams=False)
+    data = path.read_bytes()
+    # Başvuru aynı uzunlukta bir adla koparılır; xref bozulmaz.
+    reference = data[data.index(b"/Orphan ") :].split(b"R", 1)[0] + b"R"
+    path.write_bytes(data.replace(reference, b" " * len(reference)))
+
+    result = PdfAnalysisService().analyze(path)
+
+    assert result.unreferenced_bytes == 500
+    assert result.compressible_bytes == 0

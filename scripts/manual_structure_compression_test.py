@@ -120,13 +120,13 @@ def compress_and_report(
     options = get_preset_options(
         CompressionProfile(profile)
     )
-    estimate = PdfCompressionEstimator().estimate(
-        analysis,
-        options,
-    )
     plan = AdaptiveCompressionPlanner().create_plan(
         analysis,
         options,
+    )
+    estimate = PdfCompressionEstimator().estimate(
+        analysis,
+        plan,
     )
 
     print()
