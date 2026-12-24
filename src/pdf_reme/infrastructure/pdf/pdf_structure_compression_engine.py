@@ -56,6 +56,13 @@ class PdfStructureCompressionEngine:
     _RGB_COMPONENT_IDS = tuple(b"RGB")
     _YCBCR_COMPONENT_IDS = (1, 2, 3)
     _ADOBE_YCBCR_TRANSFORM = 1
+    # PDF adları UTF-8 olmayabilir (UnicodeDecodeError ⊂ ValueError).
+    _IMAGE_LISTING_ERRORS = (
+        pikepdf.PdfError,
+        AttributeError,
+        TypeError,
+        ValueError,
+    )
 
     def __init__(
         self,
@@ -218,11 +225,19 @@ class PdfStructureCompressionEngine:
             pdf.pages,
             start=1,
         ):
-            page_images = page.get_images()
+            try:
+                page_images = list(
+                    page.get_images().items()
+                )
+            except self._IMAGE_LISTING_ERRORS as error:
+                logger.warning(
+                    "Sayfa görselleri atlandı (sayfa %s): %s",
+                    page_number,
+                    type(error).__name__,
+                )
+                continue
 
-            for resource_name, raw_image in (
-                page_images.items()
-            ):
+            for resource_name, raw_image in page_images:
                 object_id = self._object_id(
                     raw_image=raw_image,
                     page_number=page_number,

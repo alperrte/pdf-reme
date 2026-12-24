@@ -1,12 +1,15 @@
+import logging
 from io import BytesIO
 
 import pikepdf
 import pytest
 from pikepdf import (
+    Array,
     Dictionary,
     Name,
     Pdf,
     Stream,
+    String,
 )
 from PIL import Image
 
@@ -355,6 +358,10 @@ def _large_form(pdf, image):
 def _actions(path, pdf):
     pdf.save(path)
 
+    return _planned_actions(path)
+
+
+def _planned_actions(path):
     analysis = PdfAnalysisService().analyze(path)
     plan = AdaptiveCompressionPlanner().create_plan(
         analysis,
@@ -573,3 +580,209 @@ def test_earlier_usage_of_later_discovered_image_is_measured(
     actions = _actions(tmp_path / "hidden.pdf", pdf)
 
     assert actions[GUARDED_WIDTH] == ImageCompressionAction.KEEP
+
+
+def _save_patched(pdf, path, old, new):
+    """UTF-8 olmayan ad, kaydedilen PDF'te aynı uzunlukta
+    bayt değiştirilerek yazılır."""
+    pdf.save(path, compress_streams=False, static_id=True)
+    path.write_bytes(path.read_bytes().replace(old, new))
+
+    return path
+
+
+def _assert_read_error_logged(caplog, path, context, error_name):
+    assert context in caplog.text
+    assert error_name in caplog.text
+    assert path.parent.name not in caplog.text
+
+
+def _non_utf8_image_name(pdf):
+    _page(
+        pdf,
+        b"q 150 0 0 100 0 0 cm /Gxxxrsel Do Q",
+        XObject=Dictionary(Gxxxrsel=_image(pdf)),
+    )
+
+
+def _non_utf8_operand(pdf):
+    _page(pdf, b"q /G#f6rsel Do Q")
+
+
+def _non_utf8_operator(pdf):
+    _page(
+        pdf,
+        SMALL_DRAW + b" z\xf6op",
+        XObject=Dictionary(Im1=_image(pdf)),
+    )
+
+
+def _broken_annotation(pdf):
+    page = _page(pdf, b"q Q")
+    page.obj.Annots = Array([5])
+
+
+UNREADABLE_PAGES = {
+    "image_name": (
+        _non_utf8_image_name,
+        "görsel listesi",
+        "UnicodeDecodeError",
+    ),
+    "operand": (
+        _non_utf8_operand,
+        "görsel çizimi",
+        "UnicodeDecodeError",
+    ),
+    "operator": (
+        _non_utf8_operator,
+        "içerik işleci",
+        "UnicodeDecodeError",
+    ),
+    "xobject_number": (
+        lambda pdf: _page(pdf, b"q Q", XObject=5),
+        "iç içe kaynaklar",
+        "AttributeError",
+    ),
+    "xobject_name": (
+        lambda pdf: _page(pdf, b"q Q", XObject=Name.Bozuk),
+        "iç içe kaynaklar",
+        "TypeError",
+    ),
+    "form_resources": (
+        lambda pdf: _page(
+            pdf,
+            b"q Q",
+            XObject=Dictionary(Fm=_form(pdf, resources=5)),
+        ),
+        "iç içe kaynaklar",
+        "AttributeError",
+    ),
+    "annotation": (
+        _broken_annotation,
+        "iç içe kaynaklar",
+        "AttributeError",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", UNREADABLE_PAGES)
+def test_unreadable_pdf_object_keeps_all_images(
+    tmp_path,
+    caplog,
+    case,
+):
+    build_page, context, error_name = UNREADABLE_PAGES[case]
+    pdf = Pdf.new()
+    build_page(pdf)
+    _add_control_page(pdf)
+    path = _save_patched(
+        pdf,
+        tmp_path / "unreadable.pdf",
+        b"/Gxxxrsel",
+        b"/G#f6rsel",
+    )
+
+    with caplog.at_level(logging.WARNING):
+        actions = _planned_actions(path)
+
+    assert actions[CONTROL_WIDTH] == ImageCompressionAction.KEEP
+    assert set(actions.values()) == {ImageCompressionAction.KEEP}
+    _assert_read_error_logged(caplog, path, context, error_name)
+
+
+INDEXED_SPACE = Array(
+    [Name.Indexed, Name.DeviceRGB, 0, String(b"abc")]
+)
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "old", "new", "field", "unknown", "context"),
+    [
+        (
+            "/ColorSpace",
+            Name.DeviceRGB,
+            b"/DeviceRGB",
+            b"/Device#f6",
+            "color_space",
+            None,
+            "renk uzayı",
+        ),
+        (
+            "/ColorSpace",
+            INDEXED_SPACE,
+            b"/DeviceRGB",
+            b"/Device#f6",
+            "color_space",
+            None,
+            "renk uzayı",
+        ),
+        (
+            "/Filter",
+            Name.DCTDecode,
+            b"/DCTDecode",
+            b"/DCT#f6ode",
+            "filters",
+            (),
+            "filtre adı",
+        ),
+        (
+            "/Filter",
+            Array([Name.DCTDecode]),
+            b"/DCTDecode",
+            b"/DCT#f6ode",
+            "filters",
+            (),
+            "filtre adı",
+        ),
+    ],
+    ids=["color_name", "color_array", "filter_name", "filter_array"],
+)
+def test_non_utf8_image_value_is_unknown(
+    tmp_path,
+    caplog,
+    key,
+    value,
+    old,
+    new,
+    field,
+    unknown,
+    context,
+):
+    pdf = Pdf.new()
+    image = _image(pdf)
+    image[key] = value
+    _page(pdf, SMALL_DRAW, XObject=Dictionary(Im1=image))
+    path = _save_patched(pdf, tmp_path / "value.pdf", old, new)
+
+    with caplog.at_level(logging.WARNING):
+        result = PdfAnalysisService().analyze(path)
+
+    assert getattr(result.images[0], field) == unknown
+    _assert_read_error_logged(
+        caplog,
+        path,
+        context,
+        "UnicodeDecodeError",
+    )
+
+
+def test_content_before_unreadable_operator_is_counted(
+    tmp_path,
+    caplog,
+):
+    pdf = Pdf.new()
+    _page(pdf, b"0 0 1 1 re S z\xf6op BT (a) Tj ET")
+    path = tmp_path / "partial.pdf"
+    pdf.save(path)
+
+    with caplog.at_level(logging.WARNING):
+        result = PdfAnalysisService().analyze(path)
+
+    assert result.vector_page_count == 1
+    assert result.text_page_count == 0
+    _assert_read_error_logged(
+        caplog,
+        path,
+        "sayfa 1, metin/vektör taraması",
+        "UnicodeDecodeError",
+    )

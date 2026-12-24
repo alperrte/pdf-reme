@@ -10,6 +10,7 @@ from pikepdf import (
     Array,
     Dictionary,
     Name,
+    OutlineItem,
     Pdf,
     Stream,
     String,
@@ -514,16 +515,39 @@ def _first_image(pdf):
     return pdf.pages[0].resources.XObject.Im1
 
 
+def _object_state(image):
+    entries = {
+        key: repr(value)
+        for key, value in image.items()
+    }
+
+    return entries, image.read_raw_bytes()
+
+
 def _image_state(path):
     with pikepdf.open(path) as pdf:
-        image = _first_image(pdf)
+        return _object_state(_first_image(pdf))
 
-        entries = {
-            key: repr(value)
-            for key, value in image.items()
-        }
 
-        return entries, image.read_raw_bytes()
+def _image_plan(
+    image,
+    action=ImageCompressionAction.DOWNSAMPLE,
+    target=(100, 50),
+):
+    number, generation = image.objgen
+
+    return ImageCompressionPlan(
+        object_id=f"{number} {generation} R",
+        action=action,
+        source_width_px=SMALL_SIZE[0],
+        source_height_px=SMALL_SIZE[1],
+        target_width_px=target[0],
+        target_height_px=target[1],
+        source_dpi=300.0,
+        target_dpi=150.0,
+        target_quality=80,
+        reason="test",
+    )
 
 
 def _small_plan(
@@ -532,24 +556,11 @@ def _small_plan(
     target=(100, 50),
 ):
     with pikepdf.open(path) as pdf:
-        number, generation = _first_image(pdf).objgen
-
-    return PdfCompressionPlan(
-        images=(
-            ImageCompressionPlan(
-                object_id=f"{number} {generation} R",
-                action=action,
-                source_width_px=SMALL_SIZE[0],
-                source_height_px=SMALL_SIZE[1],
-                target_width_px=target[0],
-                target_height_px=target[1],
-                source_dpi=300.0,
-                target_dpi=150.0,
-                target_quality=80,
-                reason="test",
-            ),
+        return PdfCompressionPlan(
+            images=(
+                _image_plan(_first_image(pdf), action, target),
+            )
         )
-    )
 
 
 def _apply(source, output, plan=None):
@@ -1144,3 +1155,275 @@ def test_analysis_plan_engine_keeps_content_streams(tmp_path):
             page.obj.Contents.read_bytes()
             for page in before.pages
         ]
+
+
+def _page_image(pdf, index):
+    return next(iter(pdf.pages[index].resources.XObject.values()))
+
+
+def test_page_with_unreadable_image_name_is_skipped(
+    tmp_path,
+    caplog,
+):
+    pdf = Pdf.new()
+    broken = _add_image(pdf, _blocks_jpeg(), *SMALL_SIZE)
+    _add_page(pdf, broken, b"q 300 0 0 200 0 0 cm /Gxxxrsel Do Q")
+    pdf.pages[0].obj.Resources.XObject = Dictionary(Gxxxrsel=broken)
+    _add_page(pdf, _add_image(pdf, _blocks_jpeg(), *SMALL_SIZE))
+    source = tmp_path / "source.pdf"
+    pdf.save(source, compress_streams=False, static_id=True)
+    # UTF-8 olmayan ad, aynı uzunlukta bayt değiştirilerek yazılır.
+    source.write_bytes(
+        source.read_bytes().replace(b"/Gxxxrsel", b"/G#f6rsel")
+    )
+    output = tmp_path / "output.pdf"
+
+    with pikepdf.open(source) as before:
+        broken_state = _object_state(_page_image(before, 0))
+        plan = PdfCompressionPlan(
+            images=(
+                _image_plan(_page_image(before, 0)),
+                _image_plan(_page_image(before, 1)),
+            )
+        )
+
+    with caplog.at_level(logging.WARNING):
+        result = _apply(source, output, plan)
+
+    assert result.changed_image_count == 1
+    assert "sayfa 1" in caplog.text
+    assert "UnicodeDecodeError" in caplog.text
+
+    with pikepdf.open(output) as after:
+        assert list(after.pages[0].resources.XObject.keys()) == [
+            "/G\udcf6rsel"
+        ]
+        assert _object_state(_page_image(after, 0)) == broken_state
+        assert int(_page_image(after, 1).Width) == 100
+
+
+def _annotation(pdf, subtype, rect, **entries):
+    return pdf.make_indirect(
+        Dictionary(
+            Type=Name.Annot,
+            Subtype=subtype,
+            Rect=rect,
+            **entries,
+        )
+    )
+
+
+def _create_structured_pdf(path):
+    pdf = Pdf.new()
+    layouts = (
+        (b"Bir", Name.Helvetica, [0, 0, 600, 800], None, 0),
+        (b"Iki", Name.Courier, [0, 0, 500, 700], [10, 20, 480, 650], 90),
+        (b"Uc", Name("/Times-Roman"), [0, 0, 700, 900], None, 270),
+    )
+
+    for text, base_font, media_box, crop_box, rotate in layouts:
+        font = pdf.make_indirect(
+            Dictionary(
+                Type=Name.Font,
+                Subtype=Name.Type1,
+                BaseFont=base_font,
+            )
+        )
+        _add_page(
+            pdf,
+            _add_image(pdf, _blocks_jpeg(), *SMALL_SIZE),
+            b"BT /F1 12 Tf 40 700 Td (" + text + b") Tj ET "
+            b"q 300 0 0 200 20 400 cm /Im1 Do Q",
+            Font=Dictionary(F1=font),
+        )
+        page = pdf.pages[-1].obj
+        page.MediaBox = media_box
+        page.Rotate = rotate
+
+        if crop_box is not None:
+            page.CropBox = crop_box
+
+    first, second, third = (page.obj for page in pdf.pages)
+
+    field = pdf.make_indirect(
+        Dictionary(FT=Name.Tx, T=String("ad"), V=String("deger"))
+    )
+    widget = _annotation(
+        pdf,
+        Name.Widget,
+        [50, 50, 250, 80],
+        Parent=field,
+        P=second,
+    )
+    field.Kids = Array([widget])
+    pdf.Root.AcroForm = Dictionary(Fields=Array([field]))
+
+    first.Annots = Array(
+        [
+            _annotation(
+                pdf,
+                Name.Link,
+                [10, 10, 100, 30],
+                Dest=Array([third, Name.Fit]),
+            ),
+            _annotation(
+                pdf,
+                Name.Link,
+                [10, 40, 100, 60],
+                A=Dictionary(
+                    S=Name.URI,
+                    URI=String("https://example.com/belge"),
+                ),
+            ),
+        ]
+    )
+    second.Annots = Array([widget])
+    third.Annots = Array(
+        [
+            _annotation(
+                pdf,
+                Name.Text,
+                [20, 20, 40, 40],
+                Contents=String("Not metni"),
+            )
+        ]
+    )
+
+    with pdf.open_outline() as outline:
+        chapter = OutlineItem("Birinci", 0)
+        chapter.children.append(OutlineItem("Alt", 2))
+        outline.root.extend([chapter, OutlineItem("İkinci", 1)])
+
+    pdf.save(path)
+
+    return path
+
+
+def _bookmarks(items, page_numbers):
+    return [
+        (
+            item.title,
+            page_numbers[item.destination[0].objgen],
+            _bookmarks(item.children, page_numbers),
+        )
+        for item in items
+    ]
+
+
+def _annotation_state(annotation, page_numbers):
+    state = {
+        "subtype": str(annotation.Subtype),
+        "rect": [float(value) for value in annotation.Rect],
+    }
+
+    if "/Dest" in annotation:
+        state["target_page"] = page_numbers[annotation.Dest[0].objgen]
+
+    if "/A" in annotation:
+        state["uri"] = str(annotation.A.URI)
+
+    if "/Contents" in annotation:
+        state["note"] = str(annotation.Contents)
+
+    if "/Parent" in annotation:
+        state["field"] = str(annotation.Parent.T)
+        state["page"] = page_numbers[annotation.P.objgen]
+
+    return state
+
+
+def _page_state(page, page_numbers):
+    return {
+        "media_box": [float(value) for value in page.obj.MediaBox],
+        "crop_box": [
+            float(value)
+            for value in page.obj.get("/CropBox", [])
+        ],
+        "rotate": int(page.obj.get("/Rotate", 0)),
+        "content": page.obj.Contents.read_bytes(),
+        "fonts": {
+            name: {key: str(value) for key, value in font.items()}
+            for name, font in page.obj.Resources.Font.items()
+        },
+        "annotations": [
+            _annotation_state(annotation, page_numbers)
+            for annotation in page.obj.get("/Annots", [])
+        ],
+    }
+
+
+def _document_structure(path):
+    with pikepdf.open(path) as pdf:
+        page_numbers = {
+            page.obj.objgen: number
+            for number, page in enumerate(pdf.pages, start=1)
+        }
+
+        with pdf.open_outline() as outline:
+            bookmarks = _bookmarks(outline.root, page_numbers)
+
+        return {
+            "bookmarks": bookmarks,
+            "fields": [
+                (
+                    str(field.T),
+                    str(field.FT),
+                    str(field.V),
+                    [
+                        _annotation_state(widget, page_numbers)
+                        for widget in field.Kids
+                    ],
+                )
+                for field in pdf.Root.AcroForm.Fields
+            ],
+            "pages": [
+                _page_state(page, page_numbers)
+                for page in pdf.pages
+            ],
+        }
+
+
+def test_compression_preserves_document_structure(tmp_path):
+    source = _create_structured_pdf(tmp_path / "source.pdf")
+    output = tmp_path / "output.pdf"
+
+    with pikepdf.open(source) as pdf:
+        plan = PdfCompressionPlan(
+            images=tuple(
+                _image_plan(_page_image(pdf, index))
+                for index in range(len(pdf.pages))
+            )
+        )
+
+    result = _apply(source, output, plan)
+
+    assert result.changed_image_count == 3
+
+    before = _document_structure(source)
+    first, second, third = before["pages"]
+    widget = {
+        "subtype": "/Widget",
+        "rect": [50.0, 50.0, 250.0, 80.0],
+        "field": "ad",
+        "page": 2,
+    }
+
+    assert before["bookmarks"] == [
+        ("Birinci", 1, [("Alt", 3, [])]),
+        ("İkinci", 2, []),
+    ]
+    assert before["fields"] == [("ad", "/Tx", "deger", [widget])]
+    assert [
+        link.get("target_page", link.get("uri"))
+        for link in first["annotations"]
+    ] == [3, "https://example.com/belge"]
+    assert second["annotations"] == [widget]
+    assert third["annotations"][0]["note"] == "Not metni"
+    assert second["crop_box"] == [10.0, 20.0, 480.0, 650.0]
+    assert [page["rotate"] for page in before["pages"]] == [0, 90, 270]
+
+    for page, text in zip(before["pages"], (b"Bir", b"Iki", b"Uc")):
+        assert b"(" + text + b") Tj" in page["content"]
+        assert page["fonts"]["/F1"]["/BaseFont"]
+
+    assert _document_structure(output) == before

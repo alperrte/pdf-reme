@@ -1,5 +1,7 @@
-from pathlib import Path
+import logging
 import math
+from pathlib import Path
+
 import pikepdf
 
 from pdf_reme.application.pdf_analysis import (
@@ -7,29 +9,44 @@ from pdf_reme.application.pdf_analysis import (
     PdfImageAnalysis,
 )
 
+logger = logging.getLogger(__name__)
+
 
 class PdfAnalysisService:
-    _TEXT_OPERATORS = {
-        "Tj",
-        "TJ",
-        "'",
-        '"',
-    }
+    _TEXT_OPERATORS = frozenset(
+        {
+            "Tj",
+            "TJ",
+            "'",
+            '"',
+        }
+    )
 
-    _VECTOR_OPERATORS = {
-        "S",
-        "s",
-        "f",
-        "F",
-        "f*",
-        "B",
-        "B*",
-        "b",
-        "b*",
-        "sh",
-    }
+    _VECTOR_OPERATORS = frozenset(
+        {
+            "S",
+            "s",
+            "f",
+            "F",
+            "f*",
+            "B",
+            "B*",
+            "b",
+            "b*",
+            "sh",
+        }
+    )
 
     _TILING_PATTERN = 1
+
+    # Bozuk PDF nesnelerinden beklenen hatalar. PDF adları UTF-8
+    # olmayabilir; UnicodeDecodeError bir ValueError'dur.
+    _PDF_OBJECT_ERRORS = (
+        pikepdf.PdfError,
+        AttributeError,
+        TypeError,
+        ValueError,
+    )
 
     def analyze(
         self,
@@ -67,7 +84,10 @@ class PdfAnalysisService:
             start=1,
         ):
             has_text, has_vector = (
-                self._analyze_page_content(page)
+                self._analyze_page_content(
+                    page,
+                    page_number,
+                )
             )
 
             if has_text:
@@ -106,7 +126,11 @@ class PdfAnalysisService:
                         page_number,
                     )
                 )
-            except Exception:
+            except self._PDF_OBJECT_ERRORS as error:
+                self._log_read_error(
+                    f"sayfa {page_number}, iç içe kaynaklar",
+                    error,
+                )
                 all_pages_readable = False
 
         # Okunamayan sayfa hangi görselleri kullandığını gizler.
@@ -142,11 +166,16 @@ class PdfAnalysisService:
         images: dict[str, dict],
     ) -> bool:
         try:
-            page_images = page.get_images()
-        except Exception:
+            # get_images() sözlüğü tembeldir; hata dolaşırken çıkar.
+            page_images = list(page.get_images().items())
+        except self._PDF_OBJECT_ERRORS as error:
+            self._log_read_error(
+                f"sayfa {page_number}, görsel listesi",
+                error,
+            )
             return False
 
-        for resource_name, raw_image in page_images.items():
+        for resource_name, raw_image in page_images:
             object_id = self._object_id(
                 raw_image=raw_image,
                 page_number=page_number,
@@ -154,27 +183,38 @@ class PdfAnalysisService:
             )
 
             if object_id not in images:
+                context = (
+                    f"sayfa {page_number}, object {object_id}"
+                )
                 images[object_id] = {
                     "page_numbers": set(),
                     "width_px": self._safe_int(
-                        raw_image.get("/Width")
+                        raw_image.get("/Width"),
+                        context,
                     ),
                     "height_px": self._safe_int(
-                        raw_image.get("/Height")
+                        raw_image.get("/Height"),
+                        context,
                     ),
                     "stream_size_bytes": (
-                        self._stream_size(raw_image)
+                        self._stream_size(
+                            raw_image,
+                            context,
+                        )
                     ),
                     "filters": self._filters(
-                        raw_image.get("/Filter")
+                        raw_image.get("/Filter"),
+                        context,
                     ),
                     "color_space": self._string_or_none(
-                        raw_image.get("/ColorSpace")
+                        raw_image.get("/ColorSpace"),
+                        context,
                     ),
                     "bits_per_component": self._safe_int(
                         raw_image.get(
                             "/BitsPerComponent"
-                        )
+                        ),
+                        context,
                     ),
                     "has_smask": (
                         "/SMask" in raw_image
@@ -251,6 +291,7 @@ class PdfAnalysisService:
     def _analyze_page_content(
         self,
         page,
+        page_number: int,
     ) -> tuple[bool, bool]:
         has_text = False
         has_vector = False
@@ -272,8 +313,11 @@ class PdfAnalysisService:
                 if has_text and has_vector:
                     break
 
-        except Exception:
-            pass
+        except self._PDF_OBJECT_ERRORS as error:
+            self._log_read_error(
+                f"sayfa {page_number}, metin/vektör taraması",
+                error,
+            )
 
         return has_text, has_vector
 
@@ -297,49 +341,90 @@ class PdfAnalysisService:
     def _stream_size(
         self,
         raw_image,
+        context: str,
     ) -> int:
         try:
             return len(
                 raw_image.read_raw_bytes()
             )
-        except Exception:
+        except self._PDF_OBJECT_ERRORS as error:
+            self._log_read_error(
+                f"{context}, stream boyutu",
+                error,
+            )
             return 0
 
     def _filters(
         self,
         value,
+        context: str,
     ) -> tuple[str, ...]:
         if value is None:
             return ()
 
-        if isinstance(value, pikepdf.Array):
+        items = (
+            value
+            if isinstance(value, pikepdf.Array)
+            else (value,)
+        )
+
+        try:
             return tuple(
                 str(item)
-                for item in value
+                for item in items
             )
-
-        return (str(value),)
+        except self._PDF_OBJECT_ERRORS as error:
+            self._log_read_error(
+                f"{context}, filtre adı",
+                error,
+            )
+            return ()
 
     def _safe_int(
         self,
         value,
+        context: str,
     ) -> int | None:
         if value is None:
             return None
 
         try:
             return int(value)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError) as error:
+            self._log_read_error(
+                f"{context}, tam sayı alanı",
+                error,
+            )
             return None
 
     def _string_or_none(
         self,
         value,
+        context: str,
     ) -> str | None:
         if value is None:
             return None
 
-        return str(value)
+        try:
+            return str(value)
+        except self._PDF_OBJECT_ERRORS as error:
+            self._log_read_error(
+                f"{context}, renk uzayı",
+                error,
+            )
+            return None
+
+    def _log_read_error(
+        self,
+        context: str,
+        error: Exception,
+    ) -> None:
+        # Dosya yolu ve belge içeriği loglanmaz.
+        logger.warning(
+            "PDF verisi okunamadı (%s): %s",
+            context,
+            type(error).__name__,
+        )
 
     def _validate_source(
         self,
@@ -384,7 +469,11 @@ class PdfAnalysisService:
 
             if pdf.get_warnings():
                 return False
-        except Exception:
+        except self._PDF_OBJECT_ERRORS as error:
+            self._log_read_error(
+                f"sayfa {page_number}, içerik akışı",
+                error,
+            )
             return False
 
         readable = True
@@ -401,7 +490,14 @@ class PdfAnalysisService:
         stack = []
 
         for operands, operator in instructions:
-            operation = str(operator)
+            try:
+                operation = str(operator)
+            except self._PDF_OBJECT_ERRORS as error:
+                self._log_read_error(
+                    f"sayfa {page_number}, içerik işleci",
+                    error,
+                )
+                return False
 
             if operation == "q":
                 stack.append(ctm)
@@ -423,7 +519,11 @@ class PdfAnalysisService:
                         float(value)
                         for value in operands[:6]
                     )
-                except (TypeError, ValueError):
+                except (TypeError, ValueError) as error:
+                    self._log_read_error(
+                        f"sayfa {page_number}, dönüşüm matrisi",
+                        error,
+                    )
                     readable = False
                     continue
 
@@ -458,7 +558,11 @@ class PdfAnalysisService:
                 ):
                     continue
 
-            except Exception:
+            except self._PDF_OBJECT_ERRORS as error:
+                self._log_read_error(
+                    f"sayfa {page_number}, görsel çizimi",
+                    error,
+                )
                 readable = False
                 continue
 
