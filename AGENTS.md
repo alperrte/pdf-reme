@@ -1,0 +1,57 @@
+# PDF-REME geliştirme kuralları
+
+Bu dosya repoda çalışan herkes ve her ajan için geçerlidir. V1.1'in durumu ve sıradaki iş
+[docs/roadmap/v1.1.md](docs/roadmap/v1.1.md) dosyasındadır; çalışmaya oradan başla.
+
+## Ortam
+
+- Python 3.10 desteklenir; 3.11+ sözdizimi veya API kullanılmaz.
+- Test: `python -m pytest` (Windows'ta `venv/Scripts/python.exe -m pytest`).
+- Statik analiz: `python -m ruff check <değişen dosyalar>`.
+- Uygulama: `python start_app.py`.
+
+## Katmanlar
+
+- `domain` ve `application/compression` modelleri GUI'ye ve infrastructure'a bağımlı olmaz.
+- PDF işleme `infrastructure/pdf`, ekranlar `presentation` altındadır.
+- Uygulanmış Alembic migration dosyası değiştirilmez.
+
+## PDF güvenlik kuralları
+
+- Kaynak PDF hiçbir koşulda değiştirilmez.
+- Var olan hedef dosya ezilmez; çıktı atomik yayınlanır, yarım dosya bırakılmaz.
+- Şifreli ve dijital imzalı PDF'ler sıkıştırılmaz.
+- Görseller büyütülmez. Güvenle işlenemeyen görsel olduğu gibi korunur (KEEP).
+- Sayfalar yalnızca kullanıcının açık izniyle görüntüye çevrilir (raster).
+- Girdi PDF'leri güvenilmezdir: bozuk, döngüsel veya aşırı büyük olabilir.
+- Uygulama çevrimdışıdır; PDF'ler üçüncü taraf servislere gönderilmez.
+
+## Her adımın kalite kapısı
+
+Bir adım, aşağıdakilerin tamamı sağlanmadan kapanmaz:
+
+1. Kapsam ve kabul kriterleri doğrulanır.
+2. Kod ile unit ve integration testleri birlikte yazılır.
+3. Tüm test paketi geçer. Test geçirmek için test silinmez, atlanmaz, gevşetilmez.
+4. Yeni ve değişen dosyalarda Ruff bulgusu kalmaz. Kural kapatılmaz, gerekçesiz `noqa` eklenmez.
+5. Diff, yazandan bağımsız olarak incelenir; bulunan sorunlar aynı adımda düzeltilir.
+6. İlgili GitHub issue'ları güncellenir. Issue ancak bütün kabul kriterleri kanıtlanınca kapatılır.
+7. Yol haritası dokümanı güncellenir: durum, commit, test sonucu, sonraki işlem.
+8. Tek mantıksal commit atılır ve normal push yapılır; CI sonucu kontrol edilir.
+
+Engelleyici sorun varken bağımlı adıma geçilmez. Kapsam içindeki bir hata yalnızca backlog'a
+yazılarak geçilmiş sayılmaz. Çalıştırılmamış test başarılı gösterilmez; doğrulanamayan sonuç
+`NOT VERIFIED` olarak yazılır.
+
+## Test verisi
+
+- Testler sentetik veriyle ve geçici klasörlerde çalışır; gerçek kullanıcı kütüphanesine dokunmaz.
+- Gerçek PDF'ler repoya eklenmez. Benchmark veri seti `scripts/fetch_corpus.py` ile indirilir.
+
+## Git
+
+- `main` üzerinde doğrudan geliştirme ve force push yapılmaz.
+- Commit'ten önce stage edilen dosyalar, `git diff --check` ve testler kontrol edilir.
+- Kişisel belge, gizli bilgi, geçici dosya ve üretilmiş çıktı commit edilmez.
+- Commit mesajlarına ve PR'lara yapay zekâ imzası veya `Co-authored-by` satırı eklenmez.
+- PR birleştirme, sürüm yayınlama ve branch silme proje sahibine aittir.
