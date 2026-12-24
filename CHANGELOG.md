@@ -43,6 +43,12 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/) düzenini izler;
 - Var olan bir dosyanın üzerine yazılmaz ve yarım çıktı bırakılmaz; kısa süreli dosya kilitlerinde
   kayıt yeniden denenir.
 
+### Bilinen sınırlar
+
+- Çıktının PDF/A uyumu resmî bir doğrulayıcıyla denetlenmedi.
+- OneDrive eşitlemesi sürerken eşitlenen klasöre kaydetme denenmedi.
+- Tahmini sonuç garanti değildir; ölçümde 111 sonucun 99'u (%89) tahmin aralığına düştü.
+
 ## [1.0.0] - 2026-09-23
 
 İlk kararlı sürüm: PDF görüntüleme, sayfa düzenleme, birleştirme, bölme, dönüştürme, sıkıştırma,
