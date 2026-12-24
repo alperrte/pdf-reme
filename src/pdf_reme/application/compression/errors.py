@@ -3,6 +3,7 @@ from enum import Enum
 
 class CompressionErrorReason(str, Enum):
     OUTPUT_INVALID = "output_invalid"
+    RASTER_UNAVAILABLE = "raster_unavailable"
     OUTPUT_LOCKED = "output_locked"
     DISK_FULL = "disk_full"
     PERMISSION_DENIED = "permission_denied"

@@ -195,6 +195,87 @@ class TargetSizeOptimizer:
             and not is_within_target(best.size_bytes, target),
         )
 
+    def new_deadline(self) -> float:
+        return self._clock() + TIME_BUDGET_SECONDS
+
+    def search_raster(
+        self,
+        options: PdfCompressionOptions,
+        original_size: int,
+        attempt: Attempt,
+        deadline: float,
+        cancellation: CancellationToken | None = None,
+    ) -> TargetSearchResult:
+        """En fazla üç raster denemesi yapar: profil ayarı, onun boyutundan
+        kestirilen ayar ve taban. Hedef yoksa tek deneme yapılır."""
+        target = options.target_size_bytes
+        token = cancellation or CancellationToken()
+        tried: set[tuple[int, int]] = set()
+        best = None
+        attempt_count = 0
+        step = 0
+
+        while step is not None and self._clock() < deadline:
+            token.raise_if_cancelled()
+            settings = options_at(options, step / SEVERITY_STEPS)
+            tried.add(_raster_key(settings))
+            attempt_count += 1
+            candidate = attempt(settings)
+
+            if candidate is not None:
+                candidate = replace(candidate, severity=step / SEVERITY_STEPS)
+                best = (
+                    candidate
+                    if target is None
+                    else self._keep_one(original_size, target, best, candidate)
+                )
+
+            if target is None or (
+                candidate is not None
+                and is_within_target(candidate.size_bytes, target)
+            ):
+                break
+
+            step = self._next_raster_step(options, step, candidate, tried)
+
+        floor = _raster_key(options_at(options, 1.0))
+
+        return TargetSearchResult(
+            candidate=best,
+            attempt_count=attempt_count,
+            floor_reached=target is not None
+            and floor in tried
+            and (best is None or not is_within_target(best.size_bytes, target)),
+        )
+
+    def _next_raster_step(
+        self,
+        options: PdfCompressionOptions,
+        step: int,
+        candidate: CompressionCandidate | None,
+        tried: set[tuple[int, int]],
+    ) -> int | None:
+        """JPEG boyutu piksel sayısı ve kaliteyle kabaca orantılıdır. İlk
+        deneme ölçülemediyse veya kestirim ıskaladıysa tabana geçilir."""
+        following = SEVERITY_STEPS
+
+        if step == 0 and candidate is not None:
+            for later in range(1, SEVERITY_STEPS):
+                settings = options_at(options, later / SEVERITY_STEPS)
+                predicted = (
+                    candidate.size_bytes
+                    * (settings.max_dpi / options.max_dpi) ** 2
+                    * (settings.image_quality / options.image_quality)
+                )
+
+                if predicted <= options.target_size_bytes:
+                    following = later
+                    break
+
+        settings = options_at(options, following / SEVERITY_STEPS)
+
+        return None if _raster_key(settings) in tried else following
+
     def _preview_steps(
         self,
         options: PdfCompressionOptions,
@@ -275,6 +356,13 @@ class TargetSizeOptimizer:
             )
 
         return kept
+
+
+def _raster_key(
+    options: PdfCompressionOptions,
+) -> tuple[int, int]:
+    """Raster çıktıyı belirleyen ayarlar."""
+    return options.max_dpi, options.image_quality
 
 
 def _interpolate(

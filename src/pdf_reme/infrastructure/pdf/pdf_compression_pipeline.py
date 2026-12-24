@@ -37,6 +37,7 @@ from pdf_reme.application.compression.selection import (
 from pdf_reme.application.compression.target_optimizer import (
     TargetSearchResult,
     TargetSizeOptimizer,
+    options_at,
 )
 from pdf_reme.application.pdf_analysis import PdfAnalysisResult
 from pdf_reme.infrastructure.pdf.output_publisher import OutputPublisher
@@ -45,6 +46,9 @@ from pdf_reme.infrastructure.pdf.pdf_analysis_service import (
 )
 from pdf_reme.infrastructure.pdf.pdf_compression_estimator import (
     PdfCompressionEstimator,
+)
+from pdf_reme.infrastructure.pdf.pdf_raster_compressor import (
+    PdfRasterCompressor,
 )
 from pdf_reme.infrastructure.pdf.pdf_source import (
     check_source_file,
@@ -57,6 +61,15 @@ from pdf_reme.infrastructure.pdf.pdf_structure_compression_engine import (
 
 logger = logging.getLogger(__name__)
 
+# Örnek sayfaların kestirdiği boyut kaynağın bu katına ulaşırsa raster
+# denenmez: metin ağırlıklı belgede görüntü kaynaktan büyük olur.
+RASTER_SKIP_RATIO = 1.5
+# Bu nedenlerle düşen raster denemesi yapı adayını etkilemez.
+_RASTER_FAILURES = (
+    CompressionErrorReason.OUTPUT_INVALID,
+    CompressionErrorReason.RASTER_UNAVAILABLE,
+)
+
 
 class PdfCompressionPipeline:
     """Kaynağı sıkıştırır; kazanç yoksa orijinali aynen yayınlar.
@@ -68,6 +81,7 @@ class PdfCompressionPipeline:
         self._engine = PdfStructureCompressionEngine()
         self._estimator = PdfCompressionEstimator()
         self._optimizer = TargetSizeOptimizer()
+        self._raster_compressor = PdfRasterCompressor()
         self._publisher = OutputPublisher()
 
     def compress(
@@ -109,6 +123,8 @@ class PdfCompressionPipeline:
                     OriginalPreservedReason.ALREADY_WITHIN_TARGET
                 )
             else:
+                # Yapı ve raster denemeleri süre bütçesini paylaşır.
+                deadline = self._optimizer.new_deadline()
                 search, result = self._create_candidate(
                     source,
                     fingerprint,
@@ -121,6 +137,28 @@ class PdfCompressionPipeline:
                 candidates = (
                     [] if search.candidate is None else [search.candidate]
                 )
+
+                if options.allow_raster_fallback and self._needs_raster(
+                    original_size,
+                    candidates,
+                    options.target_size_bytes,
+                ):
+                    raster = self._create_raster_candidate(
+                        source,
+                        fingerprint,
+                        workspace,
+                        options,
+                        deadline,
+                        token,
+                    )
+
+                    if raster is not None:
+                        attempt_count += raster.attempt_count
+                        floor_reached = floor_reached and raster.floor_reached
+
+                        if raster.candidate is not None:
+                            candidates.append(raster.candidate)
+
                 selected = select_candidate(
                     original_size,
                     candidates,
@@ -151,6 +189,11 @@ class PdfCompressionPipeline:
             token.raise_if_cancelled()
             self._publisher.publish(chosen, output)
 
+        rasterized = selected is not None and selected.rasterized
+        # Görsel sayıları yapı denemesine aittir; görüntüye çevrilen
+        # belgede hiçbiri anlam taşımaz.
+        counted = None if rasterized else result
+
         return CompressionOutcome(
             source_path=source,
             output_path=output,
@@ -162,15 +205,17 @@ class PdfCompressionPipeline:
             attempt_count=attempt_count,
             floor_reached=floor_reached,
             original_preserved_reason=preserved_reason,
-            rasterized=selected is not None and selected.rasterized,
+            rasterized=rasterized,
             changed_image_count=(
-                0 if selected is None else result.changed_image_count
+                0
+                if selected is None or counted is None
+                else counted.changed_image_count
             ),
             skipped_image_count=(
-                0 if result is None else result.skipped_image_count
+                0 if counted is None else counted.skipped_image_count
             ),
             unsupported_image_count=(
-                0 if result is None else result.unsupported_image_count
+                0 if counted is None else counted.unsupported_image_count
             ),
             elapsed_seconds=time.perf_counter() - started,
         )
@@ -251,6 +296,95 @@ class PdfCompressionPipeline:
             return search, None
 
         return search, results[search.candidate.path]
+
+    def _needs_raster(
+        self,
+        original_size: int,
+        candidates: list[CompressionCandidate],
+        target_size: int | None,
+    ) -> bool:
+        """Hedef varsa karşılanmamış, yoksa kazanç sağlanamamış olmalı."""
+        if target_size is None:
+            return select_candidate(original_size, candidates) is None
+
+        return not any(
+            is_within_target(candidate.size_bytes, target_size)
+            for candidate in candidates
+        )
+
+    def _create_raster_candidate(
+        self,
+        source: Path,
+        fingerprint: tuple[int, int],
+        workspace: Path,
+        options: PdfCompressionOptions,
+        deadline: float,
+        token: CancellationToken,
+    ) -> TargetSearchResult | None:
+        """Belge görüntüye çevrilemiyorsa veya çevrilince küçülmeyeceği
+        belliyse deneme yapmadan None döner."""
+        original_size = fingerprint[0]
+        smallest = (
+            options
+            if options.target_size_bytes is None
+            else options_at(options, 1.0)
+        )
+        self._ensure_unchanged(source, fingerprint)
+
+        try:
+            estimate = self._raster_compressor.estimate_size(
+                source,
+                smallest.max_dpi,
+                smallest.image_quality,
+                token,
+            )
+        except CompressionError as error:
+            if error.reason not in _RASTER_FAILURES:
+                raise
+
+            logger.warning("Sayfalar görüntüye çevrilemedi: %s", error)
+            return None
+
+        if estimate >= original_size * RASTER_SKIP_RATIO:
+            logger.info("Görüntüye çevirmek belgeyi büyütür; denenmedi.")
+            return None
+
+        numbers = itertools.count(1)
+
+        def attempt(
+            attempt_options: PdfCompressionOptions,
+        ) -> CompressionCandidate | None:
+            self._ensure_unchanged(source, fingerprint)
+            candidate = workspace / f"raster-{next(numbers)}.pdf"
+
+            try:
+                size = self._raster_compressor.apply(
+                    source,
+                    candidate,
+                    attempt_options.max_dpi,
+                    attempt_options.image_quality,
+                    token,
+                    size_limit=original_size,
+                )
+            except CompressionError as error:
+                if error.reason not in _RASTER_FAILURES:
+                    raise
+
+                logger.warning("Raster adayı reddedildi: %s", error)
+                return None
+
+            if size is None:
+                return None
+
+            return CompressionCandidate(candidate, size, rasterized=True)
+
+        return self._optimizer.search_raster(
+            options,
+            original_size,
+            attempt,
+            deadline,
+            token,
+        )
 
     def _analyze(
         self,

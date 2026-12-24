@@ -501,3 +501,122 @@ def test_target_reachability(target, expected):
     estimate = PdfCompressionEstimate(10_000, 4_000, 6_000)
 
     assert assess_target(estimate, target) == expected
+
+
+def _raster_model(options):
+    """Piksel sayısı ve kaliteyle orantılı: profilde 10000 bayt."""
+    return round(
+        10_000 * (options.max_dpi / 200) ** 2 * options.image_quality / 78
+    )
+
+
+def _search_raster(
+    tmp_path,
+    target,
+    size=_raster_model,
+    options=BALANCED,
+    deadline=None,
+    cancellation=None,
+):
+    attempts = _Attempts(tmp_path, size)
+    optimizer = TargetSizeOptimizer()
+    result = optimizer.search_raster(
+        replace(options, target_size_bytes=target),
+        ORIGINAL,
+        attempts,
+        optimizer.new_deadline() if deadline is None else deadline,
+        cancellation,
+    )
+
+    return result, attempts
+
+
+def test_raster_without_a_target_uses_the_profile_setting_once(tmp_path):
+    result, attempts = _search_raster(tmp_path, None)
+
+    assert attempts.options == [BALANCED]
+    assert result.candidate.severity == 0.0
+    assert result.attempt_count == 1
+    assert not result.floor_reached
+
+
+def test_raster_stops_when_the_first_attempt_fits(tmp_path):
+    result, _ = _search_raster(tmp_path, 10_000)
+
+    assert result.attempt_count == 1
+    assert result.candidate.size_bytes == 10_000
+    assert not result.floor_reached
+
+
+def test_raster_second_attempt_is_predicted_from_the_first(tmp_path):
+    result, attempts = _search_raster(tmp_path, 5_000)
+
+    assert result.attempt_count == 2
+    assert 0 < _severity_of(attempts.options[-1]) < 1
+    assert 4_000 < result.candidate.size_bytes <= 5_000
+    assert not result.floor_reached
+
+
+def test_raster_goes_to_the_floor_when_the_prediction_misses(tmp_path):
+    result, attempts = _search_raster(
+        tmp_path,
+        5_000,
+        size=lambda options: max(5_001, _raster_model(options)),
+    )
+
+    assert result.attempt_count == len(attempts.options) == 3
+    assert _severity_of(attempts.options[-1]) == 1.0
+    assert result.floor_reached
+    assert [path.name for path in tmp_path.iterdir()] == [
+        result.candidate.path.name
+    ]
+
+
+def test_raster_floor_follows_a_failed_first_attempt(tmp_path):
+    result, attempts = _search_raster(
+        tmp_path,
+        5_000,
+        size=lambda options: (
+            None
+            if options.max_dpi == BALANCED.max_dpi
+            else _raster_model(options)
+        ),
+    )
+
+    assert [_severity_of(options) for options in attempts.options] == [0, 1]
+    assert result.candidate.severity == 1.0
+    assert not result.floor_reached
+
+
+def test_raster_does_not_repeat_identical_settings(tmp_path):
+    fixed = replace(BALANCED, min_dpi=200, max_dpi=200, image_quality=40)
+
+    result, attempts = _search_raster(
+        tmp_path,
+        1,
+        size=lambda options: 15_000,
+        options=fixed,
+    )
+
+    assert len({_setting(options) for options in attempts.options}) == len(
+        attempts.options
+    )
+    assert result.floor_reached
+
+
+def test_raster_does_not_start_after_the_deadline(tmp_path):
+    result, attempts = _search_raster(tmp_path, 5_000, deadline=0)
+
+    assert attempts.options == []
+    assert result.candidate is None
+    assert not result.floor_reached
+
+
+def test_raster_search_is_cancellable(tmp_path):
+    token = CancellationToken()
+    token.cancel()
+
+    with pytest.raises(CompressionCancelled):
+        _search_raster(tmp_path, 5_000, cancellation=token)
+
+    assert list(tmp_path.iterdir()) == []

@@ -13,7 +13,8 @@ from pdf_reme.application.compression.selection import (
 @dataclass(frozen=True)
 class CompressionOutcome:
     """Yayınlanan dosyanın sonucu. Orijinal korunduysa değişen görsel
-    yoktur; atlanan ve desteklenmeyen sayıları denemeden gelir."""
+    yoktur; atlanan ve desteklenmeyen sayıları denemeden gelir. Sayfalar
+    görüntüye çevrildiyse (`rasterized`) üç görsel sayısı da sıfırdır."""
 
     source_path: Path
     output_path: Path

@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pikepdf
 from pikepdf import Array, Dictionary, Name, Stream
-from PIL import Image
+from PIL import Image, ImageChops
 
 from pdf_reme.application.compression.cancellation import (
     CancellationToken,
@@ -20,6 +20,17 @@ from pdf_reme.application.compression.errors import (
 )
 from pdf_reme.infrastructure.pdf.pdf_image_support import (
     inspect_image,
+)
+from pdf_reme.infrastructure.pdf.pdf_page_renderer import (
+    MAX_PAGE_PIXELS,
+    MIN_RASTER_DPI,
+    PAGE_SIZE_TOLERANCE_POINTS,
+    POINTS_PER_INCH,
+    open_drawable_source,
+    raster_page_content,
+    render_page,
+    render_size,
+    visible_page_size,
 )
 
 
@@ -56,6 +67,18 @@ _ENCODING_KEYS = frozenset({"/Filter", "/DecodeParms"})
 _SIZE_KEYS = frozenset({"/Width", "/Height"})
 # qpdf, Root /Extensions altındaki Adobe girdisini kayıtta yeniden yazar.
 _REWRITTEN_EXTENSION = "/ADBE"
+
+# Raster karşılaştırması: düşük çözünürlüklü gri görüntüde en farklı blok.
+# Gerçek belgelerde doğru adayda en çok 16, komşu sayfayla en az 28.
+RASTER_COMPARE_DPI = 12
+RASTER_COMPARE_BLOCK = 4
+MAX_RASTER_BLOCK_DIFFERENCE = 24
+# Raster çıktıda bunların dışında anahtar (eylem, ek dosya, form) olamaz.
+_RASTER_ROOT_KEYS = frozenset({"/Type", "/Pages", "/Metadata"})
+_RASTER_PAGE_KEYS = frozenset(
+    {"/Type", "/Parent", "/MediaBox", "/Resources", "/Contents", "/UserUnit"}
+)
+_RASTER_COLOR_SPACES = {"L": Name.DeviceGray, "RGB": Name.DeviceRGB}
 
 # qpdf uyarılarında dosyaya göre değişen konum ve sayılar.
 _WARNING_LOCATION = re.compile(
@@ -108,6 +131,127 @@ class PdfOutputValidator:
             raise self._invalid(
                 "Sıkıştırılmış PDF doğrulanamadı."
             ) from error
+
+    def validate_raster(
+        self,
+        source: Path,
+        candidate: Path,
+        cancellation: CancellationToken | None = None,
+    ) -> None:
+        """Her aday sayfası, kaynağın aynı sıradaki sayfasını gösteren tek
+        bir görselden ibaret değilse CompressionError yükseltir."""
+        token = cancellation or CancellationToken()
+
+        try:
+            with (
+                open_drawable_source(source) as (original, document),
+                pikepdf.open(candidate) as output,
+            ):
+                if output.is_encrypted:
+                    raise self._invalid("Sıkıştırılmış PDF şifreli.")
+
+                if set(output.Root.keys()) - _RASTER_ROOT_KEYS:
+                    raise self._mismatch(_Structure.OTHER)
+
+                if len(original.pages) != len(output.pages):
+                    raise self._mismatch(_Structure.PAGE)
+
+                for index, (page, shown) in enumerate(
+                    zip(original.pages, output.pages)
+                ):
+                    token.raise_if_cancelled()
+                    size = visible_page_size(page)
+                    self._check_raster_layout(shown, size)
+                    self._check_raster_image(
+                        shown.obj.Resources.XObject.Im0,
+                        size,
+                        document,
+                        index,
+                    )
+
+        except (
+            pikepdf.PdfError,
+            pikepdf.PasswordError,
+            ArithmeticError,
+            AttributeError,
+            TypeError,
+            ValueError,
+        ) as error:
+            raise self._invalid(
+                "Sıkıştırılmış PDF doğrulanamadı."
+            ) from error
+
+    def _check_raster_layout(
+        self,
+        page: pikepdf.Page,
+        source_size: tuple[float, float],
+    ) -> None:
+        if set(page.obj.keys()) - _RASTER_PAGE_KEYS or any(
+            abs(a - b) > PAGE_SIZE_TOLERANCE_POINTS
+            for a, b in zip(source_size, visible_page_size(page))
+        ):
+            raise self._mismatch(_Structure.PAGE)
+
+        left, bottom, width, height = (float(v) for v in page.obj.MediaBox)
+        resources = page.obj.Resources
+
+        if not (
+            left == bottom == 0
+            and set(resources.keys()) == {"/XObject"}
+            and set(resources.XObject.keys()) == {"/Im0"}
+            and page.obj.Contents.read_bytes()
+            == raster_page_content(width, height)
+        ):
+            raise self._mismatch(_Structure.CONTENT)
+
+    def _check_raster_image(
+        self,
+        image,
+        page_size: tuple[float, float],
+        document,
+        index: int,
+    ) -> None:
+        """Görsel tam çözülmeli ve kaynak sayfanın çizimine benzemeli."""
+        width, height = int(image.Width), int(image.Height)
+        smallest = render_size(*page_size, MIN_RASTER_DPI)
+
+        if not (
+            image.Filter == Name.DCTDecode
+            and smallest[0] <= width
+            and smallest[1] <= height
+            and width * height <= MAX_PAGE_PIXELS
+        ):
+            raise self._mismatch(_Structure.IMAGE)
+
+        try:
+            with Image.open(
+                BytesIO(image.read_raw_bytes()),
+                formats=["JPEG"],
+            ) as decoded:
+                if decoded.size != (width, height) or image.ColorSpace != (
+                    _RASTER_COLOR_SPACES.get(decoded.mode)
+                ):
+                    raise self._mismatch(_Structure.IMAGE)
+
+                shown = decoded.convert("L")
+        except (OSError, Image.DecompressionBombError) as error:
+            raise self._mismatch(_Structure.IMAGE) from error
+
+        drawn = render_page(document, index, (width, height)).convert("L")
+        compared = tuple(
+            max(1, round(value * RASTER_COMPARE_DPI / POINTS_PER_INCH))
+            for value in page_size
+        )
+        difference = ImageChops.difference(
+            drawn.resize(compared, Image.Resampling.BOX),
+            shown.resize(compared, Image.Resampling.BOX),
+        )
+
+        if (
+            difference.reduce(RASTER_COMPARE_BLOCK).getextrema()[1]
+            > MAX_RASTER_BLOCK_DIFFERENCE
+        ):
+            raise self._mismatch(_Structure.PAGE)
 
     def _compare_documents(
         self,
