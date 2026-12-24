@@ -11,6 +11,9 @@ import pikepdf
 from pikepdf import Array, Dictionary, Name, Stream
 from PIL import Image
 
+from pdf_reme.application.compression.cancellation import (
+    CancellationToken,
+)
 from pdf_reme.application.compression.errors import (
     CompressionError,
     CompressionErrorReason,
@@ -67,9 +70,12 @@ class PdfOutputValidator:
         source: Path,
         candidate: Path,
         changed_image_ids: Collection[str],
+        cancellation: CancellationToken | None = None,
     ) -> None:
         """Aday kaynaktan farklıysa CompressionError yükseltir.
         Yalnızca `changed_image_ids` görsellerinin verisi değişebilir."""
+        token = cancellation or CancellationToken()
+
         try:
             with (
                 pikepdf.open(source) as original,
@@ -82,7 +88,9 @@ class PdfOutputValidator:
                     original,
                     output,
                     changed_image_ids,
+                    token,
                 )
+                token.raise_if_cancelled()
                 self._check_syntax(
                     original,
                     output,
@@ -106,6 +114,7 @@ class PdfOutputValidator:
         original: pikepdf.Pdf,
         output: pikepdf.Pdf,
         changed_image_ids: Collection[str],
+        token: CancellationToken,
     ) -> None:
         """İki nesne grafiğini birlikte, özyinelemesiz dolaşır."""
         page_pairs = self._page_pairs(original, output)
@@ -130,6 +139,7 @@ class PdfOutputValidator:
         ]
 
         while pending:
+            token.raise_if_cancelled()
             source, candidate, structure = pending.pop()
 
             if self._is_indirect(source) or self._is_indirect(candidate):

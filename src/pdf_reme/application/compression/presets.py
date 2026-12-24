@@ -3,6 +3,16 @@ from pdf_reme.application.compression.options import (
     PdfCompressionOptions,
 )
 
+# Hedef boyut aramasının inebileceği en düşük görsel kaliteleri.
+LIGHT_QUALITY_FLOOR = 75
+BALANCED_QUALITY_FLOOR = 60
+STRONG_QUALITY_FLOOR = 45
+
+_QUALITY_FLOORS = {
+    CompressionProfile.LIGHT: LIGHT_QUALITY_FLOOR,
+    CompressionProfile.BALANCED: BALANCED_QUALITY_FLOOR,
+    CompressionProfile.STRONG: STRONG_QUALITY_FLOOR,
+}
 _PRESETS = {
     CompressionProfile.LIGHT: PdfCompressionOptions(
         profile=CompressionProfile.LIGHT,
@@ -42,3 +52,14 @@ def get_preset_options(
         raise ValueError(
             f"Desteklenmeyen sıkıştırma profili: {profile}"
         ) from exc
+
+
+def quality_floor(
+    options: PdfCompressionOptions,
+) -> int:
+    """Custom'da girilen kalite tabandır. Taban, girilen kaliteyi
+    hiçbir profilde yükseltmez."""
+    return min(
+        options.image_quality,
+        _QUALITY_FLOORS.get(options.profile, options.image_quality),
+    )

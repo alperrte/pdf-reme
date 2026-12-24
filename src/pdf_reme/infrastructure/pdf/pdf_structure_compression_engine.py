@@ -7,6 +7,9 @@ import pikepdf
 from pikepdf import Name
 from PIL import Image
 
+from pdf_reme.application.compression.cancellation import (
+    CancellationToken,
+)
 from pdf_reme.application.compression.engine_result import (
     StructureCompressionResult,
 )
@@ -71,11 +74,13 @@ class PdfStructureCompressionEngine:
         source_path: str | Path,
         candidate_path: str | Path,
         plan: PdfCompressionPlan,
+        cancellation: CancellationToken | None = None,
     ) -> StructureCompressionResult:
         """Doğrulanmış adayı henüz var olmayan candidate_path'e
         yazar; hata olursa adayı siler. Yayınlamaz."""
         source = Path(source_path)
         candidate = Path(candidate_path)
+        token = cancellation or CancellationToken()
 
         self._validate_paths(
             source,
@@ -87,8 +92,10 @@ class PdfStructureCompressionEngine:
                 outcomes, changed_ids = self._optimize_images(
                     pdf,
                     plan,
+                    token,
                 )
 
+                token.raise_if_cancelled()
                 candidate.parent.mkdir(
                     parents=True,
                     exist_ok=True,
@@ -108,6 +115,7 @@ class PdfStructureCompressionEngine:
                 source,
                 candidate,
                 changed_ids,
+                token,
             )
         except BaseException:
             self._remove_candidate(candidate)
@@ -143,6 +151,7 @@ class PdfStructureCompressionEngine:
         self,
         pdf: pikepdf.Pdf,
         plan: PdfCompressionPlan,
+        token: CancellationToken,
     ) -> tuple[Counter, set[str]]:
         """Sonuç sayaçları ve verisi değişen görsel kimlikleri."""
         plans_by_id = {
@@ -158,6 +167,8 @@ class PdfStructureCompressionEngine:
             pdf.pages,
             start=1,
         ):
+            token.raise_if_cancelled()
+
             try:
                 page_images = list(
                     page.get_images().items()
@@ -171,6 +182,7 @@ class PdfStructureCompressionEngine:
                 continue
 
             for resource_name, raw_image in page_images:
+                token.raise_if_cancelled()
                 object_id = self._object_id(
                     raw_image=raw_image,
                     page_number=page_number,

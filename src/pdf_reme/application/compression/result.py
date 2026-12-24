@@ -25,6 +25,8 @@ class CompressionOutcome:
     profile: CompressionProfile
     target_size_bytes: int | None
     attempt_count: int
+    # Hedefe taban ayarında da ulaşılamadı.
+    floor_reached: bool
 
     # None ise belge sıkıştırılmıştır.
     original_preserved_reason: OriginalPreservedReason | None

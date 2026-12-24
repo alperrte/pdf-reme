@@ -20,6 +20,7 @@ def _outcome(output_size, target=None, reason=None, original=1_000):
         profile=CompressionProfile.BALANCED,
         target_size_bytes=target,
         attempt_count=1,
+        floor_reached=False,
         original_preserved_reason=reason,
         rasterized=False,
         changed_image_count=0,

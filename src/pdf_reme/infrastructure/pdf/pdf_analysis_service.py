@@ -4,6 +4,9 @@ from pathlib import Path
 
 import pikepdf
 
+from pdf_reme.application.compression.cancellation import (
+    CancellationToken,
+)
 from pdf_reme.application.pdf_analysis import (
     PdfAnalysisResult,
     PdfImageAnalysis,
@@ -66,8 +69,10 @@ class PdfAnalysisService:
     def analyze(
         self,
         input_path: str | Path,
+        cancellation: CancellationToken | None = None,
     ) -> PdfAnalysisResult:
         source_path = Path(input_path)
+        token = cancellation or CancellationToken()
 
         self._validate_source(source_path)
 
@@ -76,6 +81,7 @@ class PdfAnalysisService:
                 return self._analyze_pdf(
                     source_path,
                     pdf,
+                    token,
                 )
 
         except pikepdf.PasswordError as exc:
@@ -87,6 +93,7 @@ class PdfAnalysisService:
         self,
         source_path: Path,
         pdf,
+        token: CancellationToken,
     ) -> PdfAnalysisResult:
         images: dict[str, dict] = {}
 
@@ -98,6 +105,7 @@ class PdfAnalysisService:
             pdf.pages,
             start=1,
         ):
+            token.raise_if_cancelled()
             has_text, has_vector = (
                 self._analyze_page_content(
                     page,
@@ -126,6 +134,8 @@ class PdfAnalysisService:
             pdf.pages,
             start=1,
         ):
+            token.raise_if_cancelled()
+
             if not self._collect_page_image_usage(
                 pdf=pdf,
                 page=page,
@@ -173,6 +183,7 @@ class PdfAnalysisService:
             **self._measure_streams(
                 pdf,
                 file_size,
+                token,
             ),
             page_count=len(pdf.pages),
             images=analyzed_images,
@@ -386,13 +397,16 @@ class PdfAnalysisService:
         self,
         pdf,
         file_size: int,
+        token: CancellationToken,
     ) -> dict[str, int]:
         """Tahmin için stream dışı, sıkıştırılabilir ve
         başvurusuz bayt toplamları."""
-        referenced = self._referenced_objects(pdf)
+        referenced = self._referenced_objects(pdf, token)
         total = compressible = unreferenced = 0
 
         for item in pdf.objects:
+            token.raise_if_cancelled()
+
             try:
                 if not isinstance(item, pikepdf.Stream):
                     continue
@@ -444,6 +458,7 @@ class PdfAnalysisService:
     def _referenced_objects(
         self,
         pdf,
+        token: CancellationToken,
     ) -> set[tuple[int, int]] | None:
         """Trailer'dan erişilen dolaylı nesneler. Okunamayan nesne
         varsa hiçbir şey başvurusuz sayılamaz; None döner."""
@@ -452,6 +467,7 @@ class PdfAnalysisService:
 
         try:
             while pending:
+                token.raise_if_cancelled()
                 item = pending.pop()
 
                 if item.is_indirect:

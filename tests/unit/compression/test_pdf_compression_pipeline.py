@@ -3,6 +3,7 @@ import hashlib
 import logging
 import os
 import random
+import shutil
 import tempfile
 from dataclasses import replace
 from io import BytesIO
@@ -12,12 +13,19 @@ import pytest
 from pikepdf import Array, Dictionary, Name, Stream, String
 from PIL import Image
 
+from pdf_reme.application.compression.cancellation import (
+    CancellationToken,
+    CompressionCancelled,
+)
 from pdf_reme.application.compression.errors import (
     CompressionError,
     CompressionErrorReason,
     SourceRejectedError,
 )
-from pdf_reme.application.compression.options import CompressionProfile
+from pdf_reme.application.compression.options import (
+    CompressionProfile,
+    PdfCompressionOptions,
+)
 from pdf_reme.application.compression.presets import get_preset_options
 from pdf_reme.application.compression.selection import (
     OriginalPreservedReason,
@@ -82,6 +90,52 @@ def _image_pdf(path):
     return path
 
 
+def _mixed_pdf(path, images=1, text_pages=0):
+    """Sayfa başına bir 288 DPI görsel ve ardından metin sayfaları."""
+    generator = random.Random(19)
+
+    with pikepdf.new() as pdf:
+        font = pdf.make_indirect(
+            Dictionary(
+                Type=Name.Font,
+                Subtype=Name.Type1,
+                BaseFont=Name.Helvetica,
+            )
+        )
+
+        for _ in range(images):
+            buffer = BytesIO()
+            Image.frombytes(
+                "RGB",
+                (600, 400),
+                generator.randbytes(600 * 400 * 3),
+            ).save(buffer, format="JPEG", quality=95)
+            image = Stream(pdf, buffer.getvalue())
+            image.Type = Name.XObject
+            image.Subtype = Name.Image
+            image.Width = 600
+            image.Height = 400
+            image.ColorSpace = Name.DeviceRGB
+            image.BitsPerComponent = 8
+            image.Filter = Name.DCTDecode
+            page = pdf.add_blank_page()
+            page.obj.Resources = Dictionary(
+                XObject=Dictionary(Im1=pdf.make_indirect(image))
+            )
+            page.obj.Contents = pdf.make_stream(
+                b"q 150 0 0 100 20 400 cm /Im1 Do Q"
+            )
+
+        for _ in range(text_pages):
+            page = pdf.add_blank_page()
+            page.obj.Resources = Dictionary(Font=Dictionary(F1=font))
+            page.obj.Contents = pdf.make_stream(TEXT)
+
+        pdf.save(path)
+
+    return path
+
+
 def _text_pdf(path, encryption=False, pages=1, **root_entries):
     with pikepdf.new() as pdf:
         font = pdf.make_indirect(
@@ -137,8 +191,8 @@ def _forbid_analysis(monkeypatch, pipeline):
 def _after_apply(monkeypatch, pipeline, action):
     apply = pipeline._engine.apply
 
-    def apply_then_act(source, candidate, plan):
-        return action(apply(source, candidate, plan))
+    def apply_then_act(*args):
+        return action(apply(*args))
 
     monkeypatch.setattr(pipeline._engine, "apply", apply_then_act)
 
@@ -611,3 +665,516 @@ def test_source_changed_during_publish_does_not_reach_output(
     pipeline.compress(source, output, BALANCED)
 
     assert _sha256(output) == before
+
+
+def _spy_attempts(monkeypatch, pipeline):
+    """Motorun her denemede aldığı (kaynak, aday, plan) üçlüleri."""
+    attempts = []
+    apply = pipeline._engine.apply
+
+    def record(source, candidate, plan, token):
+        attempts.append((source, candidate, plan))
+
+        return apply(source, candidate, plan, token)
+
+    monkeypatch.setattr(pipeline._engine, "apply", record)
+
+    return attempts
+
+
+def _reference_sizes(tmp_path, source):
+    """Profil ayarının ve tabanın çıktı boyutları."""
+    pipeline = PdfCompressionPipeline()
+    lightest = pipeline.compress(source, tmp_path / "lightest.pdf", BALANCED)
+    floor = pipeline.compress(
+        source,
+        tmp_path / "floor.pdf",
+        replace(BALANCED, target_size_bytes=1),
+    )
+
+    return lightest.output_size_bytes, floor.output_size_bytes
+
+
+def _between(low, high, fraction):
+    return low + round((high - low) * fraction)
+
+
+def test_target_is_reached_by_the_first_attempt(tmp_path, pipeline, output):
+    source = _image_pdf(tmp_path / "source.pdf")
+    target = source.stat().st_size - 1
+
+    outcome = pipeline.compress(
+        source,
+        output,
+        replace(BALANCED, target_size_bytes=target),
+    )
+
+    assert outcome.attempt_count == 1
+    assert outcome.target_reached is True
+    assert outcome.target_excess_bytes == 0
+    assert not outcome.floor_reached
+
+
+@pytest.mark.parametrize("fraction", [0.15, 0.5, 0.85])
+@pytest.mark.parametrize(
+    ("images", "text_pages"),
+    [(1, 0), (4, 0), (2, 6)],
+    ids=["single_image", "image_heavy", "mixed"],
+)
+def test_intermediate_target_is_reached_within_the_floors(
+    tmp_path,
+    monkeypatch,
+    pipeline,
+    output,
+    images,
+    text_pages,
+    fraction,
+):
+    source = _mixed_pdf(tmp_path / "source.pdf", images, text_pages)
+    before = _sha256(source)
+    lightest, floor = _reference_sizes(tmp_path, source)
+    target = _between(floor, lightest, fraction)
+    attempts = _spy_attempts(monkeypatch, pipeline)
+
+    outcome = pipeline.compress(
+        source,
+        output,
+        replace(BALANCED, target_size_bytes=target),
+    )
+
+    assert outcome.target_reached is True
+    assert outcome.output_size_bytes == output.stat().st_size <= target
+    assert outcome.attempt_count == len(attempts) <= 5
+    assert not outcome.floor_reached
+    assert outcome.changed_image_count == images
+    assert _sha256(source) == before
+    assert {attempt[0] for attempt in attempts} == {source}
+    assert len({attempt[2] for attempt in attempts}) == len(attempts)
+
+    for _, _, plan in attempts:
+        for image in plan.images:
+            # 150 punto genişlikte 120 DPI = 250 piksel.
+            assert image.target_width_px >= 250
+            assert image.target_quality >= 60
+
+    with pikepdf.open(output) as pdf:
+        assert len(pdf.pages) == images + text_pages
+
+
+def test_analysis_runs_once_and_only_one_candidate_is_kept(
+    tmp_path,
+    monkeypatch,
+    pipeline,
+    output,
+):
+    source = _image_pdf(tmp_path / "source.pdf")
+    lightest, floor = _reference_sizes(tmp_path, source)
+    analyses = []
+    analyze = pipeline._analysis_service.analyze
+    publish = pipeline._publisher.publish
+    kept = []
+
+    def counted(*args):
+        analyses.append(args)
+
+        return analyze(*args)
+
+    def list_then_publish(candidate, target):
+        kept.extend(candidate.parent.iterdir())
+        publish(candidate, target)
+
+    monkeypatch.setattr(pipeline._analysis_service, "analyze", counted)
+    monkeypatch.setattr(pipeline._publisher, "publish", list_then_publish)
+    attempts = _spy_attempts(monkeypatch, pipeline)
+
+    outcome = pipeline.compress(
+        source,
+        output,
+        replace(BALANCED, target_size_bytes=_between(floor, lightest, 0.5)),
+    )
+
+    assert outcome.attempt_count > 1
+    assert len(analyses) == 1
+    assert len({attempt[1] for attempt in attempts}) == len(attempts)
+    assert len(kept) == 1
+    assert _sha256(output) != _sha256(source)
+
+
+def test_unreachable_target_offers_the_smallest_candidate(
+    tmp_path,
+    monkeypatch,
+    pipeline,
+    output,
+):
+    source = _image_pdf(tmp_path / "source.pdf")
+    attempts = _spy_attempts(monkeypatch, pipeline)
+
+    outcome = pipeline.compress(
+        source,
+        output,
+        replace(BALANCED, target_size_bytes=1_000),
+    )
+
+    image = attempts[-1][2].images[0]
+    assert (image.target_width_px, image.target_quality) == (250, 60)
+    assert outcome.attempt_count == 1
+    assert not outcome.original_preserved
+    assert outcome.target_reached is False
+    assert outcome.target_excess_bytes == output.stat().st_size - 1_000
+    assert outcome.floor_reached
+
+
+def test_custom_quality_is_kept_while_searching(
+    tmp_path,
+    monkeypatch,
+    pipeline,
+    output,
+):
+    source = _image_pdf(tmp_path / "source.pdf")
+    options = PdfCompressionOptions(
+        profile=CompressionProfile.CUSTOM,
+        min_dpi=72,
+        max_dpi=200,
+        image_quality=83,
+        target_size_bytes=1_000,
+    )
+    attempts = _spy_attempts(monkeypatch, pipeline)
+
+    outcome = pipeline.compress(source, output, options)
+
+    images = [plan.images[0] for _, _, plan in attempts]
+    assert {image.target_quality for image in images} == {83}
+    assert min(image.target_width_px for image in images) == 150
+    assert outcome.floor_reached
+
+
+def test_incompressible_text_pdf_reports_the_missed_target(
+    tmp_path,
+    pipeline,
+    output,
+):
+    source = _text_pdf(tmp_path / "source.pdf", pages=5)
+    target = source.stat().st_size // 2
+
+    outcome = pipeline.compress(
+        source,
+        output,
+        replace(BALANCED, target_size_bytes=target),
+    )
+
+    _assert_preserved(
+        outcome,
+        source,
+        output,
+        OriginalPreservedReason.NO_SIGNIFICANT_GAIN,
+    )
+    assert outcome.attempt_count == 1
+    assert outcome.floor_reached
+    assert outcome.target_reached is False
+    assert outcome.target_excess_bytes == source.stat().st_size - target
+
+
+def test_failed_intermediate_attempt_does_not_end_the_search(
+    tmp_path,
+    monkeypatch,
+    caplog,
+    pipeline,
+    output,
+):
+    source = _image_pdf(tmp_path / "source.pdf")
+    lightest, floor = _reference_sizes(tmp_path, source)
+    target = _between(floor, lightest, 0.5)
+    validate = pipeline._engine._validator.validate_structure
+    calls = []
+
+    def fail_first(*args):
+        calls.append(args)
+
+        if len(calls) == 1:
+            raise CompressionError(
+                CompressionErrorReason.OUTPUT_INVALID,
+                "yapay",
+            )
+
+        validate(*args)
+
+    monkeypatch.setattr(
+        pipeline._engine._validator,
+        "validate_structure",
+        fail_first,
+    )
+
+    with caplog.at_level(logging.WARNING):
+        outcome = pipeline.compress(
+            source,
+            output,
+            replace(BALANCED, target_size_bytes=target),
+        )
+
+    assert outcome.attempt_count == len(calls) > 1
+    assert outcome.target_reached is True
+    assert "adayı reddedildi" in caplog.text
+
+
+def test_search_without_any_valid_candidate_preserves_original(
+    tmp_path,
+    monkeypatch,
+    pipeline,
+    output,
+):
+    source = _image_pdf(tmp_path / "source.pdf")
+    monkeypatch.setattr(
+        pikepdf.Pdf,
+        "save",
+        lambda pdf, path, **options: path.write_bytes(b"pdf degil"),
+    )
+
+    outcome = pipeline.compress(
+        source,
+        output,
+        replace(BALANCED, target_size_bytes=source.stat().st_size // 2),
+    )
+
+    _assert_preserved(
+        outcome,
+        source,
+        output,
+        OriginalPreservedReason.NO_VALID_CANDIDATE,
+    )
+    assert 1 <= outcome.attempt_count <= 5
+    assert not outcome.floor_reached
+
+
+def test_source_changed_between_attempts_stops_the_search(
+    tmp_path,
+    monkeypatch,
+    pipeline,
+    output,
+):
+    source = _image_pdf(tmp_path / "source.pdf")
+    lightest, floor = _reference_sizes(tmp_path, source)
+    calls = []
+
+    def change_source(result):
+        calls.append(result)
+        _touch(source)
+
+        return result
+
+    _after_apply(monkeypatch, pipeline, change_source)
+
+    with pytest.raises(CompressionError) as error:
+        pipeline.compress(
+            source,
+            output,
+            replace(BALANCED, target_size_bytes=_between(floor, lightest, 0.5)),
+        )
+
+    assert error.value.reason == CompressionErrorReason.SOURCE_CHANGED
+    assert len(calls) == 1
+    assert not output.exists()
+
+
+class _CancelAtCheck(CancellationToken):
+    """İstenen sıradaki denetimde kendini iptal eder."""
+
+    def __init__(self, check=None):
+        super().__init__()
+        self.checks = 0
+        self._cancel_at = check
+
+    def raise_if_cancelled(self):
+        self.checks += 1
+
+        if self.checks == self._cancel_at:
+            self.cancel()
+
+        super().raise_if_cancelled()
+
+
+@pytest.mark.parametrize("target_fraction", [None, 0.5])
+def test_cancel_at_any_checkpoint_leaves_nothing(
+    tmp_path,
+    pipeline,
+    output,
+    temp_root,
+    target_fraction,
+):
+    source = _mixed_pdf(tmp_path / "source.pdf", images=2, text_pages=1)
+    before = _sha256(source)
+    options = BALANCED
+
+    if target_fraction is not None:
+        lightest, floor = _reference_sizes(tmp_path, source)
+        options = replace(
+            options,
+            target_size_bytes=_between(floor, lightest, target_fraction),
+        )
+
+    counter = _CancelAtCheck()
+    pipeline.compress(source, tmp_path / "counted.pdf", options, counter)
+    # Analiz, motor, doğrulayıcı ve yayın öncesi denetimlerin her biri;
+    # aramada çok denetim olduğu için seyrek örneklenir.
+    stride = 1 if target_fraction is None else 7
+    checks = [*range(1, counter.checks, stride), counter.checks]
+
+    for check in checks:
+        with pytest.raises(CompressionCancelled):
+            pipeline.compress(
+                source,
+                output,
+                options,
+                _CancelAtCheck(check),
+            )
+
+        assert not output.parent.exists(), check
+        assert list(temp_root.iterdir()) == [], check
+
+    assert _sha256(source) == before
+
+
+def _cancel_on_call(monkeypatch, owner, name, token):
+    """owner.name ilk çağrıldığında iptal eder; çağrıları döner."""
+    original = getattr(owner, name)
+    calls = []
+
+    def cancel_then_call(*args, **kwargs):
+        calls.append(args)
+        token.cancel()
+
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(owner, name, cancel_then_call)
+
+    return calls
+
+
+@pytest.mark.parametrize(
+    ("stage", "name"),
+    [
+        (lambda pipeline: pipeline._analysis_service, "_analyze_page_content"),
+        (
+            lambda pipeline: pipeline._analysis_service,
+            "_collect_page_image_usage",
+        ),
+        (lambda pipeline: pipeline._analysis_service, "_referenced_objects"),
+        (lambda pipeline: pipeline._estimator, "estimate"),
+        (lambda pipeline: pipeline._engine, "_optimize_image"),
+        (lambda pipeline: pikepdf.Pdf, "save"),
+        (lambda pipeline: pipeline._engine._validator, "_compare_values"),
+        (lambda pipeline: pipeline._engine, "apply"),
+    ],
+    ids=[
+        "page_analysis",
+        "page_usage",
+        "stream_measurement",
+        "preview",
+        "image",
+        "save",
+        "validation",
+        "between_attempts",
+    ],
+)
+def test_cancel_stops_the_running_stage(
+    tmp_path,
+    monkeypatch,
+    caplog,
+    pipeline,
+    output,
+    stage,
+    name,
+):
+    source = _mixed_pdf(tmp_path / "source.pdf", images=3)
+    lightest, floor = _reference_sizes(tmp_path, source)
+    token = CancellationToken()
+    calls = _cancel_on_call(monkeypatch, stage(pipeline), name, token)
+
+    with pytest.raises(CompressionCancelled), caplog.at_level(logging.WARNING):
+        pipeline.compress(
+            source,
+            output,
+            replace(BALANCED, target_size_bytes=_between(floor, lightest, 0.5)),
+            token,
+        )
+
+    # İptalden sonra aynı aşamanın sıradaki işi başlamaz ve iptal,
+    # geçersiz aday sayılmaz.
+    assert len(calls) == 1
+    assert "reddedildi" not in caplog.text
+    assert not output.parent.exists()
+
+
+def test_cancel_before_start_does_no_work(
+    tmp_path,
+    monkeypatch,
+    pipeline,
+    output,
+):
+    source = _image_pdf(tmp_path / "source.pdf")
+    token = CancellationToken()
+    token.cancel()
+    _forbid_analysis(monkeypatch, pipeline)
+
+    with pytest.raises(CompressionCancelled):
+        pipeline.compress(source, output, BALANCED, token)
+
+    assert not output.parent.exists()
+
+
+def test_cancel_before_publishing_the_original(
+    tmp_path,
+    monkeypatch,
+    pipeline,
+    output,
+):
+    source = _text_pdf(tmp_path / "source.pdf")
+    token = CancellationToken()
+    calls = _cancel_on_call(monkeypatch, shutil, "copyfile", token)
+
+    with pytest.raises(CompressionCancelled):
+        pipeline.compress(source, output, BALANCED, token)
+
+    assert len(calls) == 1
+    assert not output.parent.exists()
+
+
+def test_cancel_after_publishing_started_completes_the_output(
+    tmp_path,
+    monkeypatch,
+    pipeline,
+    output,
+):
+    source = _image_pdf(tmp_path / "source.pdf")
+    token = CancellationToken()
+    calls = _cancel_on_call(monkeypatch, pipeline._publisher, "_move", token)
+
+    outcome = pipeline.compress(source, output, BALANCED, token)
+
+    assert len(calls) == 1
+    assert token.is_cancelled
+    assert outcome.output_size_bytes == output.stat().st_size
+    assert [path.name for path in output.parent.iterdir()] == ["output.pdf"]
+
+
+def test_cancelled_engine_removes_its_candidate(
+    tmp_path,
+    monkeypatch,
+    pipeline,
+):
+    source = _image_pdf(tmp_path / "source.pdf")
+    analysis = pipeline._analysis_service.analyze(source)
+    plan = pipeline._planner.create_plan(analysis, BALANCED)
+    token = CancellationToken()
+    calls = _cancel_on_call(
+        monkeypatch,
+        pipeline._engine._validator,
+        "_compare_documents",
+        token,
+    )
+    candidate = tmp_path / "candidate.pdf"
+
+    with pytest.raises(CompressionCancelled):
+        pipeline._engine.apply(source, candidate, plan, token)
+
+    assert len(calls) == 1
+    assert not candidate.exists()
