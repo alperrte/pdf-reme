@@ -1,6 +1,9 @@
 from dataclasses import dataclass
 from pathlib import Path
 
+from pdf_reme.application.compression.estimate import (
+    PdfCompressionEstimate,
+)
 from pdf_reme.application.compression.options import (
     CompressionProfile,
 )
@@ -8,6 +11,10 @@ from pdf_reme.application.compression.selection import (
     OriginalPreservedReason,
     is_within_target,
 )
+from pdf_reme.application.compression.target_optimizer import (
+    TargetReachability,
+)
+from pdf_reme.application.pdf_analysis import PdfAnalysisResult
 
 
 @dataclass(frozen=True)
@@ -79,3 +86,14 @@ class CompressionOutcome:
             0,
             self.output_size_bytes - self.target_size_bytes,
         )
+
+
+@dataclass(frozen=True, slots=True)
+class CompressionForecast:
+    """Sıkıştırmadan önceki tahmin. `analysis` saklanıp başka
+    seçeneklerle tahmin, PDF yeniden taranmadan istenebilir."""
+
+    analysis: PdfAnalysisResult
+    estimate: PdfCompressionEstimate
+    # Hedef boyut verilmediyse None. Görüntüye çevirme hesaba katılmaz.
+    reachability: TargetReachability | None

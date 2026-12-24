@@ -2,7 +2,6 @@ import logging
 from pathlib import Path
 
 import qtawesome as qta
-
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QButtonGroup,
@@ -85,6 +84,7 @@ class PdfToolPage(QWidget):
         self._runner.succeeded.connect(self._on_succeeded)
         self._runner.errored.connect(self._on_errored)
         self._runner.progressed.connect(self._on_progressed)
+        self._runner.cancelled.connect(self._on_cancelled)
 
         self.setAcceptDrops(True)
 
@@ -680,8 +680,13 @@ class PdfToolPage(QWidget):
         busy_text: str,
         *,
         with_progress: bool = False,
+        cancellable: bool = False,
     ) -> bool:
-        if not self._runner.run(task, progress=with_progress):
+        if not self._runner.run(
+            task,
+            progress=with_progress,
+            cancellable=cancellable,
+        ):
             return False
 
         self._busy_overlay.show_busy(busy_text, with_progress=with_progress)
@@ -691,6 +696,10 @@ class PdfToolPage(QWidget):
 
     def _on_progressed(self, percent: int, text: str) -> None:
         self._busy_overlay.set_progress(percent, text)
+
+    def _on_cancelled(self) -> None:
+        self._busy_overlay.hide_busy()
+        self._refresh()
 
     def _on_succeeded(self, result) -> None:
         self._busy_overlay.hide_busy()
@@ -788,6 +797,7 @@ class PdfToolPage(QWidget):
             )
 
     def shutdown(self) -> None:
+        self._runner.cancel()
         self._runner.wait()
         self._resolver.clear()
 

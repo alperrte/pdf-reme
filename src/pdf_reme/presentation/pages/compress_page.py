@@ -1,7 +1,6 @@
 from pathlib import Path
 
 import qtawesome as qta
-
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QFrame,
@@ -12,10 +11,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from pdf_reme.application.compression.options import (
+    CompressionProfile,
+)
+from pdf_reme.application.compression.presets import get_preset_options
 from pdf_reme.presentation import app_settings, backend_gateway
 from pdf_reme.presentation.document_format import format_file_size
 from pdf_reme.presentation.pages.pdf_tool_page import PdfToolPage
-from pdf_reme.presentation.widgets.app_dialog import AppDialog
 
 _LEVELS = ("light", "balanced", "strong")
 
@@ -52,7 +54,7 @@ class CompressPage(PdfToolPage):
             self._make_segment(_LEVELS)
         )
 
-        for key, button in self._level_buttons.items():
+        for button in self._level_buttons.values():
             button.clicked.connect(self._on_level_changed)
 
         self._level_buttons[app_settings.default_compress_level()].setChecked(
@@ -180,21 +182,29 @@ class CompressPage(PdfToolPage):
 
         path = self._paths[0]
         name = self._name_input.text().strip()
-        level = self._level()
+        options = get_preset_options(CompressionProfile(self._level()))
 
-        def task(report):
-            return backend_gateway.compress_pdf(path, name, level, report)
+        def task(report, cancellation):
+            return backend_gateway.compress_pdf(
+                path, name, options, report, cancellation
+            )
 
-        self._run_task(task, tr("compress.busy"), with_progress=True)
+        self._run_task(
+            task,
+            tr("compress.busy"),
+            with_progress=True,
+            cancellable=True,
+        )
         self._update_action()
 
     def _handle_result(self, result) -> None:
         tr = self._language_manager.tr
 
-        before = format_file_size(result.original_size)
-        after = format_file_size(result.compressed_size)
+        outcome = result.outcome
+        before = format_file_size(outcome.original_size_bytes)
+        after = format_file_size(outcome.output_size_bytes)
 
-        if result.used_original_fallback:
+        if outcome.original_preserved:
             self._show_result(
                 title=tr("compress.no_gain_title"),
                 body=tr("compress.no_gain_body").format(size=before),
@@ -209,7 +219,7 @@ class CompressPage(PdfToolPage):
                 body=tr("compress.success_body").format(
                     before=before,
                     after=after,
-                    percent=round(result.savings_percent),
+                    percent=round(outcome.savings_percent),
                 ),
                 documents=[result.document],
                 view_on_confirm=True,

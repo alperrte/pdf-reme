@@ -11,7 +11,7 @@ from io import BytesIO
 import pikepdf
 import pytest
 from pikepdf import Array, Dictionary, Name, Stream, String
-from PIL import Image
+from PIL import Image, ImageFilter
 
 from pdf_reme.application.compression.cancellation import (
     CancellationToken,
@@ -27,8 +27,15 @@ from pdf_reme.application.compression.options import (
     PdfCompressionOptions,
 )
 from pdf_reme.application.compression.presets import get_preset_options
+from pdf_reme.application.compression.progress import (
+    CompressionStage,
+    ProgressTracker,
+)
 from pdf_reme.application.compression.selection import (
     OriginalPreservedReason,
+)
+from pdf_reme.application.compression.target_optimizer import (
+    TargetReachability,
 )
 from pdf_reme.infrastructure.pdf.pdf_compression_pipeline import (
     PdfCompressionPipeline,
@@ -672,10 +679,10 @@ def _spy_attempts(monkeypatch, pipeline):
     attempts = []
     apply = pipeline._engine.apply
 
-    def record(source, candidate, plan, token):
+    def record(source, candidate, plan, *args):
         attempts.append((source, candidate, plan))
 
-        return apply(source, candidate, plan, token)
+        return apply(source, candidate, plan, *args)
 
     monkeypatch.setattr(pipeline._engine, "apply", record)
 
@@ -1178,3 +1185,185 @@ def test_cancelled_engine_removes_its_candidate(
 
     assert len(calls) == 1
     assert not candidate.exists()
+
+
+def test_progress_never_goes_back_across_search_and_raster(
+    tmp_path,
+    pipeline,
+    output,
+):
+    source = _image_pdf(tmp_path / "source.pdf")
+    reports = []
+
+    outcome = pipeline.compress(
+        source,
+        output,
+        replace(
+            BALANCED,
+            target_size_bytes=1000,
+            allow_raster_fallback=True,
+        ),
+        progress=lambda stage, ratio, attempt: reports.append(
+            (stage, ratio, attempt)
+        ),
+    )
+
+    ratios = [ratio for _, ratio, _ in reports]
+    attempts = [attempt for _, _, attempt in reports if attempt]
+    stages = {stage for stage, _, _ in reports}
+    assert ratios == sorted(ratios)
+    assert ratios[-1] < 1
+    assert reports[-1][0] is CompressionStage.PUBLISHING
+    assert attempts == sorted(attempts)
+    assert outcome.attempt_count > 1
+    assert {
+        CompressionStage.ANALYZING,
+        CompressionStage.COMPRESSING,
+        CompressionStage.RASTERIZING,
+    } <= stages
+
+
+def test_progress_tracker_clamps_backward_and_overflow_ratios():
+    seen = []
+    tracker = ProgressTracker(
+        lambda stage, ratio, attempt: seen.append(ratio)
+    )
+
+    tracker.report(CompressionStage.ANALYZING, 0.4)
+    tracker.report(CompressionStage.COMPRESSING, 0.2)
+    step = tracker.step(0.1)
+    step(CompressionStage.COMPRESSING, 1.0)
+    tracker.report(CompressionStage.PUBLISHING, 2.0)
+
+    assert seen == [0.4, 0.4, 0.4, 1.0]
+
+
+@pytest.mark.parametrize(
+    ("create", "reason"),
+    [
+        (_encrypted("parola"), CompressionErrorReason.SOURCE_ENCRYPTED),
+        (_signed_pdf, CompressionErrorReason.SOURCE_SIGNED),
+        (_raw(b"pdf degil"), CompressionErrorReason.SOURCE_CORRUPT),
+    ],
+    ids=["encrypted", "signed", "corrupt"],
+)
+def test_analyze_rejects_what_compress_rejects(
+    tmp_path,
+    monkeypatch,
+    pipeline,
+    create,
+    reason,
+):
+    source = tmp_path / "source.pdf"
+    create(source)
+    _forbid_analysis(monkeypatch, pipeline)
+
+    with pytest.raises(SourceRejectedError) as error:
+        pipeline.analyze(source)
+
+    assert error.value.reason == reason
+
+
+def test_forecast_reuses_the_analysis(tmp_path, monkeypatch, pipeline):
+    source = _image_pdf(tmp_path / "source.pdf")
+    size = source.stat().st_size
+    analysis = pipeline.analyze(source)
+    _forbid_analysis(monkeypatch, pipeline)
+    source.unlink()
+
+    plain = pipeline.forecast(analysis, BALANCED)
+    targeted = pipeline.forecast(
+        analysis,
+        replace(BALANCED, target_size_bytes=size),
+    )
+
+    assert plain.analysis is analysis
+    assert plain.reachability is None
+    assert targeted.estimate == plain.estimate
+    assert targeted.reachability is TargetReachability.ALREADY_MET
+
+
+def _photo_pdf(path):
+    """Üç fotoğraf benzeri JPEG (kalite 95, yaklaşık 230 DPI)."""
+    width, height = 1600, 1100
+    rng = random.Random(0)
+
+    with pikepdf.new() as pdf:
+        images, content = Dictionary(), b""
+
+        for index in range(3):
+            small = Image.frombytes(
+                "RGB",
+                (width // 8, height // 8),
+                rng.randbytes((width // 8) * (height // 8) * 3),
+            )
+            buffer = BytesIO()
+            Image.blend(
+                small.resize((width, height), Image.Resampling.BICUBIC),
+                Image.effect_noise((width, height), 14).convert("RGB"),
+                0.08,
+            ).filter(ImageFilter.GaussianBlur(0.8)).save(
+                buffer,
+                format="JPEG",
+                quality=95,
+            )
+            image = Stream(pdf, buffer.getvalue())
+            image.Type = Name.XObject
+            image.Subtype = Name.Image
+            image.Width = width
+            image.Height = height
+            image.ColorSpace = Name.DeviceRGB
+            image.BitsPerComponent = 8
+            image.Filter = Name.DCTDecode
+            images[f"/Im{index}"] = pdf.make_indirect(image)
+            content += (
+                f"q 500 0 0 350 30 {40 + index * 380} cm /Im{index} Do Q\n"
+            ).encode()
+
+        page = pdf.add_blank_page(page_size=(560, 1180))
+        page.obj.Resources = Dictionary(XObject=images)
+        page.obj.Contents = pdf.make_stream(content)
+        pdf.save(path)
+
+    return path
+
+
+def test_stronger_profiles_compress_photos_more(tmp_path, pipeline):
+    source = _photo_pdf(tmp_path / "source.pdf")
+    size = source.stat().st_size
+    outcomes = {
+        profile: pipeline.compress(
+            source,
+            tmp_path / f"{profile.value}.pdf",
+            get_preset_options(profile),
+        )
+        for profile in (
+            CompressionProfile.LIGHT,
+            CompressionProfile.BALANCED,
+            CompressionProfile.STRONG,
+        )
+    }
+    light, balanced, strong = (
+        outcome.output_size_bytes for outcome in outcomes.values()
+    )
+
+    # Hafif seviyenin kalite payı içindeki JPEG yeniden kodlanmaz.
+    assert light <= size
+    assert balanced < light
+    assert balanced <= size * 0.60
+    assert strong < balanced
+    assert strong <= size * 0.50
+    assert all(outcome.page_count == 1 for outcome in outcomes.values())
+
+
+@pytest.mark.parametrize(
+    "profile",
+    [CompressionProfile.LIGHT, CompressionProfile.STRONG],
+    ids=lambda profile: profile.value,
+)
+def test_text_pdf_never_grows(tmp_path, pipeline, output, profile):
+    source = _text_pdf(tmp_path / "source.pdf")
+
+    pipeline.compress(source, output, get_preset_options(profile))
+
+    assert _sha256(output) == _sha256(source)

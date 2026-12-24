@@ -19,13 +19,23 @@ from pdf_reme.application.compression.errors import (
     CompressionError,
     CompressionErrorReason,
 )
+from pdf_reme.application.compression.estimate import (
+    PdfCompressionEstimate,
+)
 from pdf_reme.application.compression.options import (
     PdfCompressionOptions,
 )
 from pdf_reme.application.compression.planner import (
     AdaptiveCompressionPlanner,
 )
+from pdf_reme.application.compression.progress import (
+    CompressionStage,
+    ProgressCallback,
+    ProgressTracker,
+    StepCallback,
+)
 from pdf_reme.application.compression.result import (
+    CompressionForecast,
     CompressionOutcome,
 )
 from pdf_reme.application.compression.selection import (
@@ -37,6 +47,7 @@ from pdf_reme.application.compression.selection import (
 from pdf_reme.application.compression.target_optimizer import (
     TargetSearchResult,
     TargetSizeOptimizer,
+    assess_target,
     options_at,
 )
 from pdf_reme.application.pdf_analysis import PdfAnalysisResult
@@ -64,6 +75,12 @@ logger = logging.getLogger(__name__)
 # Örnek sayfaların kestirdiği boyut kaynağın bu katına ulaşırsa raster
 # denenmez: metin ağırlıklı belgede görüntü kaynaktan büyük olur.
 RASTER_SKIP_RATIO = 1.5
+# İlerleme dilimleri: analiz, denemeler, yayın.
+_ANALYSIS_END = 0.1
+_ATTEMPTS_END = 0.9
+# Ardından deneme gelebiliyorsa kalan dilimin bu payı harcanır: deneme
+# sayısı önceden bilinmediği için çubuk her denemede kalanın yarısını alır.
+_OPEN_ATTEMPT_SHARE = 0.5
 # Bu nedenlerle düşen raster denemesi yapı adayını etkilemez.
 _RASTER_FAILURES = (
     CompressionErrorReason.OUTPUT_INVALID,
@@ -90,13 +107,16 @@ class PdfCompressionPipeline:
         output_path: str | Path,
         options: PdfCompressionOptions,
         cancellation: CancellationToken | None = None,
+        progress: ProgressCallback | None = None,
     ) -> CompressionOutcome:
         """İptal, yayın başlayana kadar CompressionCancelled yükseltir
-        ve çıktı bırakmaz; başlamış yayın tamamlanır."""
+        ve çıktı bırakmaz; başlamış yayın tamamlanır. Yayından sonra
+        ilerleme bildirilmez: dönüşsüz hata sahipsiz çıktı bırakmaz."""
         started = time.perf_counter()
         source = Path(source_path)
         output = Path(output_path)
         token = cancellation or CancellationToken()
+        tracker = ProgressTracker(progress)
 
         self._validate_paths(source, output)
         token.raise_if_cancelled()
@@ -131,6 +151,7 @@ class PdfCompressionPipeline:
                     workspace,
                     options,
                     token,
+                    tracker,
                 )
                 attempt_count = search.attempt_count
                 floor_reached = search.floor_reached
@@ -150,6 +171,8 @@ class PdfCompressionPipeline:
                         options,
                         deadline,
                         token,
+                        tracker,
+                        attempt_count,
                     )
 
                     if raster is not None:
@@ -185,6 +208,7 @@ class PdfCompressionPipeline:
                 chosen = selected.path
                 output_size = selected.size_bytes
 
+            tracker.report(CompressionStage.PUBLISHING, _ATTEMPTS_END)
             # Son iptal noktası: yayın ya tamamlanır ya hiç başlamaz.
             token.raise_if_cancelled()
             self._publisher.publish(chosen, output)
@@ -220,6 +244,49 @@ class PdfCompressionPipeline:
             elapsed_seconds=time.perf_counter() - started,
         )
 
+    def analyze(
+        self,
+        source_path: str | Path,
+        cancellation: CancellationToken | None = None,
+    ) -> PdfAnalysisResult:
+        """Kaynağı sıkıştırmanın reddedeceği nedenlerle reddeder."""
+        source = Path(source_path)
+        check_source_file(source)
+
+        with open_compressible_source(source):
+            pass
+
+        return self._analyze(source, cancellation or CancellationToken())
+
+    def forecast(
+        self,
+        analysis: PdfAnalysisResult,
+        options: PdfCompressionOptions,
+    ) -> CompressionForecast:
+        """Dosyaya dokunmaz; seçenek değiştikçe yeniden çağrılabilir."""
+        reachability = None
+
+        if options.target_size_bytes is not None:
+            reachability = assess_target(
+                self._estimate(analysis, options_at(options, 1.0)),
+                options.target_size_bytes,
+            )
+
+        return CompressionForecast(
+            analysis,
+            self._estimate(analysis, options),
+            reachability,
+        )
+
+    def _estimate(
+        self,
+        analysis: PdfAnalysisResult,
+        options: PdfCompressionOptions,
+    ) -> PdfCompressionEstimate:
+        plan = self._planner.create_plan(analysis, options)
+
+        return self._estimator.estimate(analysis, plan)
+
     def _validate_paths(
         self,
         source: Path,
@@ -243,10 +310,15 @@ class PdfCompressionPipeline:
         workspace: Path,
         options: PdfCompressionOptions,
         token: CancellationToken,
+        tracker: ProgressTracker,
     ) -> tuple[TargetSearchResult, StructureCompressionResult | None]:
         """Kaynağı bir kez analiz eder; hedef yoksa tek, varsa aramanın
         istediği kadar deneme yapar."""
-        analysis = self._analyze(source, token)
+        analysis = self._analyze(source, token, tracker.step(_ANALYSIS_END))
+        may_retry = (
+            options.target_size_bytes is not None
+            or options.allow_raster_fallback
+        )
         results: dict[Path, StructureCompressionResult] = {}
         numbers = itertools.count(1)
 
@@ -254,12 +326,19 @@ class PdfCompressionPipeline:
             attempt_options: PdfCompressionOptions,
         ) -> CompressionCandidate | None:
             self._ensure_unchanged(source, fingerprint)
+            number = next(numbers)
             result = self._create_structure_candidate(
                 source,
-                workspace / f"structure-{next(numbers)}.pdf",
+                workspace / f"structure-{number}.pdf",
                 analysis,
                 attempt_options,
                 token,
+                self._attempt_step(
+                    tracker,
+                    CompressionStage.COMPRESSING,
+                    number,
+                    may_retry,
+                ),
             )
 
             if result is None:
@@ -320,6 +399,8 @@ class PdfCompressionPipeline:
         options: PdfCompressionOptions,
         deadline: float,
         token: CancellationToken,
+        tracker: ProgressTracker,
+        previous_attempts: int,
     ) -> TargetSearchResult | None:
         """Belge görüntüye çevrilemiyorsa veya çevrilince küçülmeyeceği
         belliyse deneme yapmadan None döner."""
@@ -330,6 +411,7 @@ class PdfCompressionPipeline:
             else options_at(options, 1.0)
         )
         self._ensure_unchanged(source, fingerprint)
+        tracker.report(CompressionStage.RASTERIZING, tracker.ratio)
 
         try:
             estimate = self._raster_compressor.estimate_size(
@@ -355,7 +437,14 @@ class PdfCompressionPipeline:
             attempt_options: PdfCompressionOptions,
         ) -> CompressionCandidate | None:
             self._ensure_unchanged(source, fingerprint)
-            candidate = workspace / f"raster-{next(numbers)}.pdf"
+            number = next(numbers)
+            candidate = workspace / f"raster-{number}.pdf"
+            step = self._attempt_step(
+                tracker,
+                CompressionStage.RASTERIZING,
+                previous_attempts + number,
+                options.target_size_bytes is not None,
+            )
 
             try:
                 size = self._raster_compressor.apply(
@@ -365,6 +454,7 @@ class PdfCompressionPipeline:
                     attempt_options.image_quality,
                     token,
                     size_limit=original_size,
+                    progress=step,
                 )
             except CompressionError as error:
                 if error.reason not in _RASTER_FAILURES:
@@ -386,13 +476,28 @@ class PdfCompressionPipeline:
             token,
         )
 
+    def _attempt_step(
+        self,
+        tracker: ProgressTracker,
+        stage: CompressionStage,
+        number: int,
+        may_retry: bool,
+    ) -> StepCallback:
+        """Denemeyi duyurur ve ona ayrılan dilimin bildiricisini döner."""
+        tracker.report(stage, tracker.ratio, number)
+        share = _OPEN_ATTEMPT_SHARE if may_retry else 1.0
+        end = tracker.ratio + (_ATTEMPTS_END - tracker.ratio) * share
+
+        return tracker.step(end, number)
+
     def _analyze(
         self,
         source: Path,
         token: CancellationToken,
+        progress: StepCallback | None = None,
     ) -> PdfAnalysisResult:
         try:
-            return self._analysis_service.analyze(source, token)
+            return self._analysis_service.analyze(source, token, progress)
         except pikepdf.PdfError as error:
             raise source_rejected(
                 CompressionErrorReason.SOURCE_CORRUPT
@@ -405,6 +510,7 @@ class PdfCompressionPipeline:
         analysis: PdfAnalysisResult,
         options: PdfCompressionOptions,
         token: CancellationToken,
+        progress: StepCallback,
     ) -> StructureCompressionResult | None:
         """Aday doğrulamadan geçmezse None döner."""
         try:
@@ -413,6 +519,7 @@ class PdfCompressionPipeline:
                 candidate,
                 self._planner.create_plan(analysis, options),
                 token,
+                progress,
             )
         except pikepdf.PdfError as error:
             raise source_rejected(

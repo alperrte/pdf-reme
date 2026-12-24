@@ -1,19 +1,31 @@
+from contextlib import suppress
 from dataclasses import dataclass
-from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
 
-from pypdf import PdfReader
-
+from pdf_reme.application.compression.cancellation import (
+    CancellationToken,
+)
+from pdf_reme.application.compression.options import (
+    PdfCompressionOptions,
+)
+from pdf_reme.application.compression.progress import (
+    ProgressCallback,
+)
+from pdf_reme.application.compression.result import (
+    CompressionOutcome,
+)
 from pdf_reme.domain.repositories.document_repository import (
     DocumentRepository,
 )
 from pdf_reme.infrastructure.database.models.document import (
     Document,
 )
-from pdf_reme.infrastructure.pdf.pdf_compression_service import (
-    PdfCompressionResult,
-    PdfCompressionService,
+from pdf_reme.infrastructure.filesystem.file_hash import (
+    calculate_sha256,
+)
+from pdf_reme.infrastructure.pdf.pdf_compression_pipeline import (
+    PdfCompressionPipeline,
 )
 from pdf_reme.shared.paths.app_paths import AppPaths
 
@@ -21,112 +33,68 @@ from pdf_reme.shared.paths.app_paths import AppPaths
 @dataclass(frozen=True)
 class CompressPdfResult:
     document: Document
-    original_size: int
-    compressed_size: int
-    saved_bytes: int
-    savings_percent: float
-    level: str
-    used_original_fallback: bool
+    outcome: CompressionOutcome
 
 
 class CompressPdfUseCase:
     def __init__(
         self,
         repository: DocumentRepository,
-        compression_service: PdfCompressionService,
+        pipeline: PdfCompressionPipeline,
         paths: AppPaths,
     ) -> None:
         self.repository = repository
-        self.compression_service = (
-            compression_service
-        )
+        self.pipeline = pipeline
         self.paths = paths
 
     def execute(
         self,
         input_path: str | Path,
         display_name: str,
-        level: str = "balanced",
+        options: PdfCompressionOptions,
+        progress: ProgressCallback | None = None,
+        cancellation: CancellationToken | None = None,
     ) -> CompressPdfResult:
-        clean_name = self._validate_name(
-            display_name
-        )
-
         output_path = self._create_output_path(
-            clean_name
+            self._validate_name(display_name)
         )
 
-        generation_type = (
-            f"pdf_compress_{level}"
+        # Temizlik bloğunun dışında: akış başarısız olduysa bu yolda
+        # bizim yayınladığımız bir dosya yoktur.
+        outcome = self.pipeline.compress(
+            input_path,
+            output_path,
+            options,
+            cancellation,
+            progress,
         )
 
         try:
-            compression_result = (
-                self.compression_service.compress(
-                    input_path=input_path,
-                    output_path=output_path,
-                    level=level,
+            document = self.repository.add(
+                Document(
+                    display_name=output_path.name,
+                    stored_path=str(output_path),
+                    original_path=None,
+                    document_type="pdf",
+                    library_section="generated",
+                    generation_type=(
+                        f"pdf_compress_{options.profile.value}"
+                    ),
+                    sha256=calculate_sha256(output_path),
+                    file_size=output_path.stat().st_size,
+                    page_count=outcome.page_count,
+                    is_favorite=False,
+                    status="active",
                 )
             )
-
-            reader = PdfReader(
-                str(output_path)
-            )
-
-            document = Document(
-                display_name=output_path.name,
-                stored_path=str(output_path),
-                original_path=None,
-                document_type="pdf",
-                library_section="generated",
-                generation_type=(
-                    generation_type
-                ),
-                sha256=sha256(
-                    output_path.read_bytes()
-                ).hexdigest(),
-                file_size=(
-                    output_path.stat().st_size
-                ),
-                page_count=len(reader.pages),
-                is_favorite=False,
-                status="active",
-            )
-
-            document = self.repository.add(
-                document
-            )
-
-            return CompressPdfResult(
-                document=document,
-                original_size=(
-                    compression_result
-                    .original_size
-                ),
-                compressed_size=(
-                    compression_result
-                    .compressed_size
-                ),
-                saved_bytes=(
-                    compression_result
-                    .saved_bytes
-                ),
-                savings_percent=(
-                    compression_result
-                    .savings_percent
-                ),
-                level=level,
-                used_original_fallback=(
-                    compression_result
-                    .used_original_fallback
-                ),
-            )
-
-        except Exception:
-            if output_path.exists():
+        except BaseException:
+            # Dosya kilitliyse asıl hata yine de iletilir.
+            with suppress(OSError):
                 output_path.unlink()
 
             raise
+
+        return CompressPdfResult(document, outcome)
 
     def _validate_name(
         self,

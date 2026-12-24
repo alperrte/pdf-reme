@@ -5,6 +5,9 @@ from pdf_reme.application.compression.plan import (
     ImageCompressionPlan,
     PdfCompressionPlan,
 )
+from pdf_reme.application.compression.selection import (
+    MIN_SAVINGS_RATIO,
+)
 from pdf_reme.application.pdf_analysis import (
     PdfAnalysisResult,
     PdfImageAnalysis,
@@ -85,8 +88,11 @@ class PdfCompressionEstimator:
             minimum += image_min
             maximum += image_max
 
-        # Büyüyen çıktı yerine kaynak korunacağı için tavan orijinaldir.
-        estimated_max = min(original_size, max(1, round(maximum)))
+        # Kazanç eşiğin altında kalırsa kaynak korunur: tavan orijinaldir.
+        if maximum > original_size * (1 - MIN_SAVINGS_RATIO):
+            maximum = original_size
+
+        estimated_max = max(1, round(maximum))
 
         return PdfCompressionEstimate(
             original_size_bytes=original_size,

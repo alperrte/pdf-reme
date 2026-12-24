@@ -1,22 +1,43 @@
 import json
+import logging
 import math
 import shutil
 import subprocess
 import sys
 import threading
 import time
+import traceback
 from collections.abc import Callable
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from uuid import uuid4
 
+import pikepdf
 from PIL import Image, ImageOps
 from pypdf import PdfReader
 from pypdf.errors import PyPdfError
 from PySide6.QtCore import QUrl
 from PySide6.QtGui import QDesktopServices
 
+from pdf_reme.application.compression.cancellation import (
+    CancellationToken,
+    CompressionCancelled,
+)
+from pdf_reme.application.compression.errors import (
+    CompressionError,
+    CompressionErrorReason,
+)
+from pdf_reme.application.compression.options import (
+    PdfCompressionOptions,
+)
+from pdf_reme.application.compression.progress import (
+    CompressionStage,
+)
+from pdf_reme.application.compression.result import (
+    CompressionForecast,
+)
+from pdf_reme.application.pdf_analysis import PdfAnalysisResult
 from pdf_reme.application.services.import_document_service import (
     ImportDocumentService,
 )
@@ -63,8 +84,13 @@ from pdf_reme.infrastructure.filesystem.file_hash import calculate_sha256
 from pdf_reme.infrastructure.filesystem.file_validation import (
     SUPPORTED_EXTENSIONS,
 )
-from pdf_reme.infrastructure.pdf.pdf_compression_service import (
-    PdfCompressionService,
+from pdf_reme.infrastructure.filesystem.trash_file_manager import (
+    TrashFileManager,
+    TrashIOError,
+)
+from pdf_reme.infrastructure.pdf.output_publisher import OutputPublisher
+from pdf_reme.infrastructure.pdf.pdf_compression_pipeline import (
+    PdfCompressionPipeline,
 )
 from pdf_reme.infrastructure.pdf.pdf_merge_service import PdfMergeService
 from pdf_reme.infrastructure.pdf.pdf_page_edit_service import (
@@ -74,12 +100,11 @@ from pdf_reme.infrastructure.pdf.pdf_security_service import (
     PdfSecurityService,
 )
 from pdf_reme.infrastructure.pdf.pdf_split_service import PdfSplitService
-from pdf_reme.infrastructure.filesystem.trash_file_manager import (
-    TrashFileManager,
-    TrashIOError,
-)
+from pdf_reme.presentation.i18n import get_language_manager
 from pdf_reme.presentation.runtime_paths import bundled_libreoffice_dir
 from pdf_reme.shared.paths.app_paths import AppPaths
+
+logger = logging.getLogger(__name__)
 
 
 # Presentation katmanının application/infrastructure servislerine
@@ -408,7 +433,8 @@ def _find_existing(path: Path) -> tuple[str | None, bool]:
 
             return existing.display_name, existing.status == "trashed"
 
-    except Exception:
+    # Yalnızca bilgi amaçlı arama; hatası içe aktarmayı düşürmemeli.
+    except Exception:  # noqa: BLE001
         return None, False
 
 
@@ -439,7 +465,8 @@ def import_documents(
                 path, password=passwords.get(raw_path)
             )
 
-        except Exception:
+        # Bir dosyanın hatası kalan dosyaları durdurmamalı.
+        except Exception:  # noqa: BLE001
             outcomes.append(ImportOutcome(raw_path, "failed", "save_failed"))
             continue
 
@@ -521,11 +548,47 @@ def detect_convert_kind(paths: list[str]) -> str:
     return next(iter(kinds))
 
 
+# Her sıkıştırma hata nedeninin sunum katmanı kodu (`op.error.<kod>`).
+_COMPRESSION_ERROR_CODES = {
+    CompressionErrorReason.OUTPUT_INVALID: "compression_failed",
+    CompressionErrorReason.RASTER_UNAVAILABLE: "raster_unavailable",
+    CompressionErrorReason.OUTPUT_LOCKED: "output_locked",
+    CompressionErrorReason.DISK_FULL: "disk_full",
+    CompressionErrorReason.PERMISSION_DENIED: "permission_denied",
+    CompressionErrorReason.HARD_LINK_UNSUPPORTED: "hard_link_unsupported",
+    CompressionErrorReason.OUTPUT_WRITE_FAILED: "write_failed",
+    CompressionErrorReason.SOURCE_CORRUPT: "corrupt_pdf",
+    CompressionErrorReason.SOURCE_ENCRYPTED: "encrypted",
+    CompressionErrorReason.SOURCE_SIGNED: "signed",
+    CompressionErrorReason.SOURCE_CHANGED: "source_changed",
+}
+
+
 def _operation_error_from(error: Exception) -> OperationError:
     if isinstance(error, OperationError):
         return error
 
     message = str(error)
+
+    if isinstance(error, CompressionCancelled):
+        return OperationError("cancelled", message)
+
+    # SourceRejectedError aynı zamanda ValueError'dır: önce nedene bakılır.
+    if isinstance(error, CompressionError):
+        return OperationError(_COMPRESSION_ERROR_CODES[error.reason], message)
+
+    if isinstance(error, pikepdf.PdfError):
+        return OperationError("corrupt_pdf", message)
+
+    if isinstance(error, FileExistsError):
+        return OperationError("output_exists", message)
+
+    if isinstance(error, PermissionError):
+        return OperationError("permission_denied", message)
+
+    # Geçici klasörde dolan disk ham OSError olarak gelir.
+    if isinstance(error, OSError) and OutputPublisher.is_disk_full(error):
+        return OperationError("disk_full", message)
 
     if isinstance(error, FileNotFoundError):
         if "LibreOffice" in message:
@@ -561,14 +624,17 @@ def _operation_error_from(error: Exception) -> OperationError:
         if "parça sayısı" in lowered or "iki parçaya" in lowered:
             return OperationError("invalid_parts", message)
 
-        if "sayfa" in lowered and (
-            "geçersiz" in lowered
-            or "seçil" in lowered
-            or "grup" in lowered
-            or "aşıyor" in lowered
+        if (
+            "sayfa" in lowered
+            and "tüm sayfalar silinemez" not in lowered
+            and (
+                "geçersiz" in lowered
+                or "seçil" in lowered
+                or "grup" in lowered
+                or "aşıyor" in lowered
+            )
         ):
-            if "tüm sayfalar silinemez" not in lowered:
-                return OperationError("invalid_range", message)
+            return OperationError("invalid_range", message)
 
         if "dosya adı" in lowered or "klasör yolu" in lowered:
             return OperationError("invalid_name", message)
@@ -907,7 +973,12 @@ def _convert_pdf_to_images(
 
         stop = threading.Event()
 
-        def poll(known=known, base=finished_pages, label=label) -> None:
+        def poll(
+            stop=stop,
+            known=known,
+            base=finished_pages,
+            label=label,
+        ) -> None:
             while not stop.wait(0.2):
                 created = sum(
                     1
@@ -1256,31 +1327,103 @@ def split_pdf(request: SplitRequest) -> list[Document]:
 def compress_pdf(
     path: str,
     name: str,
-    level: str,
+    options: PdfCompressionOptions,
     report: ProgressReport | None = None,
+    cancellation: CancellationToken | None = None,
 ) -> CompressPdfResult:
     progress = _Progress(report)
     progress(0, "")
+
+    def on_stage(
+        stage: CompressionStage,
+        ratio: float,
+        attempt: int,
+    ) -> None:
+        progress(ratio * 100, _stage_text(stage, attempt))
+
+    published = None
 
     try:
         with _scope() as session:
             use_case = CompressPdfUseCase(
                 SQLAlchemyDocumentRepository(session),
-                PdfCompressionService(),
+                PdfCompressionPipeline(),
                 AppPaths(),
             )
-
-            with _estimated_progress(
-                progress, 0, 95, Path(path).name, expected_seconds=15.0
-            ):
-                result = use_case.execute(path, name, level)
+            result = use_case.execute(
+                path, name, options, on_stage, cancellation
+            )
+            published = result.outcome.output_path
 
     except Exception as error:
-        raise _operation_error_from(error) from error
+        # Kayıt commit edilemediyse yayınlanan dosya sahipsiz kalmasın.
+        if published is not None:
+            with suppress(OSError):
+                published.unlink()
+
+        raise _compression_failure(error) from error
 
     progress(100, "")
 
     return result
+
+
+def analyze_for_compression(
+    path: str,
+    options: PdfCompressionOptions,
+    cancellation: CancellationToken | None = None,
+) -> CompressionForecast:
+    """Belgeyi tarar ve tahmin döner. Seçenek değişince `analysis` alanı
+    `forecast_compression`a verilir; PDF yeniden taranmaz."""
+    try:
+        pipeline = PdfCompressionPipeline()
+
+        return pipeline.forecast(
+            pipeline.analyze(path, cancellation),
+            options,
+        )
+
+    except Exception as error:
+        raise _compression_failure(error) from error
+
+
+def forecast_compression(
+    analysis: PdfAnalysisResult,
+    options: PdfCompressionOptions,
+) -> CompressionForecast:
+    return PdfCompressionPipeline().forecast(analysis, options)
+
+
+def _stage_text(stage: CompressionStage, attempt: int) -> str:
+    tr = get_language_manager().tr
+    text = tr(f"compress.stage.{stage.value}")
+
+    # İlk denemede numara yazılmaz: başka deneme olacağı bilinmez.
+    if attempt > 1:
+        return tr("compress.stage.attempt").format(
+            stage=text,
+            attempt=attempt,
+        )
+
+    return text
+
+
+def _compression_failure(error: Exception) -> OperationError:
+    """Hatayı koda çevirir ve teknik ayrıntıyı kaydeder. İleti ve dosya
+    adı yazılmaz: ikisi de belgenin adını taşıyabilir."""
+    failure = _operation_error_from(error)
+
+    if failure.reason != "cancelled":
+        logger.error(
+            "Sıkıştırma başarısız: code=%s type=%s errno=%s winerror=%s\n%s",
+            failure.reason,
+            type(error).__name__,
+            getattr(error, "errno", None),
+            getattr(error, "winerror", None),
+            "".join(traceback.format_tb(error.__traceback__)),
+        )
+
+    return failure
 
 
 def encrypt_pdf(

@@ -18,6 +18,10 @@ from pdf_reme.application.compression.plan import (
     ImageCompressionPlan,
     PdfCompressionPlan,
 )
+from pdf_reme.application.compression.progress import (
+    CompressionStage,
+    StepCallback,
+)
 from pdf_reme.application.pdf_analysis import (
     UnsupportedImageReason,
 )
@@ -37,6 +41,10 @@ from pdf_reme.infrastructure.pdf.pdf_source import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+# Adımın sayfa işleme payı; kalanı yazma ve doğrulamadır.
+_IMAGES_SHARE = 0.8
 
 
 class _ImageOutcome(Enum):
@@ -75,6 +83,7 @@ class PdfStructureCompressionEngine:
         candidate_path: str | Path,
         plan: PdfCompressionPlan,
         cancellation: CancellationToken | None = None,
+        progress: StepCallback | None = None,
     ) -> StructureCompressionResult:
         """Doğrulanmış adayı henüz var olmayan candidate_path'e
         yazar; hata olursa adayı siler. Yayınlamaz."""
@@ -93,6 +102,7 @@ class PdfStructureCompressionEngine:
                     pdf,
                     plan,
                     token,
+                    progress,
                 )
 
                 token.raise_if_cancelled()
@@ -110,6 +120,9 @@ class PdfStructureCompressionEngine:
                     # XMP metadata olduğu gibi korunur.
                     fix_metadata_version=False,
                 )
+
+            if progress is not None:
+                progress(CompressionStage.VALIDATING, _IMAGES_SHARE)
 
             self._validator.validate_structure(
                 source,
@@ -152,6 +165,7 @@ class PdfStructureCompressionEngine:
         pdf: pikepdf.Pdf,
         plan: PdfCompressionPlan,
         token: CancellationToken,
+        progress: StepCallback | None,
     ) -> tuple[Counter, set[str]]:
         """Sonuç sayaçları ve verisi değişen görsel kimlikleri."""
         plans_by_id = {
@@ -168,6 +182,12 @@ class PdfStructureCompressionEngine:
             start=1,
         ):
             token.raise_if_cancelled()
+
+            if progress is not None:
+                progress(
+                    CompressionStage.COMPRESSING,
+                    _IMAGES_SHARE * (page_number - 1) / len(pdf.pages),
+                )
 
             try:
                 page_images = list(

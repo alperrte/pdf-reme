@@ -1,4 +1,4 @@
-"""Sıkıştırma motorunu veri setindeki belgelerde ölçer.
+"""Sıkıştırma hattını veri setindeki belgelerde ölçer.
 
 Her koşu ayrı bir süreçte yapılır; böylece tepe bellek belge başına
 ölçülür ve takılan bir belge diğerlerini engellemez.
@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -20,6 +21,7 @@ SRC_DIR = PROJECT_ROOT / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
+ENGINE = "pipeline"
 LEVELS = ("light", "balanced", "strong")
 RUN_TIMEOUT_SECONDS = 300
 DEFAULT_WORKERS = 4
@@ -73,98 +75,82 @@ def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def compress_legacy(source: Path, output: Path, level: str) -> dict:
-    from pdf_reme.infrastructure.pdf.pdf_compression_service import (
-        PdfCompressionService,
-    )
-
-    result = PdfCompressionService().compress(source, output, level)
-
-    return {
-        "original_bytes": result.original_size,
-        "output_bytes": result.compressed_size,
-        "used_original": result.used_original_fallback,
-    }
-
-
-def compress_structure(source: Path, output: Path, level: str) -> dict:
+def compress(
+    source: Path,
+    output: Path,
+    level: str,
+    allow_raster: bool,
+) -> dict:
     from pdf_reme.application.compression.options import CompressionProfile
-    from pdf_reme.application.compression.planner import (
-        AdaptiveCompressionPlanner,
-    )
     from pdf_reme.application.compression.presets import get_preset_options
-    from pdf_reme.infrastructure.pdf.pdf_analysis_service import (
-        PdfAnalysisService,
-    )
-    from pdf_reme.infrastructure.pdf.pdf_compression_estimator import (
-        PdfCompressionEstimator,
-    )
-    from pdf_reme.infrastructure.pdf.pdf_structure_compression_engine import (
-        PdfStructureCompressionEngine,
+    from pdf_reme.infrastructure.pdf.pdf_compression_pipeline import (
+        PdfCompressionPipeline,
     )
 
-    analysis = PdfAnalysisService().analyze(source)
-    plan = AdaptiveCompressionPlanner().create_plan(
-        analysis,
+    pipeline = PdfCompressionPipeline()
+    options = replace(
         get_preset_options(CompressionProfile(level)),
+        allow_raster_fallback=allow_raster,
     )
-    estimate = PdfCompressionEstimator().estimate(analysis, plan)
-    result = PdfStructureCompressionEngine().apply(source, output, plan)
-    original = result.original_size_bytes
-
-    return {
-        "original_bytes": original,
-        "output_bytes": min(original, result.output_size_bytes),
-        "used_original": result.output_size_bytes >= original,
-        "estimated_min_bytes": estimate.estimated_min_size_bytes,
-        "estimated_max_bytes": estimate.estimated_max_size_bytes,
+    started = time.perf_counter()
+    outcome = pipeline.compress(source, output, options)
+    record = {
+        "original_bytes": outcome.original_size_bytes,
+        "output_bytes": outcome.output_size_bytes,
+        "used_original": outcome.original_preserved,
+        "preserved_reason": (
+            outcome.original_preserved_reason.value
+            if outcome.original_preserved_reason
+            else None
+        ),
+        "attempts": outcome.attempt_count,
+        "rasterized": outcome.rasterized,
+        "seconds": round(time.perf_counter() - started, 2),
+        "peak_mb": peak_memory_mb(),
     }
+    # Tahmin, süre ve bellek ölçüldükten sonra hesaplanır.
+    estimate = pipeline.forecast(pipeline.analyze(source), options).estimate
+    record["estimated_min_bytes"] = estimate.estimated_min_size_bytes
+    record["estimated_max_bytes"] = estimate.estimated_max_size_bytes
+
+    return record
 
 
-ENGINES = {
-    "legacy": compress_legacy,
-    "structure": compress_structure,
-}
-
-
-def run_single(source: Path, engine: str, level: str) -> dict:
+def run_single(source: Path, level: str, allow_raster: bool) -> dict:
     record = {
         "document": source.stem,
-        "engine": engine,
+        "engine": ENGINE,
         "level": level,
     }
     hash_before = sha256(source)
-    started = time.perf_counter()
 
     with tempfile.TemporaryDirectory() as directory:
         output = Path(directory) / "output.pdf"
 
         try:
-            record.update(ENGINES[engine](source, output, level))
+            record.update(compress(source, output, level, allow_raster))
             record["status"] = "ok"
         except Exception as error:  # noqa: BLE001 - her hata ölçüm sonucudur
             record["status"] = f"error:{type(error).__name__}"
-
-        record["seconds"] = round(time.perf_counter() - started, 2)
-        record["peak_mb"] = peak_memory_mb()
 
     record["source_intact"] = sha256(source) == hash_before
     return record
 
 
-def run_in_subprocess(source: Path, engine: str, level: str) -> dict:
+def run_in_subprocess(source: Path, level: str, allow_raster: bool) -> dict:
     command = [
         sys.executable,
         "-X",
         "utf8",
         __file__,
         str(source),
-        "--engine",
-        engine,
         "--levels",
         level,
         "--single",
     ]
+
+    if allow_raster:
+        command.append("--allow-raster")
 
     try:
         completed = subprocess.run(
@@ -182,7 +168,7 @@ def run_in_subprocess(source: Path, engine: str, level: str) -> dict:
 
     return {
         "document": source.stem,
-        "engine": engine,
+        "engine": ENGINE,
         "level": level,
         "status": status,
     }
@@ -223,6 +209,8 @@ def print_summary(records: list[dict]) -> None:
             f"{level:9} belge={len(rows)} "
             f"küçülme=%{(1 - output / original) * 100:.1f} "
             f"orijinal={sum(row['used_original'] for row in rows)} "
+            f"raster={sum(row['rasterized'] for row in rows)} "
+            f"deneme={sum(row['attempts'] for row in rows)} "
             f"süre={sum(row['seconds'] for row in rows):.1f}s "
             f"tepe bellek={max(row['peak_mb'] or 0 for row in rows)} MB"
         )
@@ -247,9 +235,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path, help="PDF klasörü")
     parser.add_argument(
-        "--engine",
-        choices=tuple(ENGINES),
-        default="legacy",
+        "--allow-raster",
+        action="store_true",
+        help="Kazanç yoksa sayfaları görüntüye çevirmeye izin ver",
     )
     parser.add_argument(
         "--levels",
@@ -271,15 +259,15 @@ def main() -> None:
             json.dumps(
                 run_single(
                     arguments.source,
-                    arguments.engine,
                     arguments.levels[0],
+                    arguments.allow_raster,
                 )
             )
         )
         return
 
     jobs = [
-        (source, arguments.engine, level)
+        (source, level, arguments.allow_raster)
         for source in sorted(arguments.source.glob("*.pdf"))
         for level in arguments.levels
     ]

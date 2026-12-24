@@ -7,6 +7,10 @@ import pikepdf
 from pdf_reme.application.compression.cancellation import (
     CancellationToken,
 )
+from pdf_reme.application.compression.progress import (
+    CompressionStage,
+    StepCallback,
+)
 from pdf_reme.application.pdf_analysis import (
     PdfAnalysisResult,
     PdfImageAnalysis,
@@ -70,6 +74,7 @@ class PdfAnalysisService:
         self,
         input_path: str | Path,
         cancellation: CancellationToken | None = None,
+        progress: StepCallback | None = None,
     ) -> PdfAnalysisResult:
         source_path = Path(input_path)
         token = cancellation or CancellationToken()
@@ -82,6 +87,7 @@ class PdfAnalysisService:
                     source_path,
                     pdf,
                     token,
+                    progress,
                 )
 
         except pikepdf.PasswordError as exc:
@@ -94,18 +100,28 @@ class PdfAnalysisService:
         source_path: Path,
         pdf,
         token: CancellationToken,
+        progress: StepCallback | None,
     ) -> PdfAnalysisResult:
         images: dict[str, dict] = {}
 
         text_page_count = 0
         vector_page_count = 0
         all_pages_readable = True
+        # Sayfalar iki kez gezilir; her ziyaret bir adımdır.
+        step_count = 2 * len(pdf.pages)
 
         for page_number, page in enumerate(
             pdf.pages,
             start=1,
         ):
             token.raise_if_cancelled()
+
+            if progress is not None:
+                progress(
+                    CompressionStage.ANALYZING,
+                    (page_number - 1) / step_count,
+                )
+
             has_text, has_vector = (
                 self._analyze_page_content(
                     page,
@@ -135,6 +151,12 @@ class PdfAnalysisService:
             start=1,
         ):
             token.raise_if_cancelled()
+
+            if progress is not None:
+                progress(
+                    CompressionStage.ANALYZING,
+                    0.5 + (page_number - 1) / step_count,
+                )
 
             if not self._collect_page_image_usage(
                 pdf=pdf,

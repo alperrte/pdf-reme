@@ -331,6 +331,31 @@ def test_maximum_never_exceeds_original():
     )
 
 
+@pytest.mark.parametrize(
+    ("unreferenced_bytes", "expected_maximum"),
+    [
+        # %1'in altında kazançta kaynak yayınlanır; tavan da odur.
+        (99_000, 10_000_000),
+        (101_000, 9_899_000),
+    ],
+)
+def test_maximum_is_original_below_gain_threshold(
+    unreferenced_bytes,
+    expected_maximum,
+):
+    analysis = replace(
+        _analysis(),
+        unreferenced_bytes=unreferenced_bytes,
+    )
+
+    estimate = _estimate(analysis, _options())
+
+    assert estimate.estimated_max_size_bytes == pytest.approx(
+        expected_maximum,
+        abs=PdfCompressionEstimator._CONTAINER_OVERHEAD_BYTES,
+    )
+
+
 def test_dense_image_has_a_lower_minimum():
     # 2000x1000 piksel: 4 bit/piksel ve 1,6 bit/piksel.
     dense, sparse = (

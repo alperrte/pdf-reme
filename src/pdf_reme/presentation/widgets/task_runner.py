@@ -2,6 +2,10 @@ from collections.abc import Callable
 
 from PySide6.QtCore import QObject, QThread, Signal
 
+from pdf_reme.application.compression.cancellation import (
+    CancellationToken,
+)
+
 
 class _TaskThread(QThread):
     succeeded = Signal(object)
@@ -12,24 +16,32 @@ class _TaskThread(QThread):
         self,
         task: Callable[..., object],
         wants_progress: bool = False,
+        cancellation: CancellationToken | None = None,
         parent: QObject | None = None,
     ) -> None:
         super().__init__(parent)
 
         self._task = task
         self._wants_progress = wants_progress
+        self._cancellation = cancellation
 
     def _report(self, percent: int, text: str = "") -> None:
         self.progressed.emit(max(0, min(100, int(percent))), text)
 
     def run(self) -> None:
-        try:
-            if self._wants_progress:
-                result = self._task(self._report)
-            else:
-                result = self._task()
+        arguments: list[object] = []
 
-        except Exception as error:
+        if self._wants_progress:
+            arguments.append(self._report)
+
+        if self._cancellation is not None:
+            arguments.append(self._cancellation)
+
+        try:
+            result = self._task(*arguments)
+
+        # İş parçacığı sınırı: her hata arayüze iletilir.
+        except Exception as error:  # noqa: BLE001
             self.errored.emit(error)
             return
 
@@ -47,6 +59,8 @@ class TaskRunner(QObject):
     errored = Signal(object)
     running_changed = Signal(bool)
     progressed = Signal(int, str)
+    # İptal edilen iş; ne `succeeded` ne `errored` yayınlanır.
+    cancelled = Signal()
 
     def __init__(
         self,
@@ -56,6 +70,7 @@ class TaskRunner(QObject):
 
         self._thread: _TaskThread | None = None
         self._outcome: tuple[bool, object] | None = None
+        self._cancellation: CancellationToken | None = None
 
     @property
     def is_running(self) -> bool:
@@ -65,13 +80,17 @@ class TaskRunner(QObject):
         self,
         task: Callable[..., object],
         progress: bool = False,
+        cancellable: bool = False,
     ) -> bool:
-        """progress=True ise görev `report(percent, text="")` alır."""
+        """progress=True ise görev `report(percent, text="")`,
+        cancellable=True ise ardından bir CancellationToken alır."""
 
         if self._thread is not None:
             return False
 
-        thread = _TaskThread(task, progress, self)
+        self._cancellation = CancellationToken() if cancellable else None
+
+        thread = _TaskThread(task, progress, self._cancellation, self)
         thread.progressed.connect(self.progressed)
         thread.succeeded.connect(self._on_succeeded)
         thread.errored.connect(self._on_errored)
@@ -84,6 +103,11 @@ class TaskRunner(QObject):
         thread.start()
 
         return True
+
+    def cancel(self) -> None:
+        """İptal edilemeyen veya bitmiş işte etkisizdir."""
+        if self._cancellation is not None:
+            self._cancellation.cancel()
 
     def wait(self, timeout_ms: int = 60_000) -> None:
         if self._thread is not None:
@@ -100,9 +124,11 @@ class TaskRunner(QObject):
         # tamamen bittikten sonra serbest bırakıp sonucu ilet.
         thread = self._thread
         outcome = self._outcome
+        cancellation = self._cancellation
 
         self._thread = None
         self._outcome = None
+        self._cancellation = None
 
         if thread is not None:
             thread.deleteLater()
@@ -114,7 +140,10 @@ class TaskRunner(QObject):
 
         ok, payload = outcome
 
+        # İptal geç geldiyse ve iş tamamlandıysa sonuç yine bildirilir.
         if ok:
             self.succeeded.emit(payload)
+        elif cancellation is not None and cancellation.is_cancelled:
+            self.cancelled.emit()
         else:
             self.errored.emit(payload)

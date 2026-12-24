@@ -17,6 +17,10 @@ from pdf_reme.application.compression.cancellation import (
 from pdf_reme.application.compression.errors import (
     SourceRejectedError,
 )
+from pdf_reme.application.compression.progress import (
+    CompressionStage,
+    StepCallback,
+)
 from pdf_reme.infrastructure.pdf.pdf_output_validator import (
     PdfOutputValidator,
 )
@@ -32,6 +36,8 @@ from pdf_reme.infrastructure.pdf.pdf_page_renderer import (
 
 # Boyut kestiriminde baştan, ortadan ve sondan birer sayfa örneklenir.
 SAMPLE_PAGE_COUNT = 3
+# Adımın sayfa çizme payı; kalanı yazma ve doğrulamadır.
+_PAGES_SHARE = 0.8
 
 _RENDER_ERRORS = (
     pikepdf.PdfError,
@@ -103,6 +109,7 @@ class PdfRasterCompressor:
         quality: int,
         cancellation: CancellationToken | None = None,
         size_limit: int | None = None,
+        progress: StepCallback | None = None,
     ) -> int | None:
         """Doğrulanmış adayı henüz var olmayan candidate_path'e yazıp
         boyutunu döner; hata olursa adayı siler. Görseller `size_limit`
@@ -123,8 +130,12 @@ class PdfRasterCompressor:
                     quality,
                     token,
                     size_limit,
+                    progress,
                 ):
                     return None
+
+            if progress is not None:
+                progress(CompressionStage.VALIDATING, _PAGES_SHARE)
 
             self._validator.validate_raster(source, candidate, token)
         except BaseException:
@@ -141,6 +152,7 @@ class PdfRasterCompressor:
         quality: int,
         token: CancellationToken,
         size_limit: int | None,
+        progress: StepCallback | None,
     ) -> bool:
         with (
             open_drawable_source(source) as (pdf, document),
@@ -150,6 +162,13 @@ class PdfRasterCompressor:
 
             for index, page in enumerate(pdf.pages):
                 token.raise_if_cancelled()
+
+                if progress is not None:
+                    progress(
+                        CompressionStage.RASTERIZING,
+                        _PAGES_SHARE * index / len(pdf.pages),
+                    )
+
                 points = visible_page_size(page)
                 data, size, mode = self._encode_page(
                     document,

@@ -262,15 +262,18 @@ class OutputPublisher:
 
         return winerror in self._LOCK_WINERRORS
 
+    @classmethod
+    def is_disk_full(cls, error: OSError) -> bool:
+        return (
+            error.errno in cls._DISK_FULL_ERRNOS
+            or getattr(error, "winerror", None) in cls._DISK_FULL_WINERRORS
+        )
+
     def _reason_of(
         self,
         error: OSError,
     ) -> CompressionErrorReason:
-        if (
-            error.errno in self._DISK_FULL_ERRNOS
-            or getattr(error, "winerror", None)
-            in self._DISK_FULL_WINERRORS
-        ):
+        if self.is_disk_full(error):
             return CompressionErrorReason.DISK_FULL
 
         if self._is_locked(error):
