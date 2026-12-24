@@ -3,7 +3,7 @@
 Biçim [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/) düzenini izler; sürümler
 [Semantic Versioning](https://semver.org/lang/tr/) kuralına uyar.
 
-## [1.1.0] - Yayınlanmadı
+## [1.1.0] - 2026-12-25
 
 ### Eklendi
 
@@ -54,5 +54,5 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/) düzenini izler;
 İlk kararlı sürüm: PDF görüntüleme, sayfa düzenleme, birleştirme, bölme, dönüştürme, sıkıştırma,
 şifreleme ve yerel kütüphane.
 
-[1.1.0]: https://github.com/alperrte/pdf-reme/compare/v1.0.0...main
+[1.1.0]: https://github.com/alperrte/pdf-reme/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/alperrte/pdf-reme/releases/tag/v1.0.0
