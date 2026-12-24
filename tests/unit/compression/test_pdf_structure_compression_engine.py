@@ -516,9 +516,26 @@ def _first_image(pdf):
     return pdf.pages[0].resources.XObject.Im1
 
 
+def _value_state(value):
+    if isinstance(value, Array):
+        return [_value_state(item) for item in value]
+
+    if isinstance(value, Stream):
+        # Kayıpsız sıkıştırma yardımcı akışın yalnızca ham baytlarını
+        # değiştirebilir; sözlüğü ve çözülen içeriği aynı kalmalıdır.
+        entries = {
+            key: repr(item)
+            for key, item in value.items()
+            if key != "/Length"
+        }
+        return entries, value.read_bytes()
+
+    return repr(value)
+
+
 def _object_state(image):
     entries = {
-        key: repr(value)
+        key: _value_state(value)
         for key, value in image.items()
     }
 
@@ -869,7 +886,7 @@ def test_incompatible_reencoded_jpeg_is_discarded(
     monkeypatch.setattr(
         engine._image_optimizer,
         "_encode_jpeg",
-        lambda image, quality: _blocks_jpeg("L"),
+        lambda image, quality, subsampling: _blocks_jpeg("L"),
     )
 
     with caplog.at_level(logging.WARNING):
@@ -1493,4 +1510,11 @@ def test_predictor_flate_image_is_not_reencoded(tmp_path):
 
     _apply(source, output, PdfCompressionPlan(images=()))
 
-    assert _image_state(output) == _image_state(source)
+    before_entries, before_raw = _image_state(source)
+    after_entries, after_raw = _image_state(output)
+    del before_entries["/Length"], after_entries["/Length"]
+
+    # Filtre ve predictor tanımı korunur; yalnızca deflate katmanı küçülebilir.
+    assert after_entries == before_entries
+    assert zlib.decompress(after_raw) == zlib.decompress(before_raw) == rows
+    assert len(after_raw) <= len(before_raw)

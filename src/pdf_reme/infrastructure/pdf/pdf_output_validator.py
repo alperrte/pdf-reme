@@ -1,6 +1,7 @@
 """Sıkıştırma adayının kaynakla yapısal eşliğini denetler."""
 
 import re
+import zlib
 from collections import Counter
 from collections.abc import Collection
 from enum import Enum
@@ -20,6 +21,7 @@ from pdf_reme.application.compression.errors import (
 )
 from pdf_reme.infrastructure.pdf.pdf_image_support import (
     inspect_image,
+    single_item,
 )
 from pdf_reme.infrastructure.pdf.pdf_page_renderer import (
     MAX_PAGE_PIXELS,
@@ -65,6 +67,7 @@ _INHERITABLE_PAGE_KEYS = ("/MediaBox", "/CropBox", "/Rotate", "/UserUnit")
 # Akış yeniden kodlandığında değişebilen anahtarlar.
 _ENCODING_KEYS = frozenset({"/Filter", "/DecodeParms"})
 _SIZE_KEYS = frozenset({"/Width", "/Height"})
+_INFLATE_CHUNK_BYTES = 1024 * 1024
 # qpdf, Root /Extensions altındaki Adobe girdisini kayıtta yeniden yazar.
 _REWRITTEN_EXTENSION = "/ADBE"
 
@@ -486,17 +489,67 @@ class PdfOutputValidator:
         if f"{number} {generation} R" in changed_image_ids:
             self._check_reencoded_image(source, candidate)
             ignored |= _ENCODING_KEYS | _SIZE_KEYS
-        elif source.get("/Filter") == candidate.get("/Filter"):
-            if source.read_raw_bytes() != candidate.read_raw_bytes():
-                raise self._mismatch(structure)
-        else:
-            # qpdf sıkıştırılmamış veya eski filtreli akışı Flate yapar.
-            if source.read_bytes() != candidate.read_bytes():
+        elif not (
+            source.get("/Filter") == candidate.get("/Filter")
+            and source.read_raw_bytes() == candidate.read_raw_bytes()
+        ):
+            # Flate akışı yeniden sıkıştırılmış olabilir; qpdf da
+            # sıkıştırılmamış veya eski filtreli akışı Flate yapar.
+            # Başka hiçbir filtrenin baytları değişemez.
+            if source.get("/Filter") == candidate.get(
+                "/Filter"
+            ) and not self._is_flate(source):
                 raise self._mismatch(structure)
 
+            self._check_same_content(source, candidate, structure)
             ignored |= _ENCODING_KEYS
 
         return self._entry_pairs(source, candidate, structure, ignored)
+
+    def _check_same_content(
+        self,
+        source,
+        candidate,
+        structure: _Structure,
+    ) -> None:
+        """Çözülen baytlar birebir aynı olmalı. Flate adayı ayrıca tam ve
+        artıksız olmalı: qpdf kırpık akışı hata vermeden çözebilir."""
+        expected = source.read_bytes()
+
+        # Predictor'lı akış, açılınca en çok satır başına bir bayt uzar.
+        if self._is_flate(candidate) and not self._is_whole_flate(
+            candidate.read_raw_bytes(),
+            2 * len(expected) + 1,
+        ):
+            raise self._mismatch(structure)
+
+        if candidate.read_bytes() != expected:
+            raise self._mismatch(structure)
+
+    def _is_flate(self, stream) -> bool:
+        return single_item(stream.get("/Filter")) == Name.FlateDecode
+
+    def _is_whole_flate(
+        self,
+        raw: bytes,
+        limit: int,
+    ) -> bool:
+        """Belleği sabit tutarak açar; `limit` aşılırsa da False."""
+        inflater = zlib.decompressobj()
+        size = 0
+
+        try:
+            while not inflater.eof:
+                chunk = inflater.decompress(raw, _INFLATE_CHUNK_BYTES)
+                raw = inflater.unconsumed_tail
+                size += len(chunk)
+
+                if size > limit or not (chunk or raw or inflater.eof):
+                    return False
+        except zlib.error:
+            return False
+
+        return not inflater.unused_data
 
     def _check_reencoded_image(
         self,

@@ -18,6 +18,10 @@ from pdf_reme.application.pdf_analysis import (
 from pdf_reme.infrastructure.pdf.pdf_image_support import (
     inspect_image,
 )
+from pdf_reme.infrastructure.pdf.pdf_stream_optimizer import (
+    estimate_saving,
+    is_recompressible,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -421,10 +425,11 @@ class PdfAnalysisService:
         file_size: int,
         token: CancellationToken,
     ) -> dict[str, int]:
-        """Tahmin için stream dışı, sıkıştırılabilir ve
-        başvurusuz bayt toplamları."""
+        """Tahmin için stream dışı, sıkıştırılabilir ve başvurusuz
+        bayt toplamları ile beklenen Flate kazancı."""
         referenced = self._referenced_objects(pdf, token)
         total = compressible = unreferenced = 0
+        flate_streams = []
 
         for item in pdf.objects:
             token.raise_if_cancelled()
@@ -445,6 +450,8 @@ class PdfAnalysisService:
                     and item.objgen not in referenced
                 ):
                     unreferenced += length
+                elif is_recompressible(item):
+                    flate_streams.append(item)
                 elif self._is_compressible(item, kind):
                     compressible += length
             except self._PDF_OBJECT_ERRORS as error:
@@ -454,6 +461,7 @@ class PdfAnalysisService:
             "structure_bytes": max(0, file_size - total),
             "compressible_bytes": compressible,
             "unreferenced_bytes": unreferenced,
+            "flate_saving_bytes": estimate_saving(flate_streams, token),
         }
 
     def _is_compressible(

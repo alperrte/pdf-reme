@@ -2,7 +2,7 @@ import random
 from io import BytesIO
 
 import pytest
-from PIL import Image
+from PIL import Image, JpegImagePlugin
 
 from pdf_reme.application.compression.optimization import (
     ImageOptimizationResult,
@@ -322,7 +322,7 @@ def test_larger_optimized_output_falls_back_to_source(
     monkeypatch.setattr(
         optimizer,
         "_encode_jpeg",
-        lambda image, quality: (
+        lambda image, quality, subsampling: (
             b"x" * (len(source) + 100)
         ),
     )
@@ -404,3 +404,69 @@ def test_upscale_is_rejected(
             _jpeg_bytes(),
             plan,
         )
+
+
+@pytest.mark.parametrize(
+    "action",
+    [ImageCompressionAction.DOWNSAMPLE, ImageCompressionAction.RECOMPRESS],
+)
+@pytest.mark.parametrize("sampling", [0, 1, 2])
+def test_chroma_resolution_of_the_source_is_kept(sampling, action):
+    source = Image.effect_noise((400, 300), 60).convert("RGB")
+    buffer = BytesIO()
+    source.save(buffer, "JPEG", quality=95, subsampling=sampling)
+    scale = 2 if action == ImageCompressionAction.DOWNSAMPLE else 1
+
+    result = PdfImageOptimizer().optimize_jpeg(
+        buffer.getvalue(),
+        _plan(
+            action=action,
+            source_width=400,
+            source_height=300,
+            target_width=400 // scale,
+            target_height=300 // scale,
+            quality=60,
+        ),
+    )
+
+    assert result.changed
+
+    with Image.open(BytesIO(result.data)) as output:
+        assert JpegImagePlugin.get_sampling(output) == sampling
+
+
+def test_small_coloured_cells_do_not_fade():
+    """Renk alt örneklemesi 3 piksellik renkli kareleri soldururdu."""
+    yellow, blue = (250, 230, 20), (20, 60, 170)
+    cells = Image.new("RGB", (120, 120))
+    cells.putdata(
+        [
+            yellow if (x + y) % 2 else blue
+            for y in range(120)
+            for x in range(120)
+        ]
+    )
+    source = cells.resize((360, 360), Image.Resampling.NEAREST)
+    buffer = BytesIO()
+    source.save(buffer, "JPEG", quality=98, subsampling=0)
+
+    result = PdfImageOptimizer().optimize_jpeg(
+        buffer.getvalue(),
+        _plan(
+            action=ImageCompressionAction.RECOMPRESS,
+            source_width=360,
+            source_height=360,
+            target_width=360,
+            target_height=360,
+            quality=60,
+        ),
+    )
+
+    assert result.changed
+
+    with Image.open(BytesIO(result.data)) as output:
+        red, _, blue_band = output.convert("RGB").getpixel((184, 181))
+
+    # Sarı karenin merkezi mavi komşularına karışmaz.
+    assert red > 200
+    assert blue_band < 80

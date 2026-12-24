@@ -58,6 +58,8 @@ class PdfAnalysisResult:
     compressible_bytes: int = 0
     # Hiçbir nesnenin başvurmadığı, kayıtta atılacak stream'ler.
     unreferenced_bytes: int = 0
+    # Flate akışlarında örneklemeyle beklenen kayıpsız kazanç.
+    flate_saving_bytes: int = 0
 
     @property
     def image_count(self) -> int:

@@ -9,6 +9,9 @@ from pdf_reme.application.compression.errors import (
     CompressionErrorReason,
     SourceRejectedError,
 )
+from pdf_reme.infrastructure.pdf.pdf_decode_limits import (
+    exceeds_decode_limits,
+)
 
 _MESSAGES = {
     CompressionErrorReason.SOURCE_ENCRYPTED: (
@@ -20,6 +23,10 @@ _MESSAGES = {
     ),
     CompressionErrorReason.SOURCE_CORRUPT: (
         "PDF dosyası hasarlı veya açılamıyor."
+    ),
+    CompressionErrorReason.SOURCE_TOO_LARGE: (
+        "PDF içindeki veri açıldığında güvenli sınırı aşıyor; "
+        "sıkıştırılmadı."
     ),
 }
 # qpdf hasarlı dosyayı onarırken okuyamadığı sayfaları sessizce atar.
@@ -44,8 +51,8 @@ def source_rejected(
 
 
 def open_compressible_source(source: Path) -> pikepdf.Pdf:
-    """Şifreli, imzalı veya hasarlı kaynağı SourceRejectedError ile
-    reddeder; aksi halde açık belgeyi döner."""
+    """Şifreli, imzalı, hasarlı veya aşırı büyük açılan kaynağı
+    SourceRejectedError ile reddeder; aksi halde açık belgeyi döner."""
     try:
         pdf = pikepdf.open(source)
     except pikepdf.PasswordError as error:
@@ -101,6 +108,9 @@ def _rejection_reason(
         for warning in pdf.get_warnings()
     ):
         return CompressionErrorReason.SOURCE_CORRUPT
+
+    if exceeds_decode_limits(pdf):
+        return CompressionErrorReason.SOURCE_TOO_LARGE
 
     return None
 

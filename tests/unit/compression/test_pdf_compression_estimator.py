@@ -496,3 +496,25 @@ def test_real_engine_output_is_inside_estimate(tmp_path, profile):
         )
         <= estimate.estimated_max_size_bytes
     )
+
+
+def test_flate_saving_lowers_both_bounds():
+    analysis = PdfAnalysisResult(
+        source_path=Path("source.pdf"),
+        file_size_bytes=1_000_000,
+        page_count=1,
+        images=(),
+        text_page_count=1,
+        vector_page_count=0,
+        compressible_bytes=200_000,
+    )
+    options = _options()
+
+    plain = _estimate(analysis, options)
+    saving = _estimate(
+        replace(analysis, flate_saving_bytes=100_000),
+        options,
+    )
+
+    assert plain.estimated_min_size_bytes - saving.estimated_min_size_bytes == 200_000
+    assert plain.estimated_max_size_bytes - saving.estimated_max_size_bytes == 50_000

@@ -1,5 +1,6 @@
 import logging
 from collections import Counter
+from collections.abc import Callable
 from enum import Enum
 from pathlib import Path
 
@@ -39,12 +40,17 @@ from pdf_reme.infrastructure.pdf.pdf_source import (
     check_source_file,
     open_compressible_source,
 )
+from pdf_reme.infrastructure.pdf.pdf_stream_optimizer import (
+    FlateCache,
+    recompress_streams,
+)
 
 logger = logging.getLogger(__name__)
 
 
-# Adımın sayfa işleme payı; kalanı yazma ve doğrulamadır.
-_IMAGES_SHARE = 0.8
+# Adımın görsel ve akış işleme payları; kalanı yazma ve doğrulamadır.
+_IMAGES_SHARE = 0.5
+_STREAMS_SHARE = 0.3
 
 
 class _ImageOutcome(Enum):
@@ -84,9 +90,11 @@ class PdfStructureCompressionEngine:
         plan: PdfCompressionPlan,
         cancellation: CancellationToken | None = None,
         progress: StepCallback | None = None,
+        flate_cache: FlateCache | None = None,
     ) -> StructureCompressionResult:
         """Doğrulanmış adayı henüz var olmayan candidate_path'e
-        yazar; hata olursa adayı siler. Yayınlamaz."""
+        yazar; hata olursa adayı siler. Yayınlamaz. Aynı kaynağın
+        denemeleri `flate_cache`i paylaşabilir."""
         source = Path(source_path)
         candidate = Path(candidate_path)
         token = cancellation or CancellationToken()
@@ -103,6 +111,12 @@ class PdfStructureCompressionEngine:
                     plan,
                     token,
                     progress,
+                )
+                recompress_streams(
+                    pdf,
+                    {} if flate_cache is None else flate_cache,
+                    token,
+                    self._streams_progress(progress),
                 )
 
                 token.raise_if_cancelled()
@@ -122,7 +136,10 @@ class PdfStructureCompressionEngine:
                 )
 
             if progress is not None:
-                progress(CompressionStage.VALIDATING, _IMAGES_SHARE)
+                progress(
+                    CompressionStage.VALIDATING,
+                    _IMAGES_SHARE + _STREAMS_SHARE,
+                )
 
             self._validator.validate_structure(
                 source,
@@ -158,6 +175,18 @@ class PdfStructureCompressionEngine:
             unsupported_image_count=(
                 outcomes[_ImageOutcome.UNSUPPORTED]
             ),
+        )
+
+    def _streams_progress(
+        self,
+        progress: StepCallback | None,
+    ) -> Callable[[float], None] | None:
+        if progress is None:
+            return None
+
+        return lambda fraction: progress(
+            CompressionStage.COMPRESSING,
+            _IMAGES_SHARE + _STREAMS_SHARE * fraction,
         )
 
     def _optimize_images(

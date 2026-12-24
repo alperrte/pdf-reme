@@ -24,6 +24,9 @@ class PdfCompressionEstimator:
     _STRUCTURE_RATIO = (0.03, 0.80)
     # Sıkıştırılmamış stream'lerden Flate sonrası kalan oran.
     _COMPRESSIBLE_RATIO = (0.35, 0.90)
+    # Örneklenen Flate kazancı sapabilir: alt sınır iki katını, üst sınır
+    # yarısını düşer.
+    _FLATE_SAVING_SHARE = (2.0, 0.5)
     # Küçük dosyalarda object stream ve xref'in sabit maliyeti oranı aşar.
     _CONTAINER_OVERHEAD_BYTES = 200
 
@@ -63,9 +66,11 @@ class PdfCompressionEstimator:
             other_bytes
             + analysis.structure_bytes * structure_ratio
             + analysis.compressible_bytes * compressible_ratio
-            for structure_ratio, compressible_ratio in zip(
+            - analysis.flate_saving_bytes * saving_share
+            for structure_ratio, compressible_ratio, saving_share in zip(
                 self._STRUCTURE_RATIO,
                 self._COMPRESSIBLE_RATIO,
+                self._FLATE_SAVING_SHARE,
             )
         )
         maximum = min(

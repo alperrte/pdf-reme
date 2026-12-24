@@ -561,6 +561,7 @@ _COMPRESSION_ERROR_CODES = {
     CompressionErrorReason.SOURCE_ENCRYPTED: "encrypted",
     CompressionErrorReason.SOURCE_SIGNED: "signed",
     CompressionErrorReason.SOURCE_CHANGED: "source_changed",
+    CompressionErrorReason.SOURCE_TOO_LARGE: "source_too_large",
 }
 
 

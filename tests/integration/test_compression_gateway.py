@@ -172,6 +172,7 @@ EXPECTED = {
     Reason.SOURCE_ENCRYPTED: "encrypted",
     Reason.SOURCE_SIGNED: "signed",
     Reason.SOURCE_CHANGED: "source_changed",
+    Reason.SOURCE_TOO_LARGE: "source_too_large",
 }
 # Yeni bir neden eklenip eşlenmezse burada yakalanır.
 assert set(EXPECTED) == set(Reason), set(Reason) ^ set(EXPECTED)

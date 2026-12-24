@@ -1,6 +1,6 @@
 from io import BytesIO
 
-from PIL import Image
+from PIL import Image, JpegImagePlugin
 
 from pdf_reme.application.compression.optimization import (
     ImageOptimizationResult,
@@ -9,6 +9,10 @@ from pdf_reme.application.compression.plan import (
     ImageCompressionAction,
     ImageCompressionPlan,
 )
+
+# Pillow'un renk alt örnekleme değerleri: 4:4:4 (tam renk), 4:2:2, 4:2:0.
+_FULL_CHROMA = 0
+_KNOWN_SAMPLINGS = (_FULL_CHROMA, 1, 2)
 
 
 class PdfImageOptimizer:
@@ -36,6 +40,9 @@ class PdfImageOptimizer:
         with Image.open(
             BytesIO(source_bytes)
         ) as source_image:
+            subsampling = self._chroma_subsampling(
+                source_image
+            )
             image = self._normalize_mode(
                 source_image
             )
@@ -71,6 +78,7 @@ class PdfImageOptimizer:
             output_bytes = self._encode_jpeg(
                 image=image,
                 quality=plan.target_quality,
+                subsampling=subsampling,
             )
 
             output_width = image.width
@@ -175,10 +183,26 @@ class PdfImageOptimizer:
 
         return image.convert("RGB")
 
+    def _chroma_subsampling(
+        self,
+        image: Image.Image,
+    ) -> int:
+        """Kaynağın renk alt örneklemesi. Pillow'un varsayılanı (4:2:0),
+        renkleri tam çözünürlükte tutan görselde küçük renkli
+        ayrıntıları soldurur."""
+        sampling = JpegImagePlugin.get_sampling(image)
+
+        return (
+            sampling
+            if sampling in _KNOWN_SAMPLINGS
+            else _FULL_CHROMA
+        )
+
     def _encode_jpeg(
         self,
         image: Image.Image,
         quality: int,
+        subsampling: int,
     ) -> bytes:
         output = BytesIO()
 
@@ -186,6 +210,7 @@ class PdfImageOptimizer:
             output,
             format="JPEG",
             quality=quality,
+            subsampling=subsampling,
             optimize=True,
             progressive=True,
         )

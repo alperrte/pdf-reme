@@ -1,7 +1,8 @@
 """Sıkıştırma hattını veri setindeki belgelerde ölçer.
 
 Her koşu ayrı bir süreçte yapılır; böylece tepe bellek belge başına
-ölçülür ve takılan bir belge diğerlerini engellemez.
+ölçülür ve takılan bir belge diğerlerini engellemez. Seviyeler hazır
+profiller, bir özel ayar ve Dengeli ayarla hedef boyut aramasıdır.
 """
 
 import argparse
@@ -22,8 +23,20 @@ if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
 ENGINE = "pipeline"
-LEVELS = ("light", "balanced", "strong")
-RUN_TIMEOUT_SECONDS = 300
+PROFILE_LEVELS = ("light", "balanced", "strong", "custom")
+# Hedef boyutun kaynak boyuta oranı; None hiçbir belgede erişilemez.
+TARGET_LEVELS = {
+    "target75": 0.75,
+    "target50": 0.5,
+    "target_unreachable": None,
+}
+LEVELS = (*PROFILE_LEVELS, *TARGET_LEVELS)
+UNREACHABLE_TARGET_BYTES = 1024
+CUSTOM_MIN_DPI = 72
+CUSTOM_MAX_DPI = 110
+CUSTOM_QUALITY = 60
+SAMPLE_IMAGES = 5
+RUN_TIMEOUT_SECONDS = 600
 DEFAULT_WORKERS = 4
 BYTES_PER_MB = 1024 * 1024
 
@@ -75,23 +88,52 @@ def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def level_options(level: str, original_size: int, allow_raster: bool):
+    from pdf_reme.application.compression.options import (
+        CompressionProfile,
+        PdfCompressionOptions,
+    )
+    from pdf_reme.application.compression.presets import get_preset_options
+
+    target = None
+
+    if level == "custom":
+        options = PdfCompressionOptions(
+            CompressionProfile.CUSTOM,
+            CUSTOM_MIN_DPI,
+            CUSTOM_MAX_DPI,
+            CUSTOM_QUALITY,
+        )
+    elif level in TARGET_LEVELS:
+        options = get_preset_options(CompressionProfile.BALANCED)
+        ratio = TARGET_LEVELS[level]
+        target = (
+            UNREACHABLE_TARGET_BYTES
+            if ratio is None
+            else round(original_size * ratio)
+        )
+    else:
+        options = get_preset_options(CompressionProfile(level))
+
+    return replace(
+        options,
+        target_size_bytes=target,
+        allow_raster_fallback=allow_raster,
+    )
+
+
 def compress(
     source: Path,
     output: Path,
     level: str,
     allow_raster: bool,
 ) -> dict:
-    from pdf_reme.application.compression.options import CompressionProfile
-    from pdf_reme.application.compression.presets import get_preset_options
     from pdf_reme.infrastructure.pdf.pdf_compression_pipeline import (
         PdfCompressionPipeline,
     )
 
     pipeline = PdfCompressionPipeline()
-    options = replace(
-        get_preset_options(CompressionProfile(level)),
-        allow_raster_fallback=allow_raster,
-    )
+    options = level_options(level, source.stat().st_size, allow_raster)
     started = time.perf_counter()
     outcome = pipeline.compress(source, output, options)
     record = {
@@ -108,36 +150,101 @@ def compress(
         "seconds": round(time.perf_counter() - started, 2),
         "peak_mb": peak_memory_mb(),
     }
-    # Tahmin, süre ve bellek ölçüldükten sonra hesaplanır.
-    estimate = pipeline.forecast(pipeline.analyze(source), options).estimate
-    record["estimated_min_bytes"] = estimate.estimated_min_size_bytes
-    record["estimated_max_bytes"] = estimate.estimated_max_size_bytes
+
+    if options.target_size_bytes is None:
+        # Tahmin, süre ve bellek ölçüldükten sonra hesaplanır.
+        estimate = pipeline.forecast(
+            pipeline.analyze(source),
+            options,
+        ).estimate
+        record["estimated_min_bytes"] = estimate.estimated_min_size_bytes
+        record["estimated_max_bytes"] = estimate.estimated_max_size_bytes
+    else:
+        record["target_bytes"] = options.target_size_bytes
+        record["target_reached"] = outcome.target_reached
+        record["floor_reached"] = outcome.floor_reached
 
     return record
 
 
-def run_single(source: Path, level: str, allow_raster: bool) -> dict:
+def run_single(
+    source: Path,
+    level: str,
+    allow_raster: bool,
+    quality: bool,
+    samples: Path | None,
+) -> dict:
     record = {
         "document": source.stem,
         "engine": ENGINE,
         "level": level,
+        "allow_raster": allow_raster,
     }
     hash_before = sha256(source)
 
     with tempfile.TemporaryDirectory() as directory:
-        output = Path(directory) / "output.pdf"
+        output = Path(directory) / "output" / "output.pdf"
+        # Hattın geçici klasörleri burada açılır; koşu sonunda boş kalmalı.
+        temp = Path(directory) / "temp"
+        temp.mkdir()
+        previous, tempfile.tempdir = tempfile.tempdir, str(temp)
 
         try:
             record.update(compress(source, output, level, allow_raster))
             record["status"] = "ok"
+            record["temp_leftovers"] = len(list(temp.iterdir())) + sum(
+                path != output for path in output.parent.iterdir()
+            )
+
+            if quality and not record["used_original"]:
+                record.update(
+                    measure_quality(
+                        source,
+                        output,
+                        record,
+                        samples,
+                    )
+                )
         except Exception as error:  # noqa: BLE001 - her hata ölçüm sonucudur
             record["status"] = f"error:{type(error).__name__}"
+        finally:
+            tempfile.tempdir = previous
 
     record["source_intact"] = sha256(source) == hash_before
     return record
 
 
-def run_in_subprocess(source: Path, level: str, allow_raster: bool) -> dict:
+def measure_quality(
+    source: Path,
+    output: Path,
+    record: dict,
+    samples: Path | None,
+) -> dict:
+    from benchmark_quality import measure_images, measure_pages
+
+    from pdf_reme.application.compression.errors import CompressionError
+
+    result = {}
+
+    # Görüntüye çevrilmiş çıktıda görsel eşleşmesi yoktur.
+    if not record["rasterized"]:
+        sample = (
+            None
+            if samples is None
+            else samples / f"{source.stem}--{record['level']}.png"
+        )
+        result["images"] = measure_images(source, output, sample)
+
+    try:
+        result["pages"] = measure_pages(source, output)
+    except CompressionError as error:
+        # Çizilemeyecek kadar büyük sayfa da bir sonuçtur.
+        result["pages"] = {"error": type(error).__name__}
+
+    return result
+
+
+def run_in_subprocess(source: Path, level: str, arguments) -> dict:
     command = [
         sys.executable,
         "-X",
@@ -149,8 +256,14 @@ def run_in_subprocess(source: Path, level: str, allow_raster: bool) -> dict:
         "--single",
     ]
 
-    if allow_raster:
+    if arguments.allow_raster:
         command.append("--allow-raster")
+
+    if arguments.quality:
+        command.append("--quality")
+
+    if arguments.samples is not None:
+        command += ["--samples", str(arguments.samples)]
 
     try:
         completed = subprocess.run(
@@ -172,6 +285,49 @@ def run_in_subprocess(source: Path, level: str, allow_raster: bool) -> dict:
         "level": level,
         "status": status,
     }
+
+
+def worst_images(records: list[dict], count: int) -> list[dict]:
+    """95. yüzdeliği en yüksek görseller; her görsel bir kez."""
+    rows = sorted(
+        (
+            {"document": record["document"], "level": record["level"], **row}
+            for record in records
+            for row in record.get("images", {}).get("worst", ())
+        ),
+        key=lambda row: row["p95_delta_e"],
+        reverse=True,
+    )
+    unique = {}
+
+    for row in rows:
+        unique.setdefault((row["document"], row["page"], row["name"]), row)
+
+    return list(unique.values())[:count]
+
+
+def keep_worst_samples(records: list[dict], samples: Path) -> None:
+    """Her koşunun örneğinden yalnızca en kötü birkaçı bırakılır."""
+    chosen = {}
+
+    for row in worst_images(records, len(records) * 10):
+        path = samples / f"{row['document']}--{row['level']}.png"
+
+        # Koşunun örneği, o koşunun en kötü görselidir.
+        if path.exists() and path not in chosen:
+            chosen[path] = row
+
+        if len(chosen) == SAMPLE_IMAGES:
+            break
+
+    for record in records:
+        path = samples / f"{record['document']}--{record['level']}.png"
+
+        if path.exists() and path not in chosen:
+            path.unlink()
+
+    for number, (path, row) in enumerate(chosen.items(), start=1):
+        path.replace(samples / f"worst-{number}--{path.name}")
 
 
 def print_estimate_accuracy(rows: list[dict]) -> None:
@@ -216,6 +372,13 @@ def print_summary(records: list[dict]) -> None:
         )
         print_estimate_accuracy(rows)
 
+        if level in TARGET_LEVELS:
+            print(
+                f"{'':9} hedefte="
+                f"{sum(bool(row['target_reached']) for row in rows)}"
+                f"/{len(rows)}"
+            )
+
     failures = [row for row in records if row["status"] != "ok"]
 
     for row in failures:
@@ -227,6 +390,15 @@ def print_summary(records: list[dict]) -> None:
         if not row.get("source_intact", True)
     ]
     print(f"Kaynağı değişen belge: {damaged or 'yok'}")
+    leftovers = sum(row.get("temp_leftovers", 0) for row in records)
+    print(f"Geçici dosya artığı: {leftovers}")
+
+    for row in worst_images(records, 10):
+        print(
+            f"görsel {row['document']} {row['level']} s.{row['page']} "
+            f"{row['name']} ΔE ort={row['mean_delta_e']} "
+            f"p95={row['p95_delta_e']}"
+        )
 
 
 def main() -> None:
@@ -246,6 +418,16 @@ def main() -> None:
         default=LEVELS,
     )
     parser.add_argument("--json", type=Path, help="Sonuç dosyası")
+    parser.add_argument(
+        "--quality",
+        action="store_true",
+        help="Görsel ve sayfa renk farkını da ölç",
+    )
+    parser.add_argument(
+        "--samples",
+        type=Path,
+        help="En kötü görsellerin yan yana PNG klasörü (--quality ile)",
+    )
     parser.add_argument("--workers", type=int, default=DEFAULT_WORKERS)
     parser.add_argument(
         "--single",
@@ -261,13 +443,18 @@ def main() -> None:
                     arguments.source,
                     arguments.levels[0],
                     arguments.allow_raster,
+                    arguments.quality,
+                    arguments.samples,
                 )
             )
         )
         return
 
+    if arguments.samples is not None:
+        arguments.samples.mkdir(parents=True, exist_ok=True)
+
     jobs = [
-        (source, level, arguments.allow_raster)
+        (source, level, arguments)
         for source in sorted(arguments.source.glob("*.pdf"))
         for level in arguments.levels
     ]
@@ -276,6 +463,9 @@ def main() -> None:
         records = list(
             executor.map(lambda job: run_in_subprocess(*job), jobs)
         )
+
+    if arguments.samples is not None:
+        keep_worst_samples(records, arguments.samples)
 
     if arguments.json is not None:
         arguments.json.parent.mkdir(parents=True, exist_ok=True)

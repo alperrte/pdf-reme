@@ -66,6 +66,7 @@ from pdf_reme.infrastructure.pdf.pdf_source import (
     open_compressible_source,
     source_rejected,
 )
+from pdf_reme.infrastructure.pdf.pdf_stream_optimizer import FlateCache
 from pdf_reme.infrastructure.pdf.pdf_structure_compression_engine import (
     PdfStructureCompressionEngine,
 )
@@ -320,6 +321,8 @@ class PdfCompressionPipeline:
             or options.allow_raster_fallback
         )
         results: dict[Path, StructureCompressionResult] = {}
+        # Kayıpsız akış sonuçları denemeler arasında yeniden kullanılır.
+        flate_cache: FlateCache = {}
         numbers = itertools.count(1)
 
         def attempt(
@@ -339,6 +342,7 @@ class PdfCompressionPipeline:
                     number,
                     may_retry,
                 ),
+                flate_cache,
             )
 
             if result is None:
@@ -511,6 +515,7 @@ class PdfCompressionPipeline:
         options: PdfCompressionOptions,
         token: CancellationToken,
         progress: StepCallback,
+        flate_cache: FlateCache,
     ) -> StructureCompressionResult | None:
         """Aday doğrulamadan geçmezse None döner."""
         try:
@@ -520,6 +525,7 @@ class PdfCompressionPipeline:
                 self._planner.create_plan(analysis, options),
                 token,
                 progress,
+                flate_cache,
             )
         except pikepdf.PdfError as error:
             raise source_rejected(

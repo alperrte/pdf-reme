@@ -13,6 +13,7 @@ class CompressionErrorReason(str, Enum):
     SOURCE_ENCRYPTED = "source_encrypted"
     SOURCE_SIGNED = "source_signed"
     SOURCE_CHANGED = "source_changed"
+    SOURCE_TOO_LARGE = "source_too_large"
 
 
 class CompressionError(RuntimeError):

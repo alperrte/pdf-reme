@@ -120,7 +120,7 @@ def _inspect(
     ):
         return _unsupported(UnsupportedImageReason.BITS_PER_COMPONENT)
 
-    if _single_item(raw_image.get("/Filter")) != Name.DCTDecode:
+    if single_item(raw_image.get("/Filter")) != Name.DCTDecode:
         return _unsupported(UnsupportedImageReason.FILTER)
 
     components = _color_component_count(
@@ -260,7 +260,7 @@ def _is_default_decode_parms(
     value,
     components: int,
 ) -> bool:
-    parameters = _single_item(value)
+    parameters = single_item(value)
 
     if parameters is None:
         return True
@@ -279,7 +279,7 @@ def _is_default_decode_parms(
     )
 
 
-def _single_item(value):
+def single_item(value):
     """Tek elemanlı diziyi elemanına indirger."""
     if (
         isinstance(value, pikepdf.Array)

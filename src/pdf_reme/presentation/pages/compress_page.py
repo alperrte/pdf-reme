@@ -50,7 +50,12 @@ _TARGET_INPUT_WIDTH = 180
 _FILE_NAME_WIDTH = 600
 _NUMBER_INPUT_MAX = 999
 # Analizi bu nedenlerle reddedilen dosya sıkıştırılamaz.
-_BLOCKING_REASONS = ("encrypted", "signed", "corrupt_pdf")
+_BLOCKING_REASONS = (
+    "encrypted",
+    "signed",
+    "corrupt_pdf",
+    "source_too_large",
+)
 _SHUTDOWN_WAIT_MS = 5_000
 _SCROLLBAR_GAP = 12
 

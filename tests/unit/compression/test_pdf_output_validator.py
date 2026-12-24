@@ -1,3 +1,4 @@
+import zlib
 from decimal import Decimal
 from io import BytesIO
 
@@ -687,3 +688,108 @@ def test_rejected_output_is_not_published(
         _compress(source, tmp_path / "output.pdf")
 
     assert list(tmp_path.iterdir()) == [source]
+
+
+FLATE_WIDTH, FLATE_HEIGHT = 120, 80
+FLATE_PIXELS = bytes(
+    (x + y * 2 + channel * 40) % 256
+    for y in range(FLATE_HEIGHT)
+    for x in range(FLATE_WIDTH)
+    for channel in range(3)
+)
+
+
+@pytest.fixture
+def flate_pair(tmp_path):
+    """Kayıpsız görsel içeren kaynak ve motorun predictor'lı çıktısı."""
+    pdf = Pdf.new()
+    image = Stream(pdf, b"")
+    image.write(
+        zlib.compress(FLATE_PIXELS, 1),
+        filter=Name.FlateDecode,
+    )
+    image.Type = Name.XObject
+    image.Subtype = Name.Image
+    image.Width, image.Height = FLATE_WIDTH, FLATE_HEIGHT
+    image.ColorSpace = Name.DeviceRGB
+    image.BitsPerComponent = 8
+    pdf.add_blank_page()
+    pdf.pages[0].obj.Resources = Dictionary(XObject=Dictionary(Im1=image))
+    source = tmp_path / "flate-source.pdf"
+    _save_plain(pdf, source)
+    output = tmp_path / "flate-output.pdf"
+    _compress(source, output)
+
+    return source, output
+
+
+def test_recompressed_predictor_image_is_accepted(flate_pair):
+    source, output = flate_pair
+
+    with pikepdf.open(output) as pdf:
+        image = pdf.pages[0].Resources.XObject.Im1
+        assert image.DecodeParms.Predictor == 15
+        assert image.read_bytes() == FLATE_PIXELS
+
+    _validate(source, output)
+
+
+def _rewrite(change_raw=None, **parameters):
+    """Görselin ham baytlarını veya predictor tanımını bozar."""
+
+    def damage(pdf):
+        image = pdf.pages[0].Resources.XObject.Im1
+        raw = image.read_raw_bytes()
+        decode_parms = Dictionary(dict(image.DecodeParms.items()))
+
+        for key, value in parameters.items():
+            decode_parms[Name("/" + key)] = value
+
+        image.write(
+            raw if change_raw is None else change_raw(raw),
+            filter=Name.FlateDecode,
+            decode_parms=decode_parms,
+        )
+
+    return damage
+
+
+def _drop_parameters(pdf):
+    del pdf.pages[0].Resources.XObject.Im1.DecodeParms
+
+
+def _corrupt_middle_byte(raw):
+    middle = len(raw) // 2
+
+    return raw[:middle] + bytes([raw[middle] ^ 0xFF]) + raw[middle + 1 :]
+
+
+def _other_pixels(raw):
+    data = bytearray(zlib.decompress(raw))
+    data[-1] ^= 1
+
+    return zlib.compress(bytes(data))
+
+
+BAD_FLATE = {
+    "missing_checksum": _rewrite(lambda raw: raw[:-4]),
+    "truncated": _rewrite(lambda raw: raw[: len(raw) // 2]),
+    "trailing_byte": _rewrite(lambda raw: raw + b"x"),
+    "corrupted_byte": _rewrite(_corrupt_middle_byte),
+    "one_bit_of_content": _rewrite(_other_pixels),
+    "extra_row": _rewrite(
+        lambda raw: zlib.compress(zlib.decompress(raw) + bytes(361)),
+    ),
+    "bomb": _rewrite(lambda raw: zlib.compress(bytes(4 * 1024 * 1024))),
+    "wrong_predictor": _rewrite(Predictor=2),
+    "wrong_columns": _rewrite(Columns=FLATE_WIDTH - 1),
+    "missing_parameters": _drop_parameters,
+}
+
+
+@pytest.mark.parametrize("case", BAD_FLATE)
+def test_damaged_recompressed_image_is_rejected(flate_pair, tmp_path, case):
+    source, output = flate_pair
+    candidate = _resave(output, tmp_path / "damaged.pdf", BAD_FLATE[case])
+
+    _assert_rejected(source, candidate, "görsel|doğrulanamadı")
