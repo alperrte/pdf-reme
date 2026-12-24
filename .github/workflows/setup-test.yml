@@ -52,6 +52,11 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q packaging\windows\PDF-REME.iss
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $foreign = Get-ChildItem dist\PDF-REME -Recurse -File | Where-Object Name -match '^(ucrtbase|api-ms-win-.*)\.dll$'
+          if ($foreign) { throw "Yabancı DLL: $($foreign.Name -join ', ')" }
+          $crypto = Get-ChildItem dist\PDF-REME -Recurse -File | Where-Object Name -match '^lib(crypto|ssl)'
+          $crypto | ForEach-Object { Write-Host "$($_.FullName) $($_.VersionInfo.FileVersion)" }
+          foreach ($d in 'dist\PDF-REME', 'dist\PDF-REME-v1.1.0-Portable\runtime\libreoffice') { Write-Host "$d $([math]::Round((Get-ChildItem $d -Recurse -File | Measure-Object Length -Sum).Sum / 1MB)) MB" }
           Get-ChildItem dist\installers, dist\*.zip | Select-Object Name, Length
       - name: Yardımcı komutlar
         run: |
