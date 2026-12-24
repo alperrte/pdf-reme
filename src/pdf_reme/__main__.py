@@ -7,9 +7,9 @@ from PySide6.QtWidgets import QApplication
 
 from pdf_reme.infrastructure.database.init_db import init_database
 from pdf_reme.presentation.theme import get_theme_manager
+from pdf_reme.presentation.widgets.task_runner import wait_for_abandoned_tasks
 from pdf_reme.presentation.windows.main_window import MainWindow
 from pdf_reme.presentation.windows.splash_screen import SplashScreen
-
 
 BASE_DIR = Path(__file__).resolve().parent
 
@@ -199,7 +199,11 @@ def main() -> int:
 
     splash.show()
 
-    return app.exec()
+    exit_code = app.exec()
+    # Kapanışta durmayan iş, yarım dosya bırakmadan bitsin.
+    wait_for_abandoned_tasks()
+
+    return exit_code
 
 
 if __name__ == "__main__":

@@ -1,13 +1,13 @@
 from dataclasses import dataclass
 
 import qtawesome as qta
-
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (
     QDialog,
     QFrame,
     QGraphicsDropShadowEffect,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -19,10 +19,11 @@ from PySide6.QtWidgets import (
 from pdf_reme.presentation.i18n import get_language_manager
 from pdf_reme.presentation.theme import get_theme_manager
 
-
 _SHADOW_MARGIN = 26
 _DIALOG_WIDTH = 440
 _ITEMS_MAX_HEIGHT = 230
+# Liste satırında ada kalan genişlik; daha uzun ad ortadan kısaltılır.
+_ITEM_NAME_WIDTH = 300
 
 # Ana pencerenin üzerini örten yarı saydam arka plan; kartın dışına
 # tıklamak pencereyi kapatır. (Tam saydam pikseller Windows'ta tıklamayı
@@ -62,6 +63,7 @@ class AppDialog(QDialog):
         items: list[DialogItem] | None = None,
         extra_actions: list[tuple[str, str]] | None = None,
         confirm_action: str | None = None,
+        details: list[tuple[str, str]] | None = None,
     ) -> None:
         super().__init__(parent)
 
@@ -144,6 +146,10 @@ class AppDialog(QDialog):
         layout.addSpacing(8)
         layout.addWidget(body_label)
 
+        if details:
+            layout.addSpacing(16)
+            layout.addLayout(self._build_details(details))
+
         if items:
             layout.addSpacing(16)
             layout.addWidget(self._build_items(items))
@@ -206,6 +212,32 @@ class AppDialog(QDialog):
     def chosen_action(self) -> str | None:
         return self._chosen_action
 
+    def _build_details(
+        self,
+        details: list[tuple[str, str]],
+    ) -> QGridLayout:
+        """Etiket solda, değer sağda; uzun değer alt satıra sarar."""
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(16)
+        grid.setVerticalSpacing(6)
+        grid.setColumnStretch(1, 1)
+
+        for row, (label, value) in enumerate(details):
+            label_widget = QLabel(label)
+            label_widget.setObjectName("appDialogBody")
+
+            value_widget = QLabel(value)
+            value_widget.setObjectName("appDialogItemName")
+            value_widget.setWordWrap(True)
+            value_widget.setAlignment(
+                Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+            )
+
+            grid.addWidget(label_widget, row, 0, Qt.AlignmentFlag.AlignTop)
+            grid.addWidget(value_widget, row, 1)
+
+        return grid
+
     def _build_items(
         self,
         items: list[DialogItem],
@@ -261,8 +293,15 @@ class AppDialog(QDialog):
         text_column.setContentsMargins(0, 0, 0, 0)
         text_column.setSpacing(1)
 
-        name_label = QLabel(item.name)
+        name_label = QLabel()
         name_label.setObjectName("appDialogItemName")
+        name_label.ensurePolished()
+        name_label.setText(
+            name_label.fontMetrics().elidedText(
+                item.name, Qt.TextElideMode.ElideMiddle, _ITEM_NAME_WIDTH
+            )
+        )
+        name_label.setToolTip(item.name)
 
         text_column.addStretch(1)
         text_column.addWidget(name_label)
@@ -396,6 +435,7 @@ class AppDialog(QDialog):
         icon_name: str | None = None,
         items: list[DialogItem] | None = None,
         confirm_action: str | None = None,
+        details: list[tuple[str, str]] | None = None,
     ) -> str | None:
         """Ek eylem düğmeli sonuç penceresi.
 
@@ -414,6 +454,7 @@ class AppDialog(QDialog):
             items=items,
             extra_actions=extra_actions,
             confirm_action=confirm_action,
+            details=details,
         )
 
         dialog.exec()

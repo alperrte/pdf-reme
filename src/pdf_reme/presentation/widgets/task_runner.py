@@ -48,6 +48,16 @@ class _TaskThread(QThread):
         self.succeeded.emit(result)
 
 
+# Kapanışta süresinde durmayan işler. Çalışan bir QThread yok edilirse
+# süreç çöker; bu yüzden sahipsiz bırakılıp çıkışta beklenirler.
+_abandoned: list[QThread] = []
+
+
+def wait_for_abandoned_tasks() -> None:
+    while _abandoned:
+        _abandoned.pop().wait()
+
+
 class TaskRunner(QObject):
     """Uzun süren backend çağrısını arayüzü dondurmadan arka planda çalıştırır.
 
@@ -112,6 +122,18 @@ class TaskRunner(QObject):
     def wait(self, timeout_ms: int = 60_000) -> None:
         if self._thread is not None:
             self._thread.wait(timeout_ms)
+
+    def stop(self, timeout_ms: int) -> None:
+        """Kapanış: işi iptal eder ve en çok `timeout_ms` bekler."""
+        self.cancel()
+        thread = self._thread
+
+        if thread is None or thread.wait(timeout_ms):
+            return
+
+        thread.finished.disconnect(self._on_finished)
+        thread.setParent(None)
+        _abandoned.append(thread)
 
     def _on_succeeded(self, result: object) -> None:
         self._outcome = (True, result)

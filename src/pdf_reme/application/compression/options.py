@@ -1,6 +1,11 @@
 from dataclasses import dataclass
 from enum import Enum
 
+MIN_DPI = 36
+MAX_DPI = 600
+MIN_QUALITY = 10
+MAX_QUALITY = 100
+
 
 class CompressionProfile(str, Enum):
     LIGHT = "light"
@@ -19,12 +24,12 @@ class PdfCompressionOptions:
     allow_raster_fallback: bool = False
 
     def __post_init__(self) -> None:
-        if not 36 <= self.min_dpi <= 600:
+        if not MIN_DPI <= self.min_dpi <= MAX_DPI:
             raise ValueError(
                 "Minimum DPI 36 ile 600 arasında olmalıdır."
             )
 
-        if not 36 <= self.max_dpi <= 600:
+        if not MIN_DPI <= self.max_dpi <= MAX_DPI:
             raise ValueError(
                 "Maximum DPI 36 ile 600 arasında olmalıdır."
             )
@@ -34,7 +39,7 @@ class PdfCompressionOptions:
                 "Minimum DPI, maximum DPI değerinden büyük olamaz."
             )
 
-        if not 10 <= self.image_quality <= 100:
+        if not MIN_QUALITY <= self.image_quality <= MAX_QUALITY:
             raise ValueError(
                 "Görsel kalitesi 10 ile 100 arasında olmalıdır."
             )

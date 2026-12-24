@@ -317,6 +317,9 @@ class PdfToolPage(QWidget):
         widget.style().unpolish(widget)
         widget.style().polish(widget)
 
+    def _format_size(self, size_bytes: int) -> str:
+        return format_file_size(size_bytes)
+
     def _info_text(self, path: str) -> str:
         """Satır ayrıntısı: '12 sayfa · 1.2 MB' ya da 'Şifreli · 1.2 MB'."""
         tr = self._language_manager.tr
@@ -325,7 +328,7 @@ class PdfToolPage(QWidget):
         if info is None:
             return ""
 
-        size = format_file_size(info.size)
+        size = self._format_size(info.size)
 
         if info.encrypted:
             return f"{tr('tool.encrypted_label')}  •  {size}"
@@ -689,7 +692,11 @@ class PdfToolPage(QWidget):
         ):
             return False
 
-        self._busy_overlay.show_busy(busy_text, with_progress=with_progress)
+        self._busy_overlay.show_busy(
+            busy_text,
+            with_progress=with_progress,
+            on_cancel=self._runner.cancel if cancellable else None,
+        )
         self._refresh()
 
         return True
@@ -741,6 +748,7 @@ class PdfToolPage(QWidget):
         variant: str = "success",
         icon_name: str = "fa5s.check",
         view_on_confirm: bool = False,
+        details: list[tuple[str, str]] | None = None,
     ) -> None:
         tr = self._language_manager.tr
 
@@ -753,7 +761,9 @@ class PdfToolPage(QWidget):
                 DialogItem(
                     name=document.display_name,
                     detail=format_document_meta(
-                        document, date=document.created_at
+                        document,
+                        date=document.created_at,
+                        format_size=self._format_size,
                     ),
                     icon_name=item_icon,
                     accent=accent,
@@ -773,6 +783,7 @@ class PdfToolPage(QWidget):
             icon_name=icon_name,
             items=items,
             confirm_action="view" if view_on_confirm else None,
+            details=details,
         )
 
         if action == "view":
