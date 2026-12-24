@@ -8,6 +8,10 @@ class CompressionErrorReason(str, Enum):
     PERMISSION_DENIED = "permission_denied"
     HARD_LINK_UNSUPPORTED = "hard_link_unsupported"
     OUTPUT_WRITE_FAILED = "output_write_failed"
+    SOURCE_CORRUPT = "source_corrupt"
+    SOURCE_ENCRYPTED = "source_encrypted"
+    SOURCE_SIGNED = "source_signed"
+    SOURCE_CHANGED = "source_changed"
 
 
 class CompressionError(RuntimeError):
@@ -18,3 +22,7 @@ class CompressionError(RuntimeError):
     ) -> None:
         super().__init__(message)
         self.reason = reason
+
+
+class SourceRejectedError(CompressionError, ValueError):
+    """Kaynak PDF sıkıştırılamaz; çağıranlar ValueError da bekler."""

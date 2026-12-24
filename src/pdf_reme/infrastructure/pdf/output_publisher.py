@@ -91,13 +91,20 @@ class OutputPublisher:
         self._sleep = sleep
         self._clock = clock
 
+    def ensure_absent(
+        self,
+        output: Path,
+    ) -> None:
+        """Hedef (kırık bağ dahil) varsa FileExistsError yükseltir."""
+        if os.path.lexists(output):
+            raise self._output_exists(output)
+
     def publish(
         self,
         candidate: Path,
         output: Path,
     ) -> None:
-        if os.path.lexists(output):
-            raise self._output_exists(output)
+        self.ensure_absent(output)
 
         directory = output.parent.absolute()
 

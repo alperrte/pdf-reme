@@ -28,6 +28,10 @@ from pdf_reme.infrastructure.pdf.pdf_image_support import (
 from pdf_reme.infrastructure.pdf.pdf_output_validator import (
     PdfOutputValidator,
 )
+from pdf_reme.infrastructure.pdf.pdf_source import (
+    check_source_file,
+    open_compressible_source,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -40,14 +44,6 @@ class _ImageOutcome(Enum):
 
 
 class PdfStructureCompressionEngine:
-    _ENCRYPTED_MESSAGE = (
-        "Şifreli PDF sıkıştırılamaz."
-    )
-    _SIGNED_MESSAGE = (
-        "Dijital imzalı PDF sıkıştırılamaz; "
-        "değişiklik imzayı geçersiz kılar."
-    )
-
     # PDF adları UTF-8 olmayabilir (UnicodeDecodeError ⊂ ValueError).
     _IMAGE_LISTING_ERRORS = (
         pikepdf.PdfError,
@@ -87,9 +83,7 @@ class PdfStructureCompressionEngine:
         )
 
         try:
-            with self._open_source(source) as pdf:
-                self._reject_protected(pdf)
-
+            with open_compressible_source(source) as pdf:
                 outcomes, changed_ids = self._optimize_images(
                     pdf,
                     plan,
@@ -144,71 +138,6 @@ class PdfStructureCompressionEngine:
                 outcomes[_ImageOutcome.UNSUPPORTED]
             ),
         )
-
-    def _open_source(
-        self,
-        source: Path,
-    ) -> pikepdf.Pdf:
-        try:
-            return pikepdf.open(source)
-        except pikepdf.PasswordError as error:
-            raise ValueError(
-                self._ENCRYPTED_MESSAGE
-            ) from error
-
-    def _reject_protected(
-        self,
-        pdf: pikepdf.Pdf,
-    ) -> None:
-        if pdf.is_encrypted:
-            raise ValueError(
-                self._ENCRYPTED_MESSAGE
-            )
-
-        if any(
-            self._contains_signature(item)
-            for item in pdf.objects
-        ):
-            raise ValueError(
-                self._SIGNED_MESSAGE
-            )
-
-    def _contains_signature(
-        self,
-        value,
-    ) -> bool:
-        """Nesnede veya içine gömülü (dolaylı olmayan)
-        sözlüklerde imza sözlüğü arar."""
-        # Özyineleme, derin iç içe nesnelerde sınırı aşar.
-        pending = [value]
-
-        while pending:
-            value = pending.pop()
-
-            if isinstance(value, pikepdf.Array):
-                children = value
-            elif isinstance(
-                value,
-                (pikepdf.Dictionary, pikepdf.Stream),
-            ):
-                if (
-                    "/ByteRange" in value
-                    and "/Contents" in value
-                ):
-                    return True
-
-                children = value.values()
-            else:
-                continue
-
-            pending.extend(
-                child
-                for child in children
-                if isinstance(child, pikepdf.Object)
-                and not child.is_indirect
-            )
-
-        return False
 
     def _optimize_images(
         self,
@@ -407,20 +336,7 @@ class PdfStructureCompressionEngine:
         source: Path,
         candidate: Path,
     ) -> None:
-        if not source.exists():
-            raise FileNotFoundError(
-                f"PDF bulunamadı: {source}"
-            )
-
-        if not source.is_file():
-            raise ValueError(
-                "Kaynak bir dosya olmalıdır."
-            )
-
-        if source.suffix.lower() != ".pdf":
-            raise ValueError(
-                "Kaynak dosya PDF olmalıdır."
-            )
+        check_source_file(source)
 
         if candidate.suffix.lower() != ".pdf":
             raise ValueError(
