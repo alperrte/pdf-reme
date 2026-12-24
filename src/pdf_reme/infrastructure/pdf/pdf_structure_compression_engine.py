@@ -1,6 +1,4 @@
 import logging
-import os
-import tempfile
 from collections import Counter
 from enum import Enum
 from pathlib import Path
@@ -42,7 +40,6 @@ class _ImageOutcome(Enum):
 
 
 class PdfStructureCompressionEngine:
-    _TEMP_PREFIX = ".pdf-reme-"
     _ENCRYPTED_MESSAGE = (
         "Şifreli PDF sıkıştırılamaz."
     )
@@ -76,18 +73,18 @@ class PdfStructureCompressionEngine:
     def apply(
         self,
         source_path: str | Path,
-        output_path: str | Path,
+        candidate_path: str | Path,
         plan: PdfCompressionPlan,
     ) -> StructureCompressionResult:
+        """Doğrulanmış adayı henüz var olmayan candidate_path'e
+        yazar; hata olursa adayı siler. Yayınlamaz."""
         source = Path(source_path)
-        output = Path(output_path)
+        candidate = Path(candidate_path)
 
         self._validate_paths(
             source,
-            output,
+            candidate,
         )
-
-        temp_path = None
 
         try:
             with self._open_source(source) as pdf:
@@ -98,17 +95,13 @@ class PdfStructureCompressionEngine:
                     plan,
                 )
 
-                output.parent.mkdir(
+                candidate.parent.mkdir(
                     parents=True,
                     exist_ok=True,
                 )
 
-                temp_path = self._create_temp_path(
-                    output.parent
-                )
-
                 pdf.save(
-                    temp_path,
+                    candidate,
                     object_stream_mode=(
                         pikepdf.ObjectStreamMode.generate
                     ),
@@ -119,26 +112,20 @@ class PdfStructureCompressionEngine:
 
             self._validator.validate_structure(
                 source,
-                temp_path,
+                candidate,
                 changed_ids,
             )
-
-            self._publish(
-                temp_path,
-                output,
-            )
-
-        finally:
-            if temp_path is not None:
-                self._remove_temp(temp_path)
+        except BaseException:
+            self._remove_candidate(candidate)
+            raise
 
         return StructureCompressionResult(
-            output_path=output,
+            output_path=candidate,
             original_size_bytes=(
                 source.stat().st_size
             ),
             output_size_bytes=(
-                output.stat().st_size
+                candidate.stat().st_size
             ),
             planned_image_count=(
                 plan.image_count
@@ -379,42 +366,17 @@ class PdfStructureCompressionEngine:
 
         return _ImageOutcome.CHANGED
 
-    def _create_temp_path(
+    def _remove_candidate(
         self,
-        directory: Path,
-    ) -> Path:
-        descriptor, name = tempfile.mkstemp(
-            prefix=self._TEMP_PREFIX,
-            suffix=".pdf",
-            dir=directory,
-        )
-        os.close(descriptor)
-
-        return Path(name)
-
-    def _publish(
-        self,
-        temp_path: Path,
-        output: Path,
-    ) -> None:
-        # os.replace hedefi ezer. Windows'ta rename, POSIX'te
-        # link ise hedef bu arada oluştuysa hata verir.
-        if os.name == "nt":
-            os.rename(temp_path, output)
-        else:
-            os.link(temp_path, output)
-
-    def _remove_temp(
-        self,
-        temp_path: Path,
+        candidate: Path,
     ) -> None:
         try:
-            temp_path.unlink(missing_ok=True)
+            candidate.unlink(missing_ok=True)
         except OSError as error:
             # Asıl hatayı gölgelememek için yalnızca loglanır.
             logger.warning(
                 "Geçici dosya silinemedi: %s (%s)",
-                temp_path,
+                candidate,
                 type(error).__name__,
             )
 
@@ -443,7 +405,7 @@ class PdfStructureCompressionEngine:
     def _validate_paths(
         self,
         source: Path,
-        output: Path,
+        candidate: Path,
     ) -> None:
         if not source.exists():
             raise FileNotFoundError(
@@ -460,20 +422,20 @@ class PdfStructureCompressionEngine:
                 "Kaynak dosya PDF olmalıdır."
             )
 
-        if output.suffix.lower() != ".pdf":
+        if candidate.suffix.lower() != ".pdf":
             raise ValueError(
                 "Çıktı dosyası PDF olmalıdır."
             )
 
         if (
             source.resolve()
-            == output.resolve()
+            == candidate.resolve()
         ):
             raise ValueError(
                 "Kaynak PDF üzerine doğrudan yazılamaz."
             )
 
-        if output.exists():
+        if candidate.exists():
             raise FileExistsError(
-                f"Çıktı dosyası zaten var: {output}"
+                f"Çıktı dosyası zaten var: {candidate}"
             )

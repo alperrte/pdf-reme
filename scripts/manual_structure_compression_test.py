@@ -1,6 +1,7 @@
 import argparse
 import hashlib
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -26,6 +27,9 @@ from pdf_reme.application.compression.planner import (
 )
 from pdf_reme.application.compression.presets import (
     get_preset_options,
+)
+from pdf_reme.infrastructure.pdf.output_publisher import (
+    OutputPublisher,
 )
 from pdf_reme.infrastructure.pdf.pdf_analysis_service import (
     PdfAnalysisService,
@@ -151,11 +155,15 @@ def compress_and_report(
     print(f"Değiştirilecek görsel: {plan.changed_image_count}")
     print(f"Korunacak görsel: {plan.kept_image_count}")
 
-    result = PdfStructureCompressionEngine().apply(
-        source,
-        output,
-        plan,
-    )
+    with tempfile.TemporaryDirectory() as directory:
+        candidate = Path(directory) / "candidate.pdf"
+        result = PdfStructureCompressionEngine().apply(
+            source,
+            candidate,
+            plan,
+        )
+        OutputPublisher().publish(candidate, output)
+
     elapsed = time.perf_counter() - started
 
     gain = (

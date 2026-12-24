@@ -895,32 +895,6 @@ def test_existing_output_is_not_overwritten(tmp_path):
     assert output.read_bytes() == b"mevcut"
 
 
-def test_output_created_during_processing_is_not_overwritten(
-    tmp_path,
-    monkeypatch,
-):
-    source = _create_image_pdf(tmp_path / "source.pdf")
-    output = tmp_path / "output.pdf"
-    engine = PdfStructureCompressionEngine()
-    validate = engine._validator.validate_structure
-
-    def validate_then_create_target(*args):
-        validate(*args)
-        output.write_bytes(b"araya giren")
-
-    monkeypatch.setattr(
-        engine._validator,
-        "validate_structure",
-        validate_then_create_target,
-    )
-
-    with pytest.raises(FileExistsError):
-        engine.apply(source, output, _small_plan(source))
-
-    assert output.read_bytes() == b"araya giren"
-    assert sorted(tmp_path.iterdir()) == [output, source]
-
-
 def _fail(*args, **kwargs):
     raise OSError("yapay hata")
 
@@ -934,9 +908,8 @@ def _write_garbage(pdf, path, *args, **kwargs):
     [
         (pikepdf.Pdf, "save", _fail, OSError),
         (pikepdf.Pdf, "save", _write_garbage, RuntimeError),
-        (PdfStructureCompressionEngine, "_publish", _fail, OSError),
     ],
-    ids=["save", "verification", "publish"],
+    ids=["save", "verification"],
 )
 def test_failure_leaves_no_output_or_temporary_file(
     tmp_path,
@@ -966,13 +939,17 @@ def test_cleanup_failure_does_not_hide_original_error(
     plan = _small_plan(source)
     engine = PdfStructureCompressionEngine()
 
-    def fail_publish(*args):
+    def fail_validation(*args):
         raise RuntimeError("asıl hata")
 
     def fail_unlink(*args, **kwargs):
         raise PermissionError("kilitli")
 
-    monkeypatch.setattr(engine, "_publish", fail_publish)
+    monkeypatch.setattr(
+        engine._validator,
+        "validate_structure",
+        fail_validation,
+    )
     monkeypatch.setattr(type(tmp_path), "unlink", fail_unlink)
 
     with pytest.raises(RuntimeError, match="asıl hata"):
