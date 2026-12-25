@@ -14,6 +14,7 @@ from pdf_reme.application.enhancement.options import (
 from pdf_reme.infrastructure.pdf.enhancement.scan_analyzer import (
     MM_PER_INCH,
     ScanMeasurements,
+    channel_min,
 )
 
 _WHITE = 255
@@ -328,7 +329,7 @@ def _erase_specks(
     level: int,
     dots_per_mm: float,
 ) -> np.ndarray:
-    gray = pixels if pixels.ndim == 2 else pixels.min(axis=2)
+    gray = pixels if pixels.ndim == 2 else channel_min(pixels)
     ink = gray < 200
     specks = ink & ~_despeckle(ink, level, dots_per_mm)
 
