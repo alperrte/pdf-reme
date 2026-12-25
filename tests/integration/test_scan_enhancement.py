@@ -588,6 +588,405 @@ def test_low_quality_scan_does_not_grow(tmp_path):
 
 
 # ----------------------------------------------------------------------
+# Taramadan başka çizim de içeren sayfalar
+# ----------------------------------------------------------------------
+
+FULL = "q 612 0 0 792 0 0 cm /%s Do Q "
+WHITE_GROUND = "1 g 0 0 612 792 re f "
+
+
+def raw_image(pdf, pixels, **entries):
+    """Sıkıştırılmamış görsel; tek bileşenli dizi gri sayılır."""
+    return pdf.make_indirect(
+        pdf.make_stream(
+            pixels.tobytes(),
+            Type=Name.XObject,
+            Subtype=Name.Image,
+            Width=pixels.shape[1],
+            Height=pixels.shape[0],
+            ColorSpace=(
+                Name.DeviceGray if pixels.ndim == 2 else Name.DeviceRGB
+            ),
+            BitsPerComponent=8,
+            **entries,
+        )
+    )
+
+
+def stencil(pdf, pixels):
+    """Mürekkebi, sayfanın o anki rengiyle boyayan 1 bitlik maske."""
+    mask = bilevel_stream(pdf, pixels)
+    del mask.ColorSpace
+    mask.ImageMask = True
+
+    return mask
+
+
+def flat(color, height=100, width=100):
+    return np.full((height, width, 3), color, np.uint8)
+
+
+def layered(pdf, content, **images):
+    page = add_page(pdf)
+    page.obj.Resources.XObject = Dictionary(
+        {f"/{name}": image for name, image in images.items()}
+    )
+    page.obj.Contents = pdf.make_stream(content.encode())
+
+    return page
+
+
+def ink_box(pixels):
+    rows, columns = np.nonzero(pixels.max(axis=2) < 128)
+
+    return rows.min(), rows.max(), columns.min(), columns.max()
+
+
+def test_scan_on_a_white_ground_is_not_erased(tmp_path):
+    """Sayfanın tamamını kaplamayan tarama, beyaz zeminin altında kalmaz."""
+    source = tmp_path / "in.pdf"
+
+    with pikepdf.new() as pdf:
+        layered(
+            pdf,
+            WHITE_GROUND + "q 551 0 0 713 30 40 cm /Scan Do Q",
+            Scan=scan_stream(pdf, yellowed(text_page())),
+        )
+        pdf.save(source)
+
+    assert enhance(source).pages[0].treatment == PageTreatment.IMAGE
+
+    before, after = draw(source), draw(tmp_path / "out.pdf")
+    assert ink_box(after) == pytest.approx(ink_box(before), abs=2)
+    assert after.mean() > before.mean() + 20
+
+
+def test_picture_over_a_covered_part_of_the_scan_is_kept(tmp_path):
+    source = tmp_path / "in.pdf"
+
+    with pikepdf.new() as pdf:
+        layered(
+            pdf,
+            FULL % "Scan"
+            + "1 g 200 100 200 100 re f q 180 0 0 80 210 110 cm /Stamp Do Q",
+            Scan=scan_stream(pdf, text_page()),
+            Stamp=raw_image(pdf, flat((180, 0, 0))),
+        )
+        pdf.save(source)
+
+    enhance(source)
+
+    after = draw(tmp_path / "out.pdf")
+    center = after[round((792 - 150) * SCALE), round(300 * SCALE)]
+    assert np.abs(center.astype(int) - (180, 0, 0)).max() < 25
+
+
+def test_text_hidden_by_a_picture_is_not_revealed(tmp_path):
+    """Üstte bırakılacak metin, görselin altından öne çıkmaz."""
+    source = tmp_path / "in.pdf"
+
+    with pikepdf.new() as pdf:
+        scan = scan_stream(pdf, text_page())
+        layered(
+            pdf,
+            FULL % "Scan"
+            + "BT /F1 40 Tf 60 700 Td (GIZLI) Tj ET "
+            + "q 200 0 0 60 50 685 cm /Patch Do Q",
+            Scan=scan,
+            Patch=raw_image(pdf, flat((255, 255, 255))),
+        )
+        add_page(pdf, scan)
+        pdf.save(source)
+
+    assert enhance(source).pages[0].skip_reason == SkipReason.NO_SCAN
+    assert (draw(source) == draw(tmp_path / "out.pdf")).all()
+
+
+def test_line_over_a_detailed_scan_does_not_prevent_enhancement(tmp_path):
+    """Çizicinin görseli piksele oturtması içerik farkı sayılmaz."""
+    source = tmp_path / "in.pdf"
+    pixels = cv2.resize(text_page(), (2513, 3315))
+    pixels[::4] = 0
+
+    with pikepdf.new() as pdf:
+        page = layered(
+            pdf,
+            "q 603.12 0 0 795.6 0 0 cm /Scan Do Q 10 10 m 200 10 l S",
+            Scan=scan_stream(pdf, pixels),
+        )
+        page.obj.MediaBox = Array([0, 0, 595.62, 789.66])
+        pdf.save(source)
+
+    assert enhance(source, custom()).pages[0].treatment == PageTreatment.IMAGE
+
+
+def _watermarked(pdf):
+    mask = raw_image(pdf, np.full((100, 100), 25, np.uint8))
+
+    return FULL % "Image", raw_image(pdf, flat((255, 0, 0)), SMask=mask)
+
+
+def _clipped(pdf):
+    return (
+        "q 400 50 100 80 re W n 700 0 0 900 -50 -50 cm /Image Do Q",
+        raw_image(pdf, flat((0, 90, 0))),
+    )
+
+
+def _switched_off(pdf):
+    layer = pdf.make_indirect(Dictionary(Type=Name.OCG, Name="gizli"))
+    pdf.Root.OCProperties = Dictionary(
+        OCGs=Array([layer]), D=Dictionary(OFF=Array([layer]))
+    )
+
+    return FULL % "Image", raw_image(pdf, text_page(), OC=layer)
+
+
+@pytest.mark.parametrize(
+    "create", [_watermarked, _clipped, _switched_off]
+)
+def test_digital_page_with_a_picture_is_not_a_scan(tmp_path, create):
+    """Metni görünen sayfa, izin verilmeden görüntüye çevrilmez."""
+    source = tmp_path / "in.pdf"
+
+    with pikepdf.new() as pdf:
+        content, image = create(pdf)
+        text = "BT /F1 12 Tf 14 TL 72 740 Td %s ET " % (
+            "(dijital sayfadaki satir) ' " * 30
+        )
+        layered(pdf, text + content, Image=image)
+        pdf.save(source)
+
+    with pytest.raises(EnhancementError) as error:
+        enhance(source)
+
+    assert error.value.reason == EnhancementErrorReason.NOTHING_TO_ENHANCE
+
+
+@pytest.mark.parametrize("color", ["0.6 0.6 0.6", "1 0.85 0", "0.8 0 0"])
+def test_colored_stencil_is_not_turned_into_black(tmp_path, color):
+    source = tmp_path / "in.pdf"
+
+    with pikepdf.new() as pdf:
+        layered(
+            pdf,
+            f"{color} rg " + FULL % "Mask",
+            Mask=stencil(pdf, text_page()),
+        )
+        pdf.save(source)
+
+    enhance(source, custom())
+
+    side = MARK_SIDE / 2
+    row = round((PAGE[1] - MARK[1] - side) * SCALE)
+    column = round((MARK[0] + side) * SCALE)
+    shown = draw(tmp_path / "out.pdf")[row, column]
+    expected = [float(value) * 255 for value in color.split()]
+    assert np.abs(shown - expected).max() < 12
+
+
+@pytest.mark.parametrize("kind", ["SMask", "Mask"])
+def test_layered_scan_keeps_the_resolution_of_its_mask(tmp_path, kind):
+    """Metin, düşük çözünürlüklü renk katmanının maskesindedir."""
+    source = tmp_path / "in.pdf"
+    page = text_page()
+
+    with pikepdf.new() as pdf:
+        mask = (
+            raw_image(pdf, 255 - page[..., 0])
+            if kind == "SMask"
+            else stencil(pdf, page)
+        )
+        layered(
+            pdf,
+            FULL % "Paper" + FULL % "Ink",
+            Paper=raw_image(pdf, flat((250, 245, 230))),
+            Ink=raw_image(pdf, flat((0, 0, 0)), **{kind: mask}),
+        )
+        pdf.save(source)
+
+    enhance(source, custom())
+
+    with pikepdf.open(tmp_path / "out.pdf") as pdf:
+        assert int(scan_image(pdf).Width) == page.shape[1]
+
+
+def test_low_resolution_ground_does_not_blur_the_pictures(tmp_path):
+    source = tmp_path / "in.pdf"
+    page = text_page()
+
+    with pikepdf.new() as pdf:
+        halves = "q 612 0 0 396 0 %d cm /%s Do Q "
+        layered(
+            pdf,
+            FULL % "Paper" + halves % (396, "Top") + halves % (0, "Bottom"),
+            Paper=raw_image(pdf, flat((240, 240, 240), 26, 20)),
+            Top=scan_stream(pdf, page[:825]),
+            Bottom=scan_stream(pdf, page[825:]),
+        )
+        pdf.save(source)
+
+    enhance(source, custom())
+
+    difference = np.abs(
+        draw(source).astype(int) - draw(tmp_path / "out.pdf")
+    ).mean()
+    assert difference < 2
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        WHITE_GROUND + FULL % "Broken",
+        FULL % "Broken" + "q 100 0 0 50 40 700 cm /Logo Do Q",
+    ],
+    ids=["ground", "logo"],
+)
+def test_unreadable_scan_is_not_replaced_by_a_blank_page(tmp_path, content):
+    source = tmp_path / "in.pdf"
+
+    with pikepdf.new() as pdf:
+        broken = scan_stream(pdf, text_page())
+        broken.write(b"bozuk veri" * 30, filter=Name.JPXDecode)
+        layered(
+            pdf, content, Broken=broken, Logo=raw_image(pdf, flat((90,) * 3))
+        )
+        add_page(pdf, scan_stream(pdf, text_page()))
+        pdf.save(source)
+
+    assert [page.skip_reason for page in enhance(source).pages] == [
+        SkipReason.UNREADABLE,
+        None,
+    ]
+
+
+def test_exponential_forms_do_not_hang(tmp_path):
+    """Birbirini otuzar kez çağıran formlar sayfayı kilitlemez."""
+    source = tmp_path / "in.pdf"
+
+    with pikepdf.new() as pdf:
+        shape = {
+            "Type": Name.XObject,
+            "Subtype": Name.Form,
+            "BBox": [0, 0, 1, 1],
+        }
+        form = pdf.make_indirect(pdf.make_stream(b"q Q", **shape))
+
+        for _ in range(15):
+            form = pdf.make_indirect(
+                pdf.make_stream(
+                    b"/F Do " * 30,
+                    Resources=Dictionary(XObject=Dictionary(F=form)),
+                    **shape,
+                )
+            )
+
+        scan = scan_stream(pdf, text_page())
+        layered(pdf, FULL % "Scan" + "/Tower Do", Scan=scan, Tower=form)
+        add_page(pdf, scan)
+        pdf.save(source)
+
+    assert [page.skip_reason for page in enhance(source).pages] == [
+        SkipReason.UNREADABLE,
+        None,
+    ]
+
+
+def test_page_turned_into_an_image_keeps_its_gradient(tmp_path):
+    source = tmp_path / "in.pdf"
+
+    with pikepdf.new() as pdf:
+        page = layered(pdf, "/Pattern cs /P0 scn 50 50 500 600 re f")
+        page.obj.Resources.Pattern = Dictionary(
+            P0=Dictionary(
+                Type=Name.Pattern,
+                PatternType=2,
+                Shading=Dictionary(
+                    ShadingType=2,
+                    ColorSpace=Name.DeviceRGB,
+                    Coords=[0, 0, 612, 0],
+                    Function=Dictionary(
+                        FunctionType=2,
+                        Domain=[0, 1],
+                        C0=[1, 0, 0],
+                        C1=[0, 0, 1],
+                        N=1,
+                    ),
+                ),
+            )
+        )
+        pdf.save(source)
+
+    options = ScanEnhancementOptions(
+        profile=EnhancementProfile.CUSTOM,
+        adjustments=ImageAdjustments(),
+        allow_page_raster=True,
+    )
+    assert enhance(source, options).rasterized_count == 1
+
+    difference = np.abs(
+        draw(source).astype(int) - draw(tmp_path / "out.pdf")
+    ).mean()
+    assert difference < 3
+
+
+def test_shared_link_turns_once_on_every_page(tmp_path):
+    source = tmp_path / "in.pdf"
+    left, bottom = MARK
+
+    with pikepdf.new() as pdf:
+        link = pdf.make_indirect(
+            Dictionary(
+                Type=Name.Annot,
+                Subtype=Name.Link,
+                Rect=[left, bottom, left + MARK_SIDE, bottom + MARK_SIDE],
+            )
+        )
+        scan = scan_stream(pdf, text_page())
+
+        for _ in range(3):
+            add_page(pdf, scan).obj.Annots = Array([link])
+
+        pdf.save(source)
+
+    enhance(
+        source,
+        ScanEnhancementOptions(
+            deskew=DeskewMode.MANUAL, angle=4, pages=(1, 2)
+        ),
+    )
+
+    with pikepdf.open(tmp_path / "out.pdf") as pdf:
+        places = [
+            [float(value) for value in page.Annots[0].Rect]
+            for page in pdf.pages
+        ]
+
+    assert places[0] == pytest.approx(places[1], abs=0.01)
+    assert abs(places[0][0] - left) > 5
+    assert places[2] == [left, bottom, left + MARK_SIDE, bottom + MARK_SIDE]
+
+
+def test_page_without_a_size_can_be_previewed(tmp_path):
+    source = tmp_path / "in.pdf"
+
+    with pikepdf.new() as pdf:
+        add_page(pdf).obj.MediaBox = Array([0, 0, 0, 0])
+        add_page(pdf, scan_stream(pdf, text_page()))
+        pdf.save(source)
+
+    preview = PdfEnhancementPreview(source)
+
+    try:
+        shown = preview.render(1, AUTO)
+    finally:
+        preview.close()
+
+    assert shown.result.skip_reason == SkipReason.UNREADABLE
+    assert shown.before.width > 0
+
+
+# ----------------------------------------------------------------------
 # Belgenin korunması
 # ----------------------------------------------------------------------
 

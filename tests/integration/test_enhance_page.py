@@ -208,6 +208,23 @@ assert previous.closed and sessions[-1] is not previous
 assert not sessions[-1].closed
 assert settings.options() == ScanEnhancementOptions()
 
+# --- gizlenen ekran dosyayı bırakır; dönünce önizleme sürer ---
+settings.profile_grid.buttons["text"].click()
+settle()
+previous = sessions[-1]
+start = len(calls)
+page.hide()
+wait_for(lambda: previous.closed)
+settle()
+assert len(calls) == start and run_enabled()
+page.show()
+settle()
+assert sessions[-1] is not previous and not sessions[-1].closed
+assert len(calls) == start + 1
+assert calls[-1].options.profile is EnhancementProfile.TEXT
+page._reset_button.click()
+settle()
+
 # --- hata kodları ---
 for reason in ("nothing_to_enhance", "enhancement_failed"):
 

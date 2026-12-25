@@ -32,8 +32,12 @@ from pdf_reme.infrastructure.pdf.enhancement.page_canvas import (
     PageLayout,
     draw_canvas,
     inspect_page,
+    largest_difference,
+    render_first_page,
+    single_page,
 )
 from pdf_reme.infrastructure.pdf.enhancement.page_content import (
+    RewrittenContent,
     rewrite_content,
     unused_name,
 )
@@ -61,6 +65,11 @@ _CROP_MARGIN_POINTS = 14.2
 _MAX_CROP_RATIO = 0.97
 # İyileştirilen görüntünün, çıktı doğrulamasına yetecek küçük kopyası.
 THUMBNAIL_DPI = 12
+# Görüntü ile üstünde kalanların ayrılması, yaklaşık 72 DPI'da ve bu
+# kenarlı karelerin ortalama parlaklığıyla denetlenir.
+_LOOK_PIXELS = 1_500_000
+_LOOK_BLOCK = 8
+_MAX_LOOK_DIFFERENCE = 24
 
 # Annotation'ın sayfa koordinatı taşıyan nokta listeleri.
 _POINT_KEYS = ("/QuadPoints", "/L", "/Vertices", "/CL")
@@ -98,6 +107,9 @@ class _Geometry:
         return self.angle == 0
 
 
+_UNCHANGED = _Geometry(0.0, 1.0, np.identity(3))
+
+
 def prepare_page(
     pdf: pikepdf.Pdf,
     page: pikepdf.Page,
@@ -106,8 +118,67 @@ def prepare_page(
     layout = inspect_page(pdf, page, allow_raster)
     pixels = draw_canvas(pdf, page, layout)
 
+    if layout.has_overlay and not _keeps_look(pdf, page, layout):
+        # Metin ve çizimler görüntünün üstüne ayrılamıyor.
+        layout = inspect_page(pdf, page, allow_raster, allow_overlay=False)
+        pixels = draw_canvas(pdf, page, layout)
+
     return PreparedPage(
         layout, pixels, measure_scan(pixels, layout.dpi, layout.is_bilevel)
+    )
+
+
+def _keeps_look(
+    pdf: pikepdf.Pdf,
+    page: pikepdf.Page,
+    layout: PageLayout,
+) -> bool:
+    """Görüntüye girecekler alta, kalanlar üste alınınca sayfa aynı mı
+    görünür? İki çizimde de özgün görseller kullanılır: çizici görseli tam
+    piksele oturttuğundan yeni bir görüntü birkaç onda bir punto kayar."""
+    frame = layout.frame
+    scale = min(1.0, (_LOOK_PIXELS / (frame.width * frame.height)) ** 0.5)
+    size = (
+        max(1, round(frame.width * scale)),
+        max(1, round(frame.height * scale)),
+    )
+
+    with single_page(pdf, page) as single:
+        copy = single.pages[0]
+        before = render_first_page(single, size)
+        layers = Dictionary(
+            {
+                name: _as_form(single, copy, rewrite_content(single, copy, keep))
+                for name, keep in (
+                    ("/Picture", layout.in_picture),
+                    ("/Overlay", layout.in_overlay),
+                )
+            }
+        )
+        copy.obj["/Resources"] = Dictionary(XObject=layers)
+        copy.obj["/Contents"] = single.make_stream(b"/Picture Do /Overlay Do")
+        after = render_first_page(single, size)
+
+    difference = largest_difference(
+        cv2.cvtColor(before, cv2.COLOR_RGB2GRAY),
+        cv2.cvtColor(after, cv2.COLOR_RGB2GRAY),
+        _LOOK_BLOCK,
+    )
+
+    return difference <= _MAX_LOOK_DIFFERENCE
+
+
+def _as_form(
+    pdf: pikepdf.Pdf,
+    page: pikepdf.Page,
+    content: RewrittenContent,
+) -> pikepdf.Stream:
+    return pdf.make_stream(
+        content.data,
+        Type=Name.XObject,
+        Subtype=Name.Form,
+        BBox=page.mediabox,
+        Resources=content.resources,
     )
 
 
@@ -214,10 +285,8 @@ def _page_geometry(
     else:
         angle, smallest = 0.0, 0.0
 
-    unchanged = _Geometry(0.0, 1.0, np.identity(3))
-
     if not angle:
-        return unchanged
+        return _UNCHANGED
 
     frame = layout.frame
     center = (frame.width / 2, frame.height / 2)
@@ -236,7 +305,7 @@ def _page_geometry(
         )
 
     if scale < smallest:
-        return unchanged
+        return _UNCHANGED
 
     return _Geometry(angle, scale, rotation(angle, scale, center))
 
@@ -359,6 +428,46 @@ def _crop_rect(
         return None
 
     return crop
+
+
+def separate_annotations(
+    pdf: pikepdf.Pdf,
+    page: pikepdf.Page,
+    seen: set[tuple[int, int]],
+) -> None:
+    """Önceki sayfalarla (`seen`) paylaşılan bağlantı ve notları kopyalar:
+    her sayfanınki kendi taramasıyla taşınmalıdır."""
+    annotations = page.obj.get("/Annots")
+
+    if not isinstance(annotations, Array):
+        return
+
+    is_shared = annotations.is_indirect and annotations.objgen in seen
+    is_changed = is_shared
+    own = []
+    used = {annotations.objgen} if annotations.is_indirect else set()
+
+    for annotation in annotations:
+        if isinstance(annotation, Dictionary):
+            if annotation.is_indirect:
+                is_copied = annotation.objgen in seen
+                used.add(annotation.objgen)
+            else:
+                is_copied = is_shared
+
+            if is_copied:
+                annotation = pdf.make_indirect(Dictionary(annotation))
+                is_changed = True
+
+                if "/P" in annotation:
+                    annotation["/P"] = page.obj
+
+        own.append(annotation)
+
+    if is_changed:
+        page.obj["/Annots"] = Array(own)
+
+    seen |= used
 
 
 def _moved_annotations(

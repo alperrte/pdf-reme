@@ -56,6 +56,7 @@ class Rect:
 
 
 UNIT_SQUARE = Rect(0, 0, 1, 1)
+EVERYWHERE = Rect(-math.inf, -math.inf, math.inf, math.inf)
 
 
 def bounds(points: np.ndarray) -> Rect:

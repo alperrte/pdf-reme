@@ -1,6 +1,5 @@
 """Tek sayfalık önizleme: sayfa, gerçek çıktıyla aynı yoldan işlenir."""
 
-from io import BytesIO
 from pathlib import Path
 
 import numpy as np
@@ -20,8 +19,8 @@ from pdf_reme.application.enhancement.result import (
 )
 from pdf_reme.infrastructure.pdf.enhancement.page_canvas import (
     PageSkipped,
-    copy_layers,
-    render_pdf,
+    render_first_page,
+    single_page,
 )
 from pdf_reme.infrastructure.pdf.enhancement.page_enhancer import (
     PreparedPage,
@@ -41,6 +40,8 @@ from pdf_reme.infrastructure.pdf.pdf_source import (
 
 # A4 sayfada yaklaşık 200 DPI: yakınlaştırınca harfler okunur kalır.
 _MAX_PIXELS = 4_000_000
+# Çizilemeyen sayfanın yerine gösterilen boş A4.
+_BLANK = PreviewImage(210, 297, b"\xff" * (210 * 297 * 3))
 
 
 class PdfEnhancementPreview:
@@ -72,18 +73,17 @@ class PdfEnhancementPreview:
         token = cancellation or CancellationToken()
         token.raise_if_cancelled()
         page = self._pdf.pages[page_number - 1]
-        before = self._draw_original(page_number, page)
-        token.raise_if_cancelled()
+        before = _BLANK
 
         try:
+            before = self._draw_original(page_number, page)
+            token.raise_if_cancelled()
             prepared = self._prepare(
                 page_number, page, options.allow_page_raster
             )
             token.raise_if_cancelled()
 
-            with pikepdf.new() as single:
-                single.pages.append(page)
-                copy_layers(self._pdf, single)
+            with single_page(self._pdf, page) as single:
                 copy = single.pages[0]
                 done = enhance_page(
                     single, copy, page_number, prepared, options
@@ -107,9 +107,7 @@ class PdfEnhancementPreview:
         page: pikepdf.Page,
     ) -> PreviewImage:
         if self._before is None or self._before[0] != page_number:
-            with pikepdf.new() as single:
-                single.pages.append(page)
-                copy_layers(self._pdf, single)
+            with single_page(self._pdf, page) as single:
                 image = _draw(single, single.pages[0])
 
             self._before = page_number, image
@@ -140,8 +138,6 @@ def _draw(single: pikepdf.Pdf, page: pikepdf.Page) -> PreviewImage:
         max(1, round(frame.width * scale)),
         max(1, round(frame.height * scale)),
     )
-    buffer = BytesIO()
-    single.save(buffer, compress_streams=False)
-    pixels = render_pdf(buffer.getvalue(), size, annotations=True)
+    pixels = render_first_page(single, size, annotations=True)
 
     return PreviewImage(*size, np.ascontiguousarray(pixels).tobytes())

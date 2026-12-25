@@ -125,6 +125,8 @@ class EnhancePage(PdfToolPage):
         self._blocked = False
         self._auto_name = ""
         self._closing = False
+        # Ekran gizliyken önizleme dosyayı açık tutmaz.
+        self._is_suspended = False
 
     # ------------------------------------------------------------------
     # Yerleşim
@@ -212,6 +214,27 @@ class EnhancePage(PdfToolPage):
         width = self.width() - margins.left() - margins.right()
         self._set_stacked(width < _STACK_BELOW_WIDTH)
 
+    def hideEvent(self, event) -> None:
+        super().hideEvent(event)
+
+        # `spontaneous`: pencere simge durumuna küçültüldü.
+        if (
+            self._paths
+            and not event.spontaneous()
+            and not self._closing
+            and not self._runner.is_running
+        ):
+            self._is_suspended = True
+            self._session.open(None)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+
+        if self._is_suspended and not self._closing:
+            self._is_suspended = False
+            self._session.open(self._paths[0])
+            self._request_preview(immediate=True)
+
     def _set_stacked(self, stacked: bool) -> None:
         self._body_layout.setDirection(
             QBoxLayout.Direction.TopToBottom
@@ -297,6 +320,7 @@ class EnhancePage(PdfToolPage):
 
     def _on_files_changed(self) -> None:
         self._closing = False
+        self._is_suspended = False
         self._page = 1
         self._shown_page = 0
         self._result = None

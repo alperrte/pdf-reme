@@ -2,6 +2,8 @@
 örneklenmeden çizilmesi."""
 
 import math
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from io import BytesIO
 
@@ -36,7 +38,7 @@ from pdf_reme.infrastructure.pdf.pdf_image_support import inspect_image
 POINTS_PER_INCH = 72
 RASTER_DPI = 300
 MAX_DPI = 1200
-# Renkli sayfada tepe bellek bunun yaklaşık on katı bayttır.
+# Renkli sayfada tepe bellek bunun yaklaşık otuz katı bayttır.
 MAX_CANVAS_PIXELS = 60_000_000
 # Bu kadarını kaplayan görsel, altında kalan her şeyi örter.
 _COVERING_RATIO = 0.95
@@ -49,6 +51,20 @@ _MAX_OVERLAY_TEXT = 300
 _MAX_OVERLAY_VECTORS = 100
 # Çözünürlüğü belirleyen görselin en az kaplaması gereken alan.
 _MIN_GRID_RATIO = 0.2
+# Bu çözünürlüğün altındaki taramada, sayfanın en az bu kadarını kaplayan
+# daha ince bir görsel en çok bu kat küçülebilir.
+_FINE_DPI = 200
+_MIN_DETAIL_RATIO = 0.002
+_MAX_DETAIL_LOSS = 2
+# Görselin çözülebildiğinin denendiği sayfanın kenarı.
+_PROBE_SIDE = 32
+_TRANSPARENCY_KEYS = (
+    "/ImageMask",
+    "/SMask",
+    "/Mask",
+    "/SMaskInData",
+    "/OC",
+)
 # Piksel başına bundan az bit, belirgin kayıplı JPEG 2000 demektir.
 _LOSSY_JPX_BITS = 1
 _LOSSY_JPX_QUALITY = 50
@@ -68,9 +84,12 @@ class PageLayout:
 
     frame: PageFrame
     treatment: PageTreatment
-    # Bu sıradan sonraki metin ve çizimler görüntünün üstünde kalır.
-    overlay_from: float
-    has_overlay: bool
+    # Görüntünün üstünde kalan metin ve çizimlerin sırası.
+    overlay: frozenset[int]
+    # Görüntüye görsellerden başka, örtülmemiş çizim de girer.
+    has_shapes: bool
+    # Görüntüde tek görselden başka hiçbir çizim yoktur.
+    is_single_image: bool
     is_bilevel: bool
     # Ekran uzayından (punto) piksele, y yukarı.
     to_pixels: np.ndarray
@@ -78,8 +97,12 @@ class PageLayout:
     height: int
     # Çözünürlüğü belirleyen görsel kayıplı sıkıştırılmışsa JPEG kalitesi.
     source_quality: int | None = None
-    # Boyanması gereken görsel alanları, ekran uzayında.
-    opaque_areas: tuple[Rect, ...] = ()
+    # Sayfada yer kaplayan görseller ve ekran uzayındaki alanları.
+    images: tuple[tuple[Mark, Rect], ...] = ()
+
+    @property
+    def has_overlay(self) -> bool:
+        return bool(self.overlay)
 
     @property
     def dpi(self) -> tuple[float, float]:
@@ -98,17 +121,20 @@ class PageLayout:
         )
 
     def in_picture(self, mark: Mark) -> bool:
-        return mark.kind == MarkKind.IMAGE or mark.order <= self.overlay_from
+        return mark.order not in self.overlay
 
     def in_overlay(self, mark: Mark) -> bool:
-        return not self.in_picture(mark)
+        return mark.order in self.overlay
 
 
 def inspect_page(
     pdf: pikepdf.Pdf,
     page: pikepdf.Page,
     allow_raster: bool,
+    allow_overlay: bool = True,
 ) -> PageLayout:
+    """`allow_overlay` kapalıysa üzerinde metin veya çizim kalacak sayfa
+    tarama sayılmaz."""
     frame = PageFrame.of(page)
     marks = read_marks(pdf, page)
     images = [
@@ -117,37 +143,44 @@ def inspect_page(
         if mark.kind == MarkKind.IMAGE
     ]
     covering = max(
-        (mark.order for mark, ratio in images if ratio >= _COVERING_RATIO),
+        (
+            mark.order
+            for mark, ratio in images
+            if mark.is_solid and ratio >= _COVERING_RATIO
+        ),
         default=0,
     )
-    overlay = [
+    drawn = [
         mark
         for mark in marks
         if mark.kind != MarkKind.IMAGE
         and mark.visible
         and mark.order > covering
     ]
-    scanned = min(1.0, sum(ratio for _, ratio in images))
-
-    if not overlay and scanned >= _MIN_SCAN_RATIO:
-        treatment = (
-            PageTreatment.IMAGE if len(images) == 1 else PageTreatment.COMPOSITE
-        )
-    elif scanned >= _MIN_MIXED_SCAN_RATIO and _is_light(overlay):
-        treatment = PageTreatment.IMAGE
-    elif allow_raster:
-        treatment = PageTreatment.RASTER
-    else:
-        raise PageSkipped(SkipReason.NO_SCAN)
-
-    if treatment == PageTreatment.RASTER or not overlay:
-        overlay = []
-        overlay_from = math.inf
-    else:
-        overlay_from = covering
-
     grid = _grid_image(images)
-    to_pixels = _pixel_grid(frame, grid, treatment == PageTreatment.RASTER)
+    treatment = _scan_treatment(images, drawn, grid, frame)
+    under: list[Mark] = []
+
+    if treatment is not None:
+        under = _drawn_under_images(drawn, images)
+
+        if len(under) < len(drawn) and not allow_overlay:
+            treatment = None
+
+    if treatment is None:
+        if not allow_raster:
+            raise PageSkipped(SkipReason.NO_SCAN)
+
+        treatment = PageTreatment.RASTER
+
+    is_raster = treatment == PageTreatment.RASTER
+    overlay = frozenset(mark.order for mark in drawn) - frozenset(
+        mark.order for mark in (drawn if is_raster else under)
+    )
+    pictured = [
+        mark for mark in marks if mark.visible and mark.order not in overlay
+    ]
+    to_pixels = _pixel_grid(frame, grid, is_raster)
     canvas = frame.rect.transform(to_pixels)
     # Tam piksele yuvarlanan alan görünen sayfadan küçük olamaz.
     left, bottom = _floor(canvas.left), _floor(canvas.bottom)
@@ -160,20 +193,76 @@ def inspect_page(
     return PageLayout(
         frame=frame,
         treatment=treatment,
-        overlay_from=overlay_from,
-        has_overlay=bool(overlay),
-        is_bilevel=treatment != PageTreatment.RASTER
-        and all(mark.is_bilevel for mark, _ in images),
+        overlay=overlay,
+        has_shapes=is_raster or bool(under),
+        is_single_image=len(pictured) == 1 and len(images) == 1,
+        is_bilevel=not is_raster
+        and all(mark.is_bilevel for mark, _ in images)
+        and all(mark.is_bilevel for mark in under),
         to_pixels=to_pixels @ translation(-left, -bottom),
         width=width,
         height=height,
         source_quality=_source_quality(grid),
-        opaque_areas=tuple(
-            UNIT_SQUARE.transform(mark.ctm @ frame.to_display)
+        images=tuple(
+            (mark, UNIT_SQUARE.transform(mark.ctm @ frame.to_display))
             for mark, ratio in images
-            if mark.is_opaque and ratio
+            if ratio
         ),
     )
+
+
+def _scan_treatment(
+    images: list[tuple[Mark, float]],
+    drawn: list[Mark],
+    grid: Mark | None,
+    frame: PageFrame,
+) -> PageTreatment | None:
+    """Taranmış sayfa değilse None."""
+    if any(mark.is_hidden for mark, _ in images) or _loses_detail(
+        images, grid, frame
+    ):
+        return None
+
+    scanned = min(1.0, sum(ratio for _, ratio in images))
+
+    if not drawn and scanned >= _MIN_SCAN_RATIO:
+        return (
+            PageTreatment.IMAGE
+            if len(images) == 1
+            else PageTreatment.COMPOSITE
+        )
+
+    if scanned >= _MIN_MIXED_SCAN_RATIO and _is_light(drawn):
+        return PageTreatment.IMAGE
+
+    return None
+
+
+def _drawn_under_images(
+    drawn: list[Mark],
+    images: list[tuple[Mark, float]],
+) -> list[Mark]:
+    """Bir görselin altında kalan zeminler: üstte bırakılırlarsa görseli
+    örterler."""
+    return [
+        mark
+        for mark in drawn
+        if mark.kind == MarkKind.VECTOR
+        and not mark.is_hidden
+        and any(
+            image.order > mark.order
+            and ratio
+            and _overlap(mark.bounds, image.bounds)
+            for image, ratio in images
+        )
+    ]
+
+
+def _overlap(first: Rect, second: Rect) -> bool:
+    shared = first.intersect(second)
+
+    # Yatay veya dikey çizginin alanı yoktur.
+    return shared.width >= 0 and shared.height >= 0
 
 
 def draw_canvas(
@@ -182,30 +271,40 @@ def draw_canvas(
     layout: PageLayout,
 ) -> np.ndarray:
     """Görüntüye alınan çizimler: gri (y, x) veya RGB (y, x, 3)."""
-    with pikepdf.new() as single:
-        single.pages.append(page)
+    if not layout.is_single_image:
+        # Çözülemeyen görselin yeri, altındaki çizimle dolu görünür.
+        _require_decodable([mark.image for mark, _ in layout.images])
+
+    size = layout.width, layout.height
+
+    with single_page(pdf, page) as single:
         copy = single.pages[0]
-        copy_layers(pdf, single)
         content = rewrite_content(single, copy, layout.in_picture)
-        view = operands(layout.frame.to_display @ layout.to_pixels)
-        data = b"q %s cm\n%s\nQ" % (
-            " ".join(f"{value:.6f}" for value in view).encode(),
-            content.data,
-        )
+        view = layout.frame.to_display @ layout.to_pixels
+        data = content.data
 
         for key in list(copy.obj.keys()):
             if key != "/Type" and key != "/Parent":
                 del copy.obj[key]
 
+        if layout.has_shapes:
+            # Desenler `cm` ile ölçeklenmez; sayfa kutusu büyütülür.
+            box = Rect(0, 0, *size).transform(np.linalg.inv(view))
+            copy.obj["/Rotate"] = page.rotation
+        else:
+            box = Rect(0, 0, *size)
+            data = b"q %s cm\n%s\nQ" % (
+                " ".join(f"{value:.6f}" for value in operands(view)).encode(),
+                data,
+            )
+
         copy.obj["/MediaBox"] = pikepdf.Array(
-            [0, 0, layout.width, layout.height]
+            [round(v, 6) for v in (box.left, box.bottom, box.right, box.top)]
         )
         copy.obj["/Resources"] = content.resources
         copy.obj["/Contents"] = single.make_stream(data)
-        buffer = BytesIO()
-        single.save(buffer, compress_streams=False)
+        image = _draw_pdf(_saved(single), size)
 
-    image = _draw_pdf(buffer.getvalue(), (layout.width, layout.height))
     _require_drawn(image, layout)
     pixels = image_pixels(image)
 
@@ -221,7 +320,10 @@ def _require_drawn(image: QImage, layout: PageLayout) -> None:
     boş görüntüyle değiştirilmemelidir."""
     rgba = _rgba(image)
 
-    for area in layout.opaque_areas:
+    for mark, area in layout.images:
+        if not mark.is_opaque:
+            continue
+
         box = area.transform(layout.to_pixels)
         left, right = max(0, _floor(box.left)), max(1, _ceil(box.right))
         top = max(0, layout.height - _ceil(box.top))
@@ -232,7 +334,70 @@ def _require_drawn(image: QImage, layout: PageLayout) -> None:
             raise PageSkipped(SkipReason.UNREADABLE)
 
 
-def copy_layers(source: pikepdf.Pdf, target: pikepdf.Pdf) -> None:
+def _require_decodable(images: list[pikepdf.Stream | None]) -> None:
+    """Her görsel ve maskesi, kendi başına boş bir sayfaya çizilir."""
+    found: dict[tuple[int, int], pikepdf.Stream] = {}
+
+    for image in images:
+        if image is None:
+            continue
+
+        for item in (image, image.get("/SMask"), image.get("/Mask")):
+            if isinstance(item, pikepdf.Stream):
+                found[item.objgen] = item
+
+    if not found:
+        return
+
+    with pikepdf.new() as sheet:
+        for image in found.values():
+            copy = sheet.copy_foreign(image)
+
+            if copy.get("/ImageMask", False):
+                copy["/ColorSpace"] = pikepdf.Name.DeviceGray
+
+            for key in _TRANSPARENCY_KEYS:
+                if key in copy:
+                    del copy[key]
+
+            page = sheet.add_blank_page(page_size=(_PROBE_SIDE, _PROBE_SIDE))
+            page.obj["/Resources"] = pikepdf.Dictionary(
+                XObject=pikepdf.Dictionary(Probe=copy)
+            )
+            page.obj["/Contents"] = sheet.make_stream(
+                b"%d 0 0 %d 0 0 cm /Probe Do" % (_PROBE_SIDE, _PROBE_SIDE)
+            )
+
+        data = _saved(sheet)
+
+    for index in range(len(found)):
+        drawn = _draw_pdf(data, (_PROBE_SIDE, _PROBE_SIDE), index=index)
+
+        if not _rgba(drawn)[..., 3].any():
+            raise PageSkipped(SkipReason.UNREADABLE)
+
+
+@contextmanager
+def single_page(
+    pdf: pikepdf.Pdf,
+    page: pikepdf.Page,
+) -> Iterator[pikepdf.Pdf]:
+    """Yalnızca bu sayfanın kopyasını taşıyan belge."""
+    with pikepdf.new() as single:
+        single.pages.append(page)
+        _copy_layers(pdf, single)
+
+        yield single
+
+
+def _saved(pdf: pikepdf.Pdf) -> bytes:
+    buffer = BytesIO()
+    pdf.save(buffer, compress_streams=False)
+
+    return buffer.getvalue()
+
+
+def _copy_layers(source: pikepdf.Pdf, target: pikepdf.Pdf) -> None:
     """Hangi katmanların gizli olduğu sayfada değil, belgede yazar."""
     layers = source.Root.get("/OCProperties")
 
@@ -242,19 +407,20 @@ def copy_layers(source: pikepdf.Pdf, target: pikepdf.Pdf) -> None:
         )
 
 
-def render_pdf(
-    data: bytes,
+def render_first_page(
+    pdf: pikepdf.Pdf,
     size: tuple[int, int],
     annotations: bool = False,
 ) -> np.ndarray:
-    """Bellekteki PDF'in ilk sayfası, beyaz zeminde RGB."""
-    return image_pixels(_draw_pdf(data, size, annotations))
+    """Bellekteki belgenin ilk sayfası, beyaz zeminde RGB."""
+    return image_pixels(_draw_pdf(_saved(pdf), size, annotations))
 
 
 def _draw_pdf(
     data: bytes,
     size: tuple[int, int],
     annotations: bool = False,
+    index: int = 0,
 ) -> QImage:
     document = QPdfDocument()
     # `source`, belge kapanana kadar yaşamalıdır.
@@ -265,7 +431,7 @@ def _draw_pdf(
     try:
         document.load(device)
 
-        return _draw_page(document, 0, size, annotations)
+        return _draw_page(document, index, size, annotations)
     finally:
         document.close()
         device.close()
@@ -324,6 +490,23 @@ def image_pixels(image: QImage) -> np.ndarray:
     return rgb
 
 
+def largest_difference(
+    first: np.ndarray,
+    second: np.ndarray,
+    block: int,
+) -> int:
+    """İki gri görüntünün en farklı karesindeki ortalama fark. `block`:
+    karenin kenarı."""
+    height, width = first.shape
+    blocks = cv2.resize(
+        cv2.absdiff(first, second),
+        (max(1, width // block), max(1, height // block)),
+        interpolation=cv2.INTER_AREA,
+    )
+
+    return int(blocks.max())
+
+
 def _drop_gray_channels(pixels: np.ndarray) -> np.ndarray:
     red, green, blue = cv2.split(pixels)
 
@@ -334,10 +517,10 @@ def _drop_gray_channels(pixels: np.ndarray) -> np.ndarray:
 
 
 def _coverage(mark: Mark, frame: PageFrame) -> float:
-    drawn = UNIT_SQUARE.transform(mark.ctm).intersect(frame.visible)
+    drawn = mark.bounds.intersect(frame.visible)
     box = UNIT_SQUARE.transform(mark.ctm)
 
-    if not box.area or not drawn.area:
+    if not box.area or min(drawn.width, drawn.height) <= 0:
         return 0.0
 
     # Eğik görselin çevreleyen kutusu kendisinden büyüktür.
@@ -355,7 +538,8 @@ def _is_light(overlay: list[Mark]) -> bool:
 
 def _grid_image(images: list[tuple[Mark, float]]) -> Mark | None:
     """Pikselleri korunacak görsel: sayfanın kayda değer kısmını kaplayan
-    en yüksek çözünürlüklü olan (katmanlı taramada metin maskesi)."""
+    en yüksek çözünürlüklü olan (katmanlı taramada metin maskesi).
+    Benzer çözünürlüktekilerin alanları birlikte sayılır."""
     candidates = [
         (mark, ratio)
         for mark, ratio in images
@@ -365,12 +549,36 @@ def _grid_image(images: list[tuple[Mark, float]]) -> Mark | None:
     if not candidates:
         return None
 
-    large = [item for item in candidates if item[1] >= _MIN_GRID_RATIO]
+    candidates.sort(key=lambda item: _pixel_density(item[0]), reverse=True)
+    covered = 0.0
 
-    if large:
-        return max(large, key=lambda item: _pixel_density(item[0]))[0]
+    for mark, ratio in candidates:
+        covered += ratio
+
+        if covered >= _MIN_GRID_RATIO:
+            return mark
 
     return max(candidates, key=lambda item: item[1])[0]
+
+
+def _loses_detail(
+    images: list[tuple[Mark, float]],
+    grid: Mark | None,
+    frame: PageFrame,
+) -> bool:
+    """Kaba taramanın üzerindeki ince görsel, taramanın çözünürlüğüne
+    inince okunmaz olur."""
+    if grid is None:
+        return False
+
+    unit = (POINTS_PER_INCH / frame.user_unit) ** 2
+    density = _pixel_density(grid)
+
+    return density * unit < _FINE_DPI**2 and any(
+        _pixel_density(mark) > density * _MAX_DETAIL_LOSS**2
+        for mark, ratio in images
+        if ratio >= _MIN_DETAIL_RATIO
+    )
 
 
 def _source_quality(grid: Mark | None) -> int | None:

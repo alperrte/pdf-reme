@@ -13,6 +13,7 @@ from pdf_reme.application.enhancement.options import MAX_SKEW_ANGLE
 MM_PER_INCH = 25.4
 _INK_DPI = 150
 _PAPER_DPI = 25
+_MAX_DETAIL_PIXELS = 10_000_000
 
 # Kâğıt yüzeyi: harfleri silen kapama penceresi.
 _TEXT_CLOSING_MM = 7.0
@@ -135,7 +136,9 @@ def _shrink(
 ) -> np.ndarray:
     """Eşit çözünürlüklü, 0-1 arası kopya; asla büyütülmez."""
     height, width = pixels.shape[:2]
-    target = min(target, *dpi)
+    # Düşük çözünürlüklü dev sayfada bellek sınırlı kalmalı.
+    affordable = (_MAX_DETAIL_PIXELS * dpi[0] * dpi[1] / (width * height)) ** 0.5
+    target = min(target, affordable, *dpi)
     size = (
         max(8, round(width * target / dpi[0])),
         max(8, round(height * target / dpi[1])),

@@ -18,6 +18,7 @@ from pdf_reme.application.enhancement.errors import (
 )
 from pdf_reme.infrastructure.pdf.enhancement.page_canvas import (
     PageSkipped,
+    largest_difference,
     render_page,
 )
 from pdf_reme.infrastructure.pdf.enhancement.page_content import (
@@ -154,13 +155,10 @@ def _check_appearance(document, index: int, expected: np.ndarray) -> None:
         (width, height),
         interpolation=cv2.INTER_AREA,
     )
-    difference = cv2.absdiff(shown, expected)
-    blocks = cv2.resize(
-        difference,
-        (max(1, width // _BLOCK), max(1, height // _BLOCK)),
-        interpolation=cv2.INTER_AREA,
+    _require(
+        largest_difference(shown, expected, _BLOCK) <= _MAX_BLOCK_DIFFERENCE,
+        "görüntü",
     )
-    _require(int(blocks.max()) <= _MAX_BLOCK_DIFFERENCE, "görüntü")
 
 
 def _numbers(box) -> list[float]:

@@ -17,6 +17,7 @@ from pdf_reme.application.enhancement.errors import (
     EnhancementErrorReason,
 )
 from pdf_reme.application.enhancement.options import (
+    DeskewMode,
     ScanEnhancementOptions,
 )
 from pdf_reme.application.enhancement.progress import (
@@ -37,6 +38,7 @@ from pdf_reme.infrastructure.pdf.enhancement.page_enhancer import (
     EnhancedPage,
     enhance_page,
     prepare_page,
+    separate_annotations,
 )
 from pdf_reme.infrastructure.pdf.output_publisher import OutputPublisher
 from pdf_reme.infrastructure.pdf.pdf_image_usage import PDF_OBJECT_ERRORS
@@ -165,6 +167,10 @@ class PdfEnhancementPipeline:
 
         try:
             page_count = len(pdf.pages)
+
+            if options.deskew != DeskewMode.OFF:
+                _separate_annotations(pdf)
+
             selected = [
                 index
                 for index in range(page_count)
@@ -225,6 +231,15 @@ class PdfEnhancementPipeline:
             _discard(partial)
 
         return page_count, results, enhanced
+
+
+def _separate_annotations(pdf: pikepdf.Pdf) -> None:
+    seen: set[tuple[int, int]] = set()
+
+    for page in pdf.pages:
+        # Bozuk bağlantı listesi belgeyi durdurmaz.
+        with suppress(*PAGE_ERRORS):
+            separate_annotations(pdf, page, seen)
 
 
 def _flush(
