@@ -46,6 +46,7 @@ from pdf_reme.presentation.widgets.reorderable_list import (
     move_item,
 )
 from pdf_reme.presentation.widgets.task_runner import (
+    SHUTDOWN_WAIT_MS,
     TaskRunner,
     call_in_background,
 )
@@ -1097,7 +1098,7 @@ class ConvertPage(QWidget):
         self._refresh()
 
     def shutdown(self) -> None:
-        self._runner.wait()
+        self._runner.stop(SHUTDOWN_WAIT_MS)
         self._resolver.clear()
 
     # ------------------------------------------------------------------

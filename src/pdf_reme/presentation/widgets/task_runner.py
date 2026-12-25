@@ -17,6 +17,8 @@ from pdf_reme.application.compression.cancellation import (
 
 # Bundan uzun süren kısa işlerde bekleme imleci gösterilir.
 _WAIT_CURSOR_DELAY_MS = 300
+# Kapanan sayfa, iptal edilen işini en çok bu kadar bekler.
+SHUTDOWN_WAIT_MS = 5_000
 
 
 class _TaskThread(QThread):
@@ -141,6 +143,7 @@ class TaskRunner(QObject):
         self._thread: _TaskThread | None = None
         self._outcome: tuple[bool, object] | None = None
         self._cancellation: CancellationToken | None = None
+        self._stopped = False
 
     @property
     def is_running(self) -> bool:
@@ -159,6 +162,7 @@ class TaskRunner(QObject):
             return False
 
         self._cancellation = CancellationToken() if cancellable else None
+        self._stopped = False
 
         thread = _TaskThread(task, progress, self._cancellation, self)
         thread.progressed.connect(self.progressed)
@@ -179,12 +183,23 @@ class TaskRunner(QObject):
         if self._cancellation is not None:
             self._cancellation.cancel()
 
-    def wait(self, timeout_ms: int = 60_000) -> None:
+    def wait(self, timeout_ms: int) -> None:
         if self._thread is not None:
             self._thread.wait(timeout_ms)
 
+    def finish(self) -> None:
+        """Kapanış: işi yarıda kesmeden bitmesini bekler; sonucu bildirmez."""
+        self._stopped = True
+
+        if self._thread is not None:
+            self._thread.wait()
+
     def stop(self, timeout_ms: int) -> None:
-        """Kapanış: işi iptal eder ve en çok `timeout_ms` bekler."""
+        """Kapanış: işi iptal eder ve en çok `timeout_ms` bekler.
+
+        Süresinde bitmeyen iş, uygulama çıkarken beklenir. Sonuç bildirilmez.
+        """
+        self._stopped = True
         self.cancel()
         thread = self._thread
 
@@ -214,6 +229,10 @@ class TaskRunner(QObject):
 
         if thread is not None:
             thread.deleteLater()
+
+        # Kapanan sayfa sonuç iletisi göstermez.
+        if self._stopped:
+            return
 
         self.running_changed.emit(False)
 

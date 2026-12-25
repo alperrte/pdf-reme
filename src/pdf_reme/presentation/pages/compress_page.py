@@ -39,7 +39,10 @@ from pdf_reme.presentation.backend_gateway import OperationError
 from pdf_reme.presentation.document_format import localize_number
 from pdf_reme.presentation.pages.pdf_tool_page import PdfToolPage
 from pdf_reme.presentation.widgets.option_check_box import OptionCheckBox
-from pdf_reme.presentation.widgets.task_runner import TaskRunner
+from pdf_reme.presentation.widgets.task_runner import (
+    SHUTDOWN_WAIT_MS,
+    TaskRunner,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -58,7 +61,6 @@ _BLOCKING_REASONS = (
     "corrupt_pdf",
     "source_too_large",
 )
-_SHUTDOWN_WAIT_MS = 5_000
 _SCROLLBAR_GAP = 12
 
 
@@ -982,6 +984,6 @@ class CompressPage(PdfToolPage):
     def shutdown(self) -> None:
         self._closing = True
         self._analysis_runner.cancel()
-        self._runner.stop(_SHUTDOWN_WAIT_MS)
-        self._analysis_runner.stop(_SHUTDOWN_WAIT_MS)
+        self._runner.stop(SHUTDOWN_WAIT_MS)
+        self._analysis_runner.stop(SHUTDOWN_WAIT_MS)
         self._resolver.clear()

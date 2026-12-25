@@ -853,7 +853,7 @@ def stubborn(*arguments):
 
 
 gw.compress_pdf = stubborn
-compress_page._SHUTDOWN_WAIT_MS = 100
+compress_page.SHUTDOWN_WAIT_MS = 100
 page = new_page()
 page._add_paths([source])
 page._on_compress()

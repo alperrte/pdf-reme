@@ -9,8 +9,8 @@ from pdf_reme.presentation.components.preview_session import PreviewSession
 from pdf_reme.presentation.components.preview_split import PreviewSplit
 from pdf_reme.presentation.pages.pdf_tool_page import PdfToolPage
 from pdf_reme.presentation.widgets.app_dialog import AppDialog
+from pdf_reme.presentation.widgets.task_runner import SHUTDOWN_WAIT_MS
 
-_SHUTDOWN_WAIT_MS = 5_000
 # Önizlemesi bu nedenlerle açılamayan dosya işlenemez.
 _BLOCKING_REASONS = (
     "encrypted",
@@ -306,6 +306,6 @@ class PreviewToolPage(PdfToolPage):
     def shutdown(self) -> None:
         self._closing = True
         self._session.pause()
-        self._runner.stop(_SHUTDOWN_WAIT_MS)
+        self._runner.stop(SHUTDOWN_WAIT_MS)
         self._session.shutdown()
         self._resolver.clear()

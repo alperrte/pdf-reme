@@ -241,7 +241,10 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:
         # Arka plan işi sürerken pencere kapanırsa iş parçacığı yarıda kalmasın;
-        # düzenleme çalışma klasörü de temizlensin.
+        # düzenleme çalışma klasörü de temizlensin. Bu sırada donmuş bir pencere
+        # görünmesin.
+        self.hide()
+
         for page in self._pages.values():
             if hasattr(page, "shutdown"):
                 page.shutdown()

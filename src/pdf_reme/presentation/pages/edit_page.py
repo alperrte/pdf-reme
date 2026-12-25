@@ -1443,7 +1443,8 @@ class EditPage(QWidget):
         return "   •   ".join(parts)
 
     def shutdown(self) -> None:
-        self._runner.wait()
+        # Süren iş çalışma klasörünü kullanır; klasör ondan sonra silinir.
+        self._runner.finish()
         self._release_document()
 
         backend_gateway.discard_edit_workspace(self._workspace)
