@@ -1,9 +1,7 @@
 """Sıkıştırma adayının kaynakla yapısal eşliğini denetler."""
 
-import re
 import zlib
-from collections import Counter
-from collections.abc import Callable, Collection
+from collections.abc import Collection
 from enum import Enum
 from io import BytesIO
 from pathlib import Path
@@ -35,6 +33,9 @@ from pdf_reme.infrastructure.pdf.pdf_page_renderer import (
     render_page,
     render_size,
     visible_page_size,
+)
+from pdf_reme.infrastructure.pdf.syntax_check import (
+    has_new_syntax_problems,
 )
 
 
@@ -88,49 +89,6 @@ _RASTER_PAGE_KEYS = frozenset(
 )
 _RASTER_COLOR_SPACES = {"L": Name.DeviceGray, "RGB": Name.DeviceRGB}
 
-# qpdf uyarılarında dosyaya göre değişen konum ve sayılar.
-_WARNING_LOCATION = re.compile(
-    r"^.*?(?:offset \d+|object \d+ \d+)\)?: "
-)
-_NUMBER = re.compile(r"\d+")
-
-
-def has_new_syntax_problems(
-    original: pikepdf.Pdf,
-    output: pikepdf.Pdf,
-    source: Path,
-    candidate: Path,
-    cancellation: CancellationToken,
-    progress: Callable[[float], None] | None = None,
-) -> bool:
-    """Gerçek PDF'ler uyarıyla gelebilir; yalnızca kaynakta olmayan yeni
-    sorunlar sayılır."""
-
-    # Büyük taramalarda saniyeler sürer.
-    def advance(percent: int) -> None:
-        cancellation.raise_if_cancelled()
-
-        if progress is not None:
-            progress(percent / 100)
-
-    problems = output.check_pdf_syntax(advance)
-
-    return bool(
-        problems
-        and _normalized(problems, candidate)
-        - _normalized(original.check_pdf_syntax(advance), source)
-    )
-
-
-def _normalized(problems: list[str], path: Path) -> Counter:
-    return Counter(
-        _NUMBER.sub(
-            "N",
-            _WARNING_LOCATION.sub("", problem.replace(str(path), "")),
-        )
-        for problem in problems
-    )
-
 
 class PdfOutputValidator:
     def validate_structure(
@@ -158,19 +116,18 @@ class PdfOutputValidator:
                     changed_image_ids,
                     token,
                 )
-                token.raise_if_cancelled()
 
-                if has_new_syntax_problems(
-                    original,
-                    output,
-                    source,
-                    candidate,
-                    token,
-                ):
-                    raise self._invalid(
-                        "Sıkıştırılmış PDF sözdizimi denetiminden "
-                        "geçemedi."
-                    )
+            token.raise_if_cancelled()
+
+            if has_new_syntax_problems(
+                source,
+                candidate,
+                token,
+                changed_data_is_checked=True,
+            ):
+                raise self._invalid(
+                    "Sıkıştırılmış PDF sözdizimi denetiminden geçemedi."
+                )
 
         except (
             pikepdf.PdfError,

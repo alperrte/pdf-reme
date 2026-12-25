@@ -28,15 +28,15 @@ from pdf_reme.infrastructure.pdf.enhancement.page_enhancer import (
     EnhancedPage,
 )
 from pdf_reme.infrastructure.pdf.pdf_image_usage import PDF_OBJECT_ERRORS
-from pdf_reme.infrastructure.pdf.pdf_output_validator import (
-    has_new_syntax_problems,
-)
 from pdf_reme.infrastructure.pdf.pdf_page_renderer import open_document
 from pdf_reme.infrastructure.pdf.structure_check import (
     document_difference,
     page_frame_difference,
     page_images,
     page_streams,
+)
+from pdf_reme.infrastructure.pdf.syntax_check import (
+    has_new_syntax_problems,
 )
 
 logger = logging.getLogger(__name__)
@@ -46,6 +46,9 @@ _RENDER_FACTOR = 4
 # Karşılaştırılan karelerin kenarı ve izin verilen parlaklık farkı.
 _BLOCK = 4
 _MAX_BLOCK_DIFFERENCE = 24
+# İlerlemede sayfa karşılaştırmasının bittiği yer; kalanı sözdizimi
+# denetimidir.
+_PAGES_END = 0.9
 
 
 def check_output(
@@ -71,7 +74,7 @@ def check_output(
                 zip(original.pages, output.pages)
             ):
                 cancellation.raise_if_cancelled()
-                progress(index / count)
+                progress(_PAGES_END * index / count)
                 done = enhanced.get(index)
                 _require_same(
                     page_frame_difference(
@@ -97,13 +100,15 @@ def check_output(
                 if done.thumbnail is not None:
                     _check_appearance(document, index, done.thumbnail)
 
-            cancellation.raise_if_cancelled()
-            _require(
-                not has_new_syntax_problems(
-                    original, output, source, candidate, cancellation
-                ),
-                "sözdizimi",
-            )
+        _require(
+            not has_new_syntax_problems(
+                source,
+                candidate,
+                cancellation,
+                lambda ratio: progress(_PAGES_END + (1 - _PAGES_END) * ratio),
+            ),
+            "sözdizimi",
+        )
     except (*PDF_OBJECT_ERRORS, LookupError, PageSkipped) as error:
         raise _invalid("okunamıyor") from error
 

@@ -38,7 +38,7 @@ from pdf_reme.application.use_cases.number_pdfs import (
     BatesSource,
     NumberPdfsUseCase,
 )
-from pdf_reme.infrastructure.pdf.bates import output_check
+from pdf_reme.infrastructure.pdf import syntax_check
 from pdf_reme.infrastructure.pdf.bates.output_check import check_output
 from pdf_reme.infrastructure.pdf.bates.pipeline import PdfBatesPipeline
 from pdf_reme.infrastructure.pdf.bates.preview import PdfBatesPreview
@@ -493,8 +493,8 @@ def test_unchanged_data_is_not_decoded_again(tmp_path, monkeypatch):
         _save_with_stream(path, b"bozuk jpeg", Name.DCTDecode)
 
     monkeypatch.setattr(
-        output_check,
-        "has_new_syntax_problems",
+        syntax_check,
+        "_full_check_finds_new",
         lambda *args: pytest.fail("tam denetim çalıştı"),
     )
 
