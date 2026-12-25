@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import pikepdf
 import pytest
 from pypdf import (
     PasswordType,
@@ -274,3 +275,14 @@ def test_output_must_be_pdf(
             tmp_path / "output.txt",
             "secret",
         )
+
+
+def test_encryption_uses_the_current_aes_256_revision(tmp_path):
+    """Revizyon 5 kaldırıldı: parolası çok daha hızlı denenebiliyor."""
+    output = tmp_path / "encrypted.pdf"
+    PdfSecurityService().encrypt(
+        create_pdf(tmp_path / "source.pdf"), output, "şifre-ğüİ"
+    )
+
+    with pikepdf.open(output, password="şifre-ğüİ") as pdf:
+        assert (pdf.encryption.R, pdf.encryption.bits) == (6, 256)

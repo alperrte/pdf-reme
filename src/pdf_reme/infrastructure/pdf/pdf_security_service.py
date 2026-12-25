@@ -18,7 +18,7 @@ class PdfSecurityResult:
 
 
 class PdfSecurityService:
-    ENCRYPTION_ALGORITHM = "AES-256-R5"
+    ENCRYPTION_ALGORITHM = "AES-256"
 
     def encrypt(
         self,
