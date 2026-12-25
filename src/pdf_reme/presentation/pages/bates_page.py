@@ -32,6 +32,7 @@ from pdf_reme.presentation.components.before_after_view import build_pyramid
 from pdf_reme.presentation.components.overlap_check import OverlapCheck
 from pdf_reme.presentation.components.preview_session import PreviewSession
 from pdf_reme.presentation.components.preview_split import PreviewSplit
+from pdf_reme.presentation.document_format import file_version
 from pdf_reme.presentation.pages.preview_tool_page import PreviewToolPage
 from pdf_reme.presentation.widgets.app_dialog import AppDialog, DialogItem
 from pdf_reme.presentation.widgets.elided_label import ElidedLabel
@@ -40,6 +41,7 @@ from pdf_reme.presentation.widgets.icon_button import (
     icon_button,
 )
 from pdf_reme.presentation.widgets.reorderable_list import ReorderableRowList
+from pdf_reme.presentation.widgets.task_runner import call_in_background
 
 # Satır yüksekliği ve satır arası boşluk.
 _ROW_PITCH = 64
@@ -49,16 +51,6 @@ _MAX_VISIBLE_ROWS = 2.5
 _SHORT_PAGE_HEIGHT = 780
 _MAX_VISIBLE_ROWS_SHORT = 1.5
 _SEPARATOR = "  •  "
-
-
-def _file_version(path: str) -> tuple[int, int] | None:
-    """Dosya değişince değişen değer; dosya okunamıyorsa None."""
-    try:
-        status = Path(path).stat()
-    except OSError:
-        return None
-
-    return status.st_mtime_ns, status.st_size
 
 
 def _single_layer(preview: BatesPreviewResult) -> tuple[tuple, tuple]:
@@ -234,7 +226,7 @@ class BatesPage(PreviewToolPage):
     def _on_files_changed(self) -> None:
         index = self._preview.document_index
         self._versions = {
-            path: self._versions.get(path) or _file_version(path)
+            path: self._versions.get(path) or file_version(path)
             for path in self._paths
         }
         self._update_page_limit()
@@ -264,7 +256,7 @@ class BatesPage(PreviewToolPage):
         changed = set()
 
         for path in self._paths:
-            version = _file_version(path)
+            version = file_version(path)
 
             if version is None or version == self._versions[path]:
                 continue
@@ -272,7 +264,7 @@ class BatesPage(PreviewToolPage):
             self._versions[path] = version
 
             try:
-                info = backend_gateway.inspect_pdf(path)
+                info = call_in_background(backend_gateway.inspect_pdf, path)
             except backend_gateway.OperationError:
                 # Nedenini numaralandırma bildirir.
                 continue

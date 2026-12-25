@@ -28,6 +28,7 @@ from pdf_reme.presentation.backend_gateway import (
     OperationError,
 )
 from pdf_reme.presentation.document_format import (
+    file_version,
     format_document_meta,
     format_file_size,
     type_icon,
@@ -44,7 +45,10 @@ from pdf_reme.presentation.widgets.reorderable_list import (
     ReorderableRowList,
     move_item,
 )
-from pdf_reme.presentation.widgets.task_runner import TaskRunner
+from pdf_reme.presentation.widgets.task_runner import (
+    TaskRunner,
+    call_in_background,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -110,6 +114,8 @@ class ConvertPage(QWidget):
         self._paths: list[str] = []
         self._pdf_error: str | None = None
         self._pdf_page_count: int | None = None
+        # Okunan PDF'lerin dosya sürümü ve sayfa sayısı
+        self._page_counts: dict[str, tuple[tuple[int, int] | None, int]] = {}
         self._resolver = EncryptedPdfResolver(self)
 
         self._runner = TaskRunner(self)
@@ -678,7 +684,7 @@ class ConvertPage(QWidget):
         # Şifreli/bozuk PDF'i dönüştürmeden önce göster.
         for path in self._paths:
             try:
-                count = backend_gateway.read_pdf_page_count(path)
+                count = self._page_count(path)
 
             except OperationError as error:
                 self._pdf_error = error.reason
@@ -686,6 +692,20 @@ class ConvertPage(QWidget):
 
             if single:
                 self._pdf_page_count = count
+
+    def _page_count(self, path: str) -> int:
+        """Değişmeyen dosya yeniden okunmaz; liste her yenilendiğinde sorulur."""
+        version = file_version(path)
+        known = self._page_counts.get(path)
+
+        if known is None or version is None or known[0] != version:
+            known = (
+                version,
+                call_in_background(backend_gateway.read_pdf_page_count, path),
+            )
+            self._page_counts[path] = known
+
+        return known[1]
 
     def _rebuild_file_rows(self, kind: str) -> None:
         reorderable = len(self._paths) > 1
@@ -845,7 +865,9 @@ class ConvertPage(QWidget):
 
             if Path(path).suffix.lower() == ".pdf":
                 try:
-                    info = backend_gateway.inspect_pdf(path)
+                    info = call_in_background(
+                        backend_gateway.inspect_pdf, path
+                    )
                 except OperationError as error:
                     rejected.append(
                         DialogItem(

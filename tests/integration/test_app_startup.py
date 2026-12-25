@@ -119,6 +119,10 @@ def check(window):
     # Açılışta yalnızca görünen sayfa kurulur.
     assert list(window._pages) == ["dashboard"]
 
+    # İkonlar tema değişmeden de yerindedir.
+    for key, button in window.sidebar._buttons.items():
+        assert not button.icon().isNull(), key
+
     # Sonradan kurulan sayfa geçerli dil ve temayla gelir.
     get_language_manager().set_language("en")
     window._apply_theme("dark")
@@ -135,10 +139,18 @@ def check(window):
     for key in PAGE_CLASSES:
         window.show_page(key)
     assert window._pages["merge"] is merge
+
+    # Tema yeniden uygulanınca yeni bir ikon ortaya çıkmaz: eksik kalan yoktur.
+    def without_icon():
+        return [b for b in window.findChildren(QAbstractButton) if b.icon().isNull()]
+
+    missing = without_icon()
+    window._apply_theme("dark")
+    assert without_icon() == missing
     assert window.page_stack.count() == len(PAGE_CLASSES)
 
 
-from PySide6.QtWidgets import QLabel
+from PySide6.QtWidgets import QAbstractButton, QLabel
 
 
 def before_start(self):

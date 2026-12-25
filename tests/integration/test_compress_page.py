@@ -575,6 +575,10 @@ assert dict(dialog["details"]) == {
     "Target": "512 KB · 512 KB over",
     "Time": "1.2 s",
 }
+
+# Süren inceleme, uygulamanın kapanışındaki gibi durdurulup beklenir.
+page.shutdown()
+task_runner.wait_for_abandoned_tasks()
 """
 
 COLORS = r"""
@@ -697,6 +701,10 @@ assert dict(result_dialog()["details"])["Color"] == " · ".join(
         note("gray", "en", count=3),
     ]
 )
+
+# Süren inceleme, uygulamanın kapanışındaki gibi durdurulup beklenir.
+page.shutdown()
+task_runner.wait_for_abandoned_tasks()
 """
 
 CANCEL = r"""

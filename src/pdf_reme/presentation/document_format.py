@@ -1,5 +1,6 @@
 from collections.abc import Callable, Sequence
 from datetime import datetime
+from pathlib import Path
 
 from pdf_reme.infrastructure.database.models.document import Document
 from pdf_reme.presentation.backend_gateway import PdfInfo
@@ -22,6 +23,16 @@ def type_icon(
     document_type: str | None,
 ) -> tuple[str, str]:
     return TYPE_ICON_MAP.get(document_type or "", DEFAULT_TYPE_ICON)
+
+
+def file_version(path: str) -> tuple[int, int] | None:
+    """Dosya değişince değişen değer; dosya okunamıyorsa None."""
+    try:
+        status = Path(path).stat()
+    except OSError:
+        return None
+
+    return status.st_mtime_ns, status.st_size
 
 
 def format_file_size(

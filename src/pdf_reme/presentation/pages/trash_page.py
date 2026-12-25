@@ -13,6 +13,7 @@ from pdf_reme.infrastructure.database.models.document import Document
 from pdf_reme.presentation import backend_gateway
 from pdf_reme.presentation.pages.document_list_page import DocumentListPage
 from pdf_reme.presentation.widgets.selection_bar import BulkAction
+from pdf_reme.presentation.widgets.task_runner import call_in_background
 
 
 class TrashPage(DocumentListPage):
@@ -162,7 +163,7 @@ class TrashPage(DocumentListPage):
         if not confirmed:
             return
 
-        backend_gateway.clear_trash()
+        call_in_background(backend_gateway.clear_trash)
         self.refresh()
 
     # ------------------------------------------------------------------

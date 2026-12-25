@@ -5,7 +5,7 @@ from uuid import uuid4
 
 import qtawesome as qta
 import shiboken6
-from PySide6.QtCore import QCoreApplication, QEvent, Qt, QTimer, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtPdf import QPdfDocument
 from PySide6.QtWidgets import (
@@ -15,7 +15,6 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
-    QScrollArea,
     QStackedLayout,
     QVBoxLayout,
     QWidget,
@@ -48,25 +47,22 @@ from pdf_reme.presentation.widgets.file_drop_area import DropOverlay
 from pdf_reme.presentation.widgets.icon_button import describe_button
 from pdf_reme.presentation.widgets.page_scroll_view import PageScrollView
 from pdf_reme.presentation.widgets.page_thumbnail_grid import (
-    THUMB_HEIGHT,
     THUMB_WIDTH,
-    PageThumbnailGrid,
-    render_page_thumbnail,
+    PageThumbnailView,
 )
 from pdf_reme.presentation.widgets.pdf_page_select_dialog import (
     PdfPageSelectDialog,
 )
 from pdf_reme.presentation.widgets.pdf_picker_dialog import PdfPickerDialog
-from pdf_reme.presentation.widgets.task_runner import TaskRunner
+from pdf_reme.presentation.widgets.task_runner import (
+    TaskRunner,
+    call_in_background,
+)
 
 logger = logging.getLogger(__name__)
 
-_THUMBS_PER_TICK = 4
 _BUSY_DELAY_MS = 250
 _STRIP_WIDTH = THUMB_WIDTH + 34
-# `_finish_restore`'un şeridin gerçek yüksekliğinin beklenen değere
-# ulaşmasını bekleme deneme sınırı (bkz. `_finish_restore`).
-_MAX_RESTORE_ATTEMPTS = 6
 
 # `_start_step` odak parametresi: verilmezse seçilecek ilk sayfa kullanılır.
 _AUTO_FOCUS = -1
@@ -134,7 +130,6 @@ class EditPage(QWidget):
         self._page_identities: tuple[PageIdentity, ...] = ()
 
         self._pdf_document = QPdfDocument(self)
-        self._render_queue: list[int] = []
 
         self._job: str | None = None
         self._pending_selection: set[int] = set()
@@ -146,10 +141,9 @@ class EditPage(QWidget):
         self._pending_record: _StepRecord | None = None
         self._busy_text = ""
 
-        # Yenileme sırasında (thumbnail'ler yeniden kurulurken) şeridin
-        # konumu, yerleşim tamamlanmadan bozulmasın diye bastırılır.
+        # Belge yenilenirken sayfa değişimi bildirimleri şeridin korunan
+        # konumunu bozmasın.
         self._restoring = False
-        self._restore_generation = 0
 
         self._runner = TaskRunner(self)
         self._runner.succeeded.connect(self._on_job_succeeded)
@@ -343,30 +337,10 @@ class EditPage(QWidget):
         body_row = QHBoxLayout()
         body_row.setSpacing(14)
 
-        self._grid_scroll = QScrollArea()
-        self._grid_scroll.setObjectName("editStripScroll")
-        self._grid_scroll.setWidgetResizable(True)
-        self._grid_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
-        self._grid_scroll.setHorizontalScrollBarPolicy(
-            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
-        )
-        self._grid_scroll.setFixedWidth(_STRIP_WIDTH)
-
-        self._grid = PageThumbnailGrid(single_column=True)
-        self._grid.page_clicked.connect(self._on_strip_clicked)
-        self._grid.page_dropped.connect(self._on_page_dropped)
-
-        grid_holder = QWidget()
-        grid_holder.setObjectName("editStripContent")
-
-        self._grid_holder = grid_holder
-
-        holder_layout = QVBoxLayout(grid_holder)
-        holder_layout.setContentsMargins(4, 4, 4, 4)
-        holder_layout.addWidget(self._grid)
-        holder_layout.addStretch(1)
-
-        self._grid_scroll.setWidget(grid_holder)
+        self._strip = PageThumbnailView(single_column=True, draggable=True)
+        self._strip.setFixedWidth(_STRIP_WIDTH)
+        self._strip.page_clicked.connect(self._on_strip_clicked)
+        self._strip.page_dropped.connect(self._on_page_dropped)
 
         viewer_column = QVBoxLayout()
         viewer_column.setSpacing(8)
@@ -394,7 +368,7 @@ class EditPage(QWidget):
         viewer_column.addLayout(viewer_bar)
         viewer_column.addWidget(self._view, 1)
 
-        body_row.addWidget(self._grid_scroll)
+        body_row.addWidget(self._strip)
         body_row.addLayout(viewer_column, 1)
 
         layout.addLayout(body_row, 1)
@@ -484,13 +458,13 @@ class EditPage(QWidget):
         self._save_button.setText(tr("edit.save"))
         self._name_input.setPlaceholderText(tr("edit.name_placeholder"))
         self._name_input.setAccessibleName(tr("edit.name_placeholder"))
-        self._grid_scroll.setAccessibleName(tr("edit.page_list"))
+        self._strip.setAccessibleName(tr("edit.page_list"))
         self._view.setAccessibleName(tr("edit.page_view"))
 
         if hasattr(self, "_drop_overlay"):
             self._drop_overlay.retranslate_ui()
 
-        if hasattr(self, "_grid"):
+        if hasattr(self, "_strip"):
             self._update_controls()
 
     def _set_tool_text(
@@ -631,7 +605,7 @@ class EditPage(QWidget):
 
         try:
             info = replace(
-                backend_gateway.inspect_pdf(resolved),
+                call_in_background(backend_gateway.inspect_pdf, resolved),
                 detached_signature=backend_gateway.detached_signature_name(
                     path
                 ),
@@ -662,6 +636,8 @@ class EditPage(QWidget):
     def _release_document(self) -> None:
         # Qt, close() sonrası da nesne yok edilene kadar dosyayı kilitli tutar;
         # geçici klasörün silinebilmesi için belge yeniden oluşturulur.
+        self._strip.set_document(None)
+        self._view.clear()
         self._pdf_document.close()
 
         shiboken6.delete(self._pdf_document)
@@ -669,9 +645,6 @@ class EditPage(QWidget):
         self._pdf_document = QPdfDocument(self)
 
     def _reset_editor(self) -> None:
-        self._render_queue.clear()
-
-        self._view.clear()
         self._release_document()
 
         backend_gateway.discard_edit_workspace(self._workspace)
@@ -688,7 +661,6 @@ class EditPage(QWidget):
         self._notice = ""
         self._page_identities = ()
 
-        self._grid.set_page_count(0)
         self._stack.setCurrentIndex(0)
 
         self._update_controls()
@@ -713,7 +685,10 @@ class EditPage(QWidget):
         `anchor`: büyük görünümün (sayfa no, sayfa içi oran) konumu; verilmezse
         piksel konumu korunur. `focus`: gizliyse görünür yapılacak sayfa.
         """
-        self._render_queue.clear()
+        self._restoring = True
+        self._strip.detach_document()
+        self._view.detach_document()
+
         self._pdf_document.close()
 
         error = self._pdf_document.load(self._states[self._cursor])
@@ -721,7 +696,7 @@ class EditPage(QWidget):
         if error != QPdfDocument.Error.None_:
             self._restoring = False
             self._page_count = 0
-            self._grid.set_page_count(0)
+            self._strip.set_document(None)
             self._view.clear()
             self._update_controls()
 
@@ -734,36 +709,24 @@ class EditPage(QWidget):
             page for page in self._selected if page <= self._page_count
         }
 
-        strip_scroll = self._grid_scroll.verticalScrollBar().value()
-
-        # Thumbnail'ler yeniden yaratılırken yerleşim henüz yapılmadığından
-        # şerit konumu, yenileme bitene kadar (`_finish_restore`) bastırılır.
-        self._restoring = True
-        self._restore_generation += 1
-        generation = self._restore_generation
-
-        self._grid.set_page_count(self._page_count)
-        self._grid.set_selection(self._selected)
-
         labels = self._identity_labels()
-        self._grid.set_identities(labels)
-        self._view.set_identities(labels)
-
-        self._grid_scroll.verticalScrollBar().setValue(strip_scroll)
 
         self._view.set_selection(self._selected)
+        self._view.set_identities(labels)
         self._view.set_document(
             self._pdf_document, keep_scroll=keep_scroll, anchor=anchor
         )
 
-        self._render_queue = list(range(self._page_count))
-
-        QTimer.singleShot(0, self._render_batch)
+        self._strip.set_selection(self._selected)
+        self._strip.set_identities(labels)
+        self._strip.set_document(self._pdf_document, keep_scroll=keep_scroll)
+        self._restoring = False
 
         if focus is not None:
             focus = min(max(1, focus), max(1, self._page_count))
 
             self._view.scroll_to(focus, only_if_hidden=True)
+            self._strip.ensure_visible(focus)
 
         if flash:
             self._view.flash(
@@ -771,75 +734,6 @@ class EditPage(QWidget):
             )
 
         self._update_controls()
-
-        QTimer.singleShot(
-            0,
-            lambda: self._finish_restore(generation, strip_scroll, focus),
-        )
-
-    def _finish_restore(
-        self,
-        generation: int,
-        strip_scroll: int,
-        focus: int | None,
-        attempt: int = 0,
-    ) -> None:
-        """Yeni thumbnail'ler yerleştikten sonra şerit konumunu geri getirir.
-
-        Sayfa SAYISI değişen işlemlerde (sil/kopyala/boş-sayfa-ekle) şeridin
-        gerçek içerik yüksekliği ve dolayısıyla kaydırma çubuğunun aralığı,
-        `QGridLayout`'un yeniden yerleşimi tamamlanana kadar güncel olmayabilir
-        — bu yüzden sabit tek seferlik bir gecikme yerine, gerçek yükseklik
-        beklenen değere ulaşana kadar (üst sınırlı) yeniden denenir. Sayfa
-        sayısı değişmeyen işlemlerde (döndür/sırala) beklenen yükseklik zaten
-        ilk denemede karşılanır, bu yüzden onlarda gözle görülür bir gecikme
-        olmaz.
-        """
-        if generation != self._restore_generation or not shiboken6.isValid(
-            self
-        ):
-            return
-
-        self._grid.layout().activate()
-        self._grid_holder.layout().activate()
-
-        QCoreApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest)
-
-        ready = self._grid.height() >= self._grid.expected_height()
-
-        if not ready and attempt < _MAX_RESTORE_ATTEMPTS:
-            QTimer.singleShot(
-                0,
-                lambda: self._finish_restore(
-                    generation, strip_scroll, focus, attempt + 1
-                ),
-            )
-            return
-
-        self._restoring = False
-
-        self._grid_scroll.verticalScrollBar().setValue(strip_scroll)
-
-        if focus is not None:
-            self._ensure_strip_visible(focus)
-
-    def _render_batch(self) -> None:
-        for _ in range(_THUMBS_PER_TICK):
-            if not self._render_queue:
-                return
-
-            index = self._render_queue.pop(0)
-
-            if index >= len(self._grid.thumbs):
-                continue
-
-            pixmap = render_page_thumbnail(self._pdf_document, index)
-
-            if pixmap is not None:
-                self._grid.thumbs[index].set_pixmap(pixmap)
-
-        if self._render_queue:
-            QTimer.singleShot(0, self._render_batch)
 
     # ------------------------------------------------------------------
     # Seçim
@@ -896,51 +790,16 @@ class EditPage(QWidget):
     def _apply_selection(self, selection: set[int]) -> None:
         self._selected = selection
 
-        self._grid.set_selection(selection)
+        self._strip.set_selection(selection)
         self._view.set_selection(selection)
 
         self._update_controls()
 
     def _on_current_page_changed(self, page_number: int) -> None:
-        self._ensure_strip_visible(page_number)
+        if not self._restoring:
+            self._strip.ensure_visible(page_number)
+
         self._update_page_indicator()
-
-    def _ensure_strip_visible(self, page_number: int) -> None:
-        if self._restoring:
-            return
-
-        thumbs = self._grid.thumbs
-
-        if not 1 <= page_number <= len(thumbs):
-            return
-
-        offset = self._grid.expected_offset(page_number - 1)
-
-        if offset is None:
-            self._grid_scroll.ensureWidgetVisible(
-                thumbs[page_number - 1], 0, 24
-            )
-            return
-
-        # `ensureWidgetVisible`, hedef widget'ın GERÇEK `geometry()`'sine
-        # bakar; şerit az önce yeniden kurulduysa bu değer henüz Qt tarafından
-        # hesaplanmamış olabilir (bkz. `_finish_restore`). Konumu, layout'un
-        # kendi zamanlamasına bağlı kalmadan burada analitik hesaplıyoruz.
-        holder_margin_top = (
-            self._grid_holder.layout().contentsMargins().top()
-        )
-        top = offset + holder_margin_top
-        bottom = top + THUMB_HEIGHT
-        margin = 24
-
-        scrollbar = self._grid_scroll.verticalScrollBar()
-        viewport_height = self._grid_scroll.viewport().height()
-        value = scrollbar.value()
-
-        if top - margin < value:
-            scrollbar.setValue(max(0, top - margin))
-        elif bottom + margin > value + viewport_height:
-            scrollbar.setValue(bottom + margin - viewport_height)
 
     def _update_page_indicator(self) -> None:
         tr = self._language_manager.tr
@@ -1074,7 +933,7 @@ class EditPage(QWidget):
             return
 
         try:
-            backend_gateway.read_pdf_page_count(resolved)
+            call_in_background(backend_gateway.read_pdf_page_count, resolved)
 
         except OperationError as error:
             self._show_error(error.reason)

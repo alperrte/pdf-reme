@@ -28,6 +28,7 @@ from pdf_reme.presentation.widgets.encrypted_pdf_password_dialog import (
 )
 from pdf_reme.presentation.widgets.file_drop_area import DropOverlay
 from pdf_reme.presentation.widgets.selection_bar import BulkAction
+from pdf_reme.presentation.widgets.task_runner import call_in_background
 
 logger = logging.getLogger(__name__)
 
@@ -272,7 +273,7 @@ class LibraryPage(DocumentListPage):
         passwords: dict[str, str] = {}
 
         for path in paths:
-            if _is_encrypted_pdf(path):
+            if call_in_background(_is_encrypted_pdf, path):
                 password = EncryptedPdfPasswordDialog.prompt(
                     self, path=path, file_name=Path(path).name
                 )
@@ -295,8 +296,8 @@ class LibraryPage(DocumentListPage):
             return
 
         try:
-            outcomes = backend_gateway.import_documents(
-                paths, passwords=passwords
+            outcomes = call_in_background(
+                backend_gateway.import_documents, paths, passwords=passwords
             )
 
         except Exception:

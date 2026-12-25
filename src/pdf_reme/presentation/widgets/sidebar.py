@@ -81,7 +81,7 @@ class Sidebar(QFrame):
 
         self._setup_ui()
 
-        self._apply_shadow()
+        self.apply_theme()
 
     def _setup_ui(
         self,

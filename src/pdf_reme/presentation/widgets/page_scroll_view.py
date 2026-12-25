@@ -1,8 +1,9 @@
 from bisect import bisect_right
+from collections.abc import Callable
 
 import shiboken6
 from PySide6.QtCore import QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QPixmap
+from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtPdf import QPdfDocument
 from PySide6.QtWidgets import (
     QLabel,
@@ -11,11 +12,15 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from pdf_reme.presentation.widgets.page_image_loader import PageImageLoader
+
 _MARGIN = 22
 _SPACING = 20
 _LABEL_HEIGHT = 22
 _LABEL_GAP = 4
 _IDENTITY_HEIGHT = 16
+# Sayfa görüntüsünün altındaki iki yazı satırı
+_CAPTION_HEIGHT = _LABEL_GAP + _LABEL_HEIGHT + _LABEL_GAP + _IDENTITY_HEIGHT
 
 _MIN_ZOOM = 0.4
 _MAX_ZOOM = 3.0
@@ -23,7 +28,6 @@ _ZOOM_STEP = 1.25
 
 _MAX_FIT_WIDTH = 900
 _MAX_RENDER_WIDTH = 2400
-_RENDERS_PER_TICK = 2
 _MAX_CACHED_PAGES = 10
 _FLASH_MS = 900
 _DEFAULT_PAGE_SIZE = (595.0, 842.0)
@@ -34,14 +38,10 @@ class PageSlot(QWidget):
 
     clicked = Signal(int)
 
-    def __init__(
-        self,
-        page_number: int,
-        parent: QWidget | None = None,
-    ) -> None:
+    def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
 
-        self.page_number = page_number
+        self.page_number = 0
 
         self.setCursor(Qt.CursorShape.PointingHandCursor)
 
@@ -55,7 +55,7 @@ class PageSlot(QWidget):
         self._frame.setProperty("flash", False)
         self._frame.setScaledContents(True)
 
-        self._number = QLabel(str(page_number))
+        self._number = QLabel()
         self._number.setObjectName("pageViewNumber")
         self._number.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._number.setFixedHeight(_LABEL_HEIGHT)
@@ -69,6 +69,10 @@ class PageSlot(QWidget):
         layout.addWidget(self._number)
         layout.addWidget(self._identity)
 
+    def set_page_number(self, page_number: int) -> None:
+        self.page_number = page_number
+        self._number.setText(str(page_number))
+
     def set_identity_text(self, text: str) -> None:
         """Orijinal sayfa kimliği ikinci satırı; boşsa görünmez metin kalır
         (gürültü yok), ama yükseklik hesaplarını basit tutmak için satır
@@ -77,20 +81,10 @@ class PageSlot(QWidget):
 
     def set_page_size(self, width: int, height: int) -> None:
         self._frame.setFixedSize(width, height)
-        self.setFixedSize(
-            width,
-            height
-            + _LABEL_GAP
-            + _LABEL_HEIGHT
-            + _LABEL_GAP
-            + _IDENTITY_HEIGHT,
-        )
+        self.setFixedSize(width, height + _CAPTION_HEIGHT)
 
     def set_pixmap(self, pixmap: QPixmap) -> None:
         self._frame.setPixmap(pixmap)
-
-    def has_pixmap(self) -> bool:
-        return not self._frame.pixmap().isNull()
 
     def set_selected(self, selected: bool) -> None:
         self._set_frame_flag("selected", selected)
@@ -120,7 +114,8 @@ class PageSlot(QWidget):
 class PageScrollView(QScrollArea):
     """PDF sayfalarını Acrobat gibi alt alta gösteren kaydırmalı görünüm.
 
-    Yalnızca görünür alana yakın sayfalar çizilir; diğerleri beyaz çerçevedir.
+    Yalnızca görünür alana yakın sayfaların bileşeni kurulur ve kaydırdıkça
+    yeniden kullanılır; sayfa çizilene kadar beyaz çerçeve görünür.
     Zoom 1.0, "genişliğe sığdır" anlamına gelir.
     """
 
@@ -146,11 +141,16 @@ class PageScrollView(QScrollArea):
         self.setWidget(self._content)
 
         self._document: QPdfDocument | None = None
-        self._slots: list[PageSlot] = []
+        # Görünür alana yakın sayfalar (0 tabanlı sıra) ve yedekleri
+        self._slots: dict[int, PageSlot] = {}
+        self._spare_slots: list[PageSlot] = []
         self._point_sizes: list[tuple[float, float]] = []
+        self._sizes: list[QSize] = []
         self._offsets: list[int] = []
-        self._rendered: dict[int, int] = {}
+        # Çizilmiş sayfalar: istenen genişlik ve görüntü
+        self._images: dict[int, tuple[int, QPixmap]] = {}
         self._selected: set[int] = set()
+        self._flashing: set[int] = set()
         self._identities: list[str] = []
         self._zoom = 1.0
         self._current = 0
@@ -162,7 +162,15 @@ class PageScrollView(QScrollArea):
         self._render_timer = QTimer(self)
         self._render_timer.setSingleShot(True)
         self._render_timer.setInterval(0)
-        self._render_timer.timeout.connect(self._render_tick)
+        self._render_timer.timeout.connect(self._request_images)
+
+        self._loader = PageImageLoader(self)
+        self._loader.image_ready.connect(self._on_image_ready)
+
+        self._flash_timer = QTimer(self)
+        self._flash_timer.setSingleShot(True)
+        self._flash_timer.setInterval(_FLASH_MS)
+        self._flash_timer.timeout.connect(self._clear_flash)
 
         self._resize_timer = QTimer(self)
         self._resize_timer.setSingleShot(True)
@@ -181,11 +189,11 @@ class PageScrollView(QScrollArea):
 
     @property
     def current_page(self) -> int:
-        return self._current + 1 if self._slots else 0
+        return self._current + 1 if self._point_sizes else 0
 
     @property
     def page_count(self) -> int:
-        return len(self._slots)
+        return len(self._point_sizes)
 
     def set_document(
         self,
@@ -202,8 +210,14 @@ class PageScrollView(QScrollArea):
         # geçersiz; bu belge/durum için yeni bir nesil başlatılır.
         self._scroll_generation += 1
 
+        self._loader.set_document(document)
         self._document = document
-        self._clear_slots()
+        self._images.clear()
+        self._flashing.clear()
+        self._point_sizes = []
+
+        for index in list(self._slots):
+            self._release_slot(index)
 
         count = document.pageCount() if document is not None else 0
 
@@ -214,14 +228,6 @@ class PageScrollView(QScrollArea):
                 self._point_sizes.append(_DEFAULT_PAGE_SIZE)
             else:
                 self._point_sizes.append((size.width(), size.height()))
-
-            slot = PageSlot(index + 1, self._content)
-            slot.clicked.connect(self.page_clicked)
-            slot.set_selected(index + 1 in self._selected)
-            slot.show()
-
-            self._slots.append(slot)
-            self._apply_identity(slot)
 
         self._current = min(self._current, max(0, count - 1))
 
@@ -240,6 +246,12 @@ class PageScrollView(QScrollArea):
         self._update_current()
         self._schedule_render()
 
+    def detach_document(self) -> None:
+        """Görünümü ve konumu koruyarak belgeyi bırakır; belge bundan sonra
+        kapatılıp yeniden yüklenebilir. Ardından `set_document` çağrılmalıdır."""
+        self._loader.set_document(None)
+        self._document = None
+
     def scroll_position(self) -> tuple[int, float]:
         """Görünümün üst kenarındaki sayfa (1 tabanlı) + sayfa içi oran."""
         index, fraction = self._anchor()
@@ -252,28 +264,24 @@ class PageScrollView(QScrollArea):
     def set_selection(self, selected: set[int]) -> None:
         self._selected = set(selected)
 
-        for slot in self._slots:
+        for slot in self._slots.values():
             slot.set_selected(slot.page_number in self._selected)
 
     def set_identities(self, labels: list[str]) -> None:
-        """`labels[i]`: (i+1). sayfanın ikinci satır metni (boş = gösterme).
-
-        `set_document` slot'ları yeniden yarattığı için (`set_selection` ile
-        aynı desen), değer burada saklanır ve slot oluşturulurken uygulanır.
-        """
+        """`labels[i]`: (i+1). sayfanın ikinci satır metni (boş = gösterme)."""
         self._identities = list(labels)
 
-        for slot in self._slots:
-            self._apply_identity(slot)
+        for index, slot in self._slots.items():
+            slot.set_identity_text(self._identity(index))
 
     def scroll_to(self, page: int, *, only_if_hidden: bool = False) -> None:
         index = page - 1
 
-        if not 0 <= index < len(self._slots):
+        if not 0 <= index < len(self._sizes):
             return
 
         top = self._offsets[index]
-        height = self._slots[index].height()
+        height = self._slot_height(index)
 
         value = self.verticalScrollBar().value()
         viewport_height = self.viewport().height()
@@ -289,21 +297,17 @@ class PageScrollView(QScrollArea):
         )
 
     def flash(self, pages) -> None:
-        slots = [
-            self._slots[page - 1]
-            for page in pages
-            if 1 <= page <= len(self._slots)
-        ]
+        self._flashing = set(pages)
+        self._show_flash()
+        self._flash_timer.start()
 
-        for slot in slots:
-            slot.set_flash(True)
+    def _clear_flash(self) -> None:
+        self._flashing.clear()
+        self._show_flash()
 
-        def clear_flash() -> None:
-            for slot in slots:
-                if shiboken6.isValid(slot):
-                    slot.set_flash(False)
-
-        QTimer.singleShot(_FLASH_MS, clear_flash)
+    def _show_flash(self) -> None:
+        for slot in self._slots.values():
+            slot.set_flash(slot.page_number in self._flashing)
 
     def zoom_in(self) -> None:
         self.set_zoom(self._zoom * _ZOOM_STEP)
@@ -329,23 +333,11 @@ class PageScrollView(QScrollArea):
     # Yerleşim
     # ------------------------------------------------------------------
 
-    def _apply_identity(self, slot: PageSlot) -> None:
-        index = slot.page_number - 1
+    def _identity(self, index: int) -> str:
+        return self._identities[index] if index < len(self._identities) else ""
 
-        slot.set_identity_text(
-            self._identities[index] if index < len(self._identities) else ""
-        )
-
-    def _clear_slots(self) -> None:
-        for slot in self._slots:
-            slot.hide()
-            slot.setParent(None)
-            slot.deleteLater()
-
-        self._slots = []
-        self._point_sizes = []
-        self._offsets = []
-        self._rendered = {}
+    def _slot_height(self, index: int) -> int:
+        return self._sizes[index].height() + _CAPTION_HEIGHT
 
     def _fit_width(self) -> int:
         available = self.viewport().width() - 2 * _MARGIN
@@ -355,8 +347,10 @@ class PageScrollView(QScrollArea):
     def _relayout(self) -> None:
         viewport = self.viewport().size()
 
-        if not self._slots:
-            self._offsets = []
+        self._sizes = []
+        self._offsets = []
+
+        if not self._point_sizes:
             self._content.resize(viewport)
             return
 
@@ -365,33 +359,39 @@ class PageScrollView(QScrollArea):
 
         y = _MARGIN
         widest = 0
-        offsets: list[int] = []
 
-        for slot, (point_width, point_height) in zip(
-            self._slots, self._point_sizes
+        for index, (point_width, point_height) in enumerate(
+            self._point_sizes
         ):
             width = max(48, round(fit * point_width / max_point_width))
             height = max(48, round(width * point_height / point_width))
 
-            slot.set_page_size(width, height)
-
-            offsets.append(y)
+            self._sizes.append(QSize(width, height))
+            self._offsets.append(y)
             widest = max(widest, width)
 
-            y += slot.height() + _SPACING
-
-        self._offsets = offsets
+            y += self._slot_height(index) + _SPACING
 
         content_width = max(viewport.width(), widest + 2 * _MARGIN)
         content_height = max(y - _SPACING + _MARGIN, viewport.height())
 
         self._content.resize(content_width, content_height)
 
-        for slot, offset in zip(self._slots, offsets):
-            slot.move((content_width - slot.width()) // 2, offset)
+        for index, slot in self._slots.items():
+            self._place_slot(index, slot)
+
+        self._sync_slots()
+
+    def _place_slot(self, index: int, slot: PageSlot) -> None:
+        size = self._sizes[index]
+
+        slot.set_page_size(size.width(), size.height())
+        slot.move(
+            (self._content.width() - size.width()) // 2, self._offsets[index]
+        )
 
     def _anchor(self) -> tuple[int, float]:
-        if not self._slots:
+        if not self._sizes:
             return 0, 0.0
 
         value = self.verticalScrollBar().value()
@@ -399,22 +399,22 @@ class PageScrollView(QScrollArea):
             0, bisect_right(self._offsets, value + _SPACING // 2) - 1
         )
 
-        height = max(1, self._slots[index].height())
+        height = self._slot_height(index)
 
         return index, (value - self._offsets[index]) / height
 
     def _restore_anchor(self, anchor: tuple[int, float]) -> None:
         index, fraction = anchor
 
-        if not self._slots:
+        if not self._sizes:
             return
 
-        index = min(index, len(self._slots) - 1)
+        index = min(index, len(self._sizes) - 1)
 
         self.verticalScrollBar().setValue(
             round(
                 self._offsets[index]
-                + fraction * self._slots[index].height()
+                + fraction * self._slot_height(index)
             )
         )
 
@@ -442,7 +442,7 @@ class PageScrollView(QScrollArea):
             )
 
     def _on_resized(self) -> None:
-        if self._slots:
+        if self._sizes:
             self._relayout_keeping_position()
 
     def resizeEvent(self, event) -> None:
@@ -474,11 +474,12 @@ class PageScrollView(QScrollArea):
     # ------------------------------------------------------------------
 
     def _on_scrolled(self, _value: int) -> None:
+        self._sync_slots()
         self._update_current()
         self._schedule_render()
 
     def _update_current(self) -> None:
-        if not self._slots:
+        if not self._sizes:
             return
 
         center = (
@@ -488,7 +489,7 @@ class PageScrollView(QScrollArea):
         index = max(
             0,
             min(
-                len(self._slots) - 1,
+                len(self._sizes) - 1,
                 bisect_right(self._offsets, center) - 1,
             ),
         )
@@ -506,81 +507,95 @@ class PageScrollView(QScrollArea):
 
         return min(
             _MAX_RENDER_WIDTH,
-            max(1, round(self._slots[index].width() * dpr)),
+            max(1, round(self._sizes[index].width() * dpr)),
         )
 
-    def _render_tick(self) -> None:
-        document = self._document
+    def _near_indexes(self) -> range:
+        """Görünür alana en çok bir ekran uzaktaki sayfalar."""
+        top = self.verticalScrollBar().value()
+        height = self.viewport().height()
 
-        if (
-            document is None
-            or not shiboken6.isValid(document)
-            or not self._slots
-        ):
+        first = max(0, bisect_right(self._offsets, top - height) - 1)
+        last = bisect_right(self._offsets, top + 2 * height)
+
+        return range(first, last)
+
+    def _sync_slots(self) -> None:
+        near = self._near_indexes()
+
+        for index in [index for index in self._slots if index not in near]:
+            self._release_slot(index)
+
+        for index in near:
+            if index not in self._slots:
+                self._show_slot(index)
+
+    def _show_slot(self, index: int) -> None:
+        if self._spare_slots:
+            slot = self._spare_slots.pop()
+        else:
+            slot = PageSlot(self._content)
+            slot.clicked.connect(self.page_clicked)
+
+        page_number = index + 1
+        slot.set_page_number(page_number)
+        slot.set_identity_text(self._identity(index))
+        slot.set_selected(page_number in self._selected)
+        slot.set_flash(page_number in self._flashing)
+        slot.set_pixmap(
+            self._images[index][1] if index in self._images else QPixmap()
+        )
+
+        self._place_slot(index, slot)
+        slot.show()
+
+        self._slots[index] = slot
+
+    def _release_slot(self, index: int) -> None:
+        slot = self._slots.pop(index)
+        slot.hide()
+        self._spare_slots.append(slot)
+
+    def _request_images(self) -> None:
+        if self._document is None or not self._sizes:
             return
 
-        bar = self.verticalScrollBar()
         viewport_height = self.viewport().height()
-
-        near_top = bar.value() - viewport_height
-        near_bottom = bar.value() + 2 * viewport_height
-        center = bar.value() + viewport_height // 2
-
-        pending = []
-
-        for index, slot in enumerate(self._slots):
-            top = self._offsets[index]
-            bottom = top + slot.height()
-
-            if bottom < near_top or top > near_bottom:
-                continue
-
-            if self._rendered.get(index) != self._target_width(index):
-                distance = abs((top + bottom) // 2 - center)
-                pending.append((distance, index))
-
-        pending.sort()
-
-        for _, index in pending[:_RENDERS_PER_TICK]:
-            self._render_page(document, index)
-
-        self._evict(center, viewport_height)
-
-        if len(pending) > _RENDERS_PER_TICK:
-            self._schedule_render()
-
-    def _render_page(self, document: QPdfDocument, index: int) -> None:
-        width = self._target_width(index)
-
-        point_width, point_height = self._point_sizes[index]
-        height = max(1, round(width * point_height / point_width))
-
-        image = document.render(index, QSize(width, height))
-
-        if image.isNull():
-            self._rendered[index] = width
-            return
-
-        self._slots[index].set_pixmap(QPixmap.fromImage(image))
-
-        self._rendered[index] = width
-
-    def _evict(self, center: int, viewport_height: int) -> None:
-        keep = 3 * viewport_height
+        center = self.verticalScrollBar().value() + viewport_height // 2
 
         def distance(index: int) -> int:
-            slot = self._slots[index]
+            middle = self._offsets[index] + self._slot_height(index) // 2
 
-            return abs(self._offsets[index] + slot.height() // 2 - center)
+            return abs(middle - center)
 
-        for index in [
-            index for index in self._rendered if distance(index) > keep
-        ]:
-            self._slots[index].set_pixmap(QPixmap())
-            del self._rendered[index]
+        self._evict(distance, 3 * viewport_height)
+        self._loader.want(
+            (index, self._target_size(index))
+            for index in sorted(self._slots, key=distance)
+            if index not in self._images
+            or self._images[index][0] != self._target_width(index)
+        )
 
-        while len(self._rendered) > _MAX_CACHED_PAGES:
-            farthest = max(self._rendered, key=distance)
+    def _target_size(self, index: int) -> QSize:
+        width = self._target_width(index)
+        point_width, point_height = self._point_sizes[index]
 
-            self._slots[farthest].set_pixmap(QPixmap())
-            del self._rendered[farthest]
+        return QSize(width, max(1, round(width * point_height / point_width)))
+
+    def _on_image_ready(self, index: int, image: QImage) -> None:
+        # Çizilemeyen sayfa beyaz kalır ve yeniden istenmez.
+        pixmap = QPixmap.fromImage(image) if not image.isNull() else QPixmap()
+        self._images[index] = (image.width() or self._target_width(index), pixmap)
+
+        if index in self._slots:
+            self._slots[index].set_pixmap(pixmap)
+
+    def _evict(self, distance: Callable[[int], int], keep: int) -> None:
+        """Ekranda olmayan uzak sayfaların görüntüsünü bırakır."""
+        by_distance = sorted(self._images, key=distance)
+
+        for position, index in enumerate(by_distance):
+            if index not in self._slots and (
+                position >= _MAX_CACHED_PAGES or distance(index) > keep
+            ):
+                del self._images[index]

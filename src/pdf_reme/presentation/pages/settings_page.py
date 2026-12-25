@@ -28,6 +28,7 @@ from pdf_reme.presentation.update_checker import (
 )
 from pdf_reme.presentation.widgets.app_dialog import AppDialog
 from pdf_reme.presentation.widgets.option_check_box import OptionCheckBox
+from pdf_reme.presentation.widgets.task_runner import call_in_background
 
 logger = logging.getLogger(__name__)
 
@@ -413,7 +414,7 @@ class SettingsPage(QWidget):
         self._sync_appearance()
 
         try:
-            summary = backend_gateway.storage_summary()
+            summary = call_in_background(backend_gateway.storage_summary)
 
         except Exception:
             logger.exception("Depolama özeti alınamadı")
@@ -503,7 +504,7 @@ class SettingsPage(QWidget):
             return
 
         try:
-            count = backend_gateway.clear_trash()
+            count = call_in_background(backend_gateway.clear_trash)
 
         except Exception:
             logger.exception("Çöp kutusu boşaltılamadı")
@@ -519,7 +520,7 @@ class SettingsPage(QWidget):
         tr = self._language_manager.tr
 
         try:
-            freed = backend_gateway.clear_temp_files()
+            freed = call_in_background(backend_gateway.clear_temp_files)
 
         except Exception:
             logger.exception("Geçici dosyalar temizlenemedi")

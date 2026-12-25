@@ -1883,6 +1883,14 @@ QToolTip {
     border: 2px solid #2563EB;
 }
 
+#editThumb[current="true"] {
+    border: 1px solid #2563EB;
+}
+
+#editThumb[selected="true"][current="true"] {
+    border: 3px solid #2563EB;
+}
+
 #editThumbImage {
     background-color: #F2F5FA;
 
@@ -2162,6 +2170,14 @@ QToolTip {
     border: 2px solid #3B82F6;
 }
 
+#appRoot[theme="dark"] #editThumb[current="true"] {
+    border: 1px solid #60A5FA;
+}
+
+#appRoot[theme="dark"] #editThumb[selected="true"][current="true"] {
+    border: 3px solid #60A5FA;
+}
+
 #appRoot[theme="dark"] #editThumbImage {
     background-color: #1F2638;
 }
@@ -2313,14 +2329,6 @@ QToolTip {
     background-color: #2563EB;
 
     border-color: #2563EB;
-}
-
-#editStripScroll,
-#editStripScroll QWidget#qt_scrollarea_viewport,
-#editStripContent {
-    background-color: transparent;
-
-    border: none;
 }
 
 #pageScrollArea {

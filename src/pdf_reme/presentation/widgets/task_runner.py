@@ -1,10 +1,14 @@
 from collections.abc import Callable
 
-from PySide6.QtCore import QObject, QThread, Signal
+from PySide6.QtCore import QEventLoop, QObject, Qt, QThread, QTimer, Signal
+from PySide6.QtGui import QGuiApplication
 
 from pdf_reme.application.compression.cancellation import (
     CancellationToken,
 )
+
+# Bundan uzun süren kısa işlerde bekleme imleci gösterilir.
+_WAIT_CURSOR_DELAY_MS = 300
 
 
 class _TaskThread(QThread):
@@ -56,6 +60,50 @@ _abandoned: list[QThread] = []
 def wait_for_abandoned_tasks() -> None:
     while _abandoned:
         _abandoned.pop().wait()
+
+
+def call_in_background(function: Callable[..., object], *args, **kwargs):
+    """İşlevi iş parçacığında çalıştırıp sonucunu bekler; hatası çağırana iletilir.
+
+    Akışı bölmeye değmeyen kısa işler (dosya inceleme gibi) içindir: pencere
+    boyanmaya devam eder, kullanıcı girdisi iş bitene dek sırada bekler.
+    """
+    outcome: list[tuple[bool, object]] = []
+    loop = QEventLoop()
+    cursor_timer = QTimer(loop)
+    cursor_timer.setSingleShot(True)
+    cursor_timer.timeout.connect(
+        lambda: QGuiApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+    )
+
+    def run() -> None:
+        # İş parçacığı sınırı: her hata çağırana iletilir.
+        try:
+            outcome.append((True, function(*args, **kwargs)))
+        except Exception as error:  # noqa: BLE001
+            outcome.append((False, error))
+
+    thread = _TaskThread(run)
+    thread.finished.connect(loop.quit)
+    thread.start()
+    cursor_timer.start(_WAIT_CURSOR_DELAY_MS)
+
+    loop.exec(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
+
+    # Uygulama kapanırken döngü işten önce biter.
+    thread.wait()
+
+    if cursor_timer.isActive():
+        cursor_timer.stop()
+    else:
+        QGuiApplication.restoreOverrideCursor()
+
+    succeeded, payload = outcome[0]
+
+    if not succeeded:
+        raise payload
+
+    return payload
 
 
 class TaskRunner(QObject):

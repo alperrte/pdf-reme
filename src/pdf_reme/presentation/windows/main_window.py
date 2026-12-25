@@ -214,6 +214,7 @@ class MainWindow(QMainWindow):
 
         if page is None:
             page = PAGE_CLASSES[key]()
+            page.apply_theme()
             self._connect_page(page)
             self._pages[key] = page
             self.page_stack.addWidget(page)

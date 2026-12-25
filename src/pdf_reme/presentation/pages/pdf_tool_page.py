@@ -37,7 +37,10 @@ from pdf_reme.presentation.widgets.icon_button import icon_button
 from pdf_reme.presentation.widgets.pdf_picker_dialog import PdfPickerDialog
 from pdf_reme.presentation.widgets.reorderable_list import move_item
 from pdf_reme.presentation.widgets.selection_check import SelectionCheck
-from pdf_reme.presentation.widgets.task_runner import TaskRunner
+from pdf_reme.presentation.widgets.task_runner import (
+    TaskRunner,
+    call_in_background,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -603,7 +606,7 @@ class PdfToolPage(QWidget):
 
         if self.ALLOW_ENCRYPTED:
             try:
-                info = backend_gateway.inspect_pdf(path)
+                info = call_in_background(backend_gateway.inspect_pdf, path)
             except OperationError as error:
                 return None, tr(f"op.error.{error.reason}")
 
@@ -622,7 +625,7 @@ class PdfToolPage(QWidget):
         try:
             # Şifresi çözülen kopyanın yanında ayrık imza bulunmaz.
             self._infos[resolved] = replace(
-                backend_gateway.inspect_pdf(resolved),
+                call_in_background(backend_gateway.inspect_pdf, resolved),
                 detached_signature=backend_gateway.detached_signature_name(
                     path
                 ),
