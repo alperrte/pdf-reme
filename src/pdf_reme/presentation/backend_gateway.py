@@ -37,6 +37,17 @@ from pdf_reme.application.compression.progress import (
 from pdf_reme.application.compression.result import (
     CompressionForecast,
 )
+from pdf_reme.application.enhancement.errors import (
+    EnhancementError,
+    EnhancementErrorReason,
+)
+from pdf_reme.application.enhancement.options import (
+    ScanEnhancementOptions,
+)
+from pdf_reme.application.enhancement.progress import (
+    EnhancementStage,
+)
+from pdf_reme.application.enhancement.result import PagePreview
 from pdf_reme.application.pdf_analysis import PdfAnalysisResult
 from pdf_reme.application.services.import_document_service import (
     ImportDocumentService,
@@ -64,6 +75,10 @@ from pdf_reme.application.use_cases.edit_pdf_pages import (
     EditPdfPagesUseCase,
 )
 from pdf_reme.application.use_cases.encrypt_pdf import EncryptPdfUseCase
+from pdf_reme.application.use_cases.enhance_pdf import (
+    EnhancePdfResult,
+    EnhancePdfUseCase,
+)
 from pdf_reme.application.use_cases.merge_pdfs import MergePdfsUseCase
 from pdf_reme.application.use_cases.split_pdf import SplitPdfUseCase
 from pdf_reme.infrastructure.conversion.image_to_pdf_service import (
@@ -562,6 +577,12 @@ _COMPRESSION_ERROR_CODES = {
     CompressionErrorReason.SOURCE_SIGNED: "signed",
     CompressionErrorReason.SOURCE_CHANGED: "source_changed",
     CompressionErrorReason.SOURCE_TOO_LARGE: "source_too_large",
+}
+
+
+_ENHANCEMENT_ERROR_CODES = {
+    EnhancementErrorReason.NOTHING_TO_ENHANCE: "nothing_to_enhance",
+    EnhancementErrorReason.OUTPUT_INVALID: "enhancement_failed",
 }
 
 
@@ -1410,13 +1431,18 @@ def _stage_text(stage: CompressionStage, attempt: int) -> str:
 
 
 def _compression_failure(error: Exception) -> OperationError:
+    return _logged_failure("Sıkıştırma", error)
+
+
+def _logged_failure(operation: str, error: Exception) -> OperationError:
     """Hatayı koda çevirir ve teknik ayrıntıyı kaydeder. İleti ve dosya
     adı yazılmaz: ikisi de belgenin adını taşıyabilir."""
     failure = _operation_error_from(error)
 
     if failure.reason != "cancelled":
         logger.error(
-            "Sıkıştırma başarısız: code=%s type=%s errno=%s winerror=%s\n%s",
+            "%s başarısız: code=%s type=%s errno=%s winerror=%s\n%s",
+            operation,
             failure.reason,
             type(error).__name__,
             getattr(error, "errno", None),
@@ -1425,6 +1451,99 @@ def _compression_failure(error: Exception) -> OperationError:
         )
 
     return failure
+
+
+def enhance_pdf(
+    path: str,
+    name: str,
+    options: ScanEnhancementOptions,
+    report: ProgressReport | None = None,
+    cancellation: CancellationToken | None = None,
+) -> EnhancePdfResult:
+    # NumPy ve OpenCV yalnızca bu araç kullanılınca yüklenir.
+    from pdf_reme.infrastructure.pdf.enhancement.pipeline import (
+        PdfEnhancementPipeline,
+    )
+
+    progress = _Progress(report)
+    progress(0, "")
+    tr = get_language_manager().tr
+
+    def on_step(stage: EnhancementStage, ratio: float, page: int) -> None:
+        progress(
+            ratio * 100,
+            tr(f"enhance.stage.{stage.value}").format(page=page),
+        )
+
+    published = None
+
+    try:
+        with _scope() as session:
+            use_case = EnhancePdfUseCase(
+                SQLAlchemyDocumentRepository(session),
+                PdfEnhancementPipeline(),
+                AppPaths(),
+            )
+            result = use_case.execute(
+                path, name, options, on_step, cancellation
+            )
+            published = result.outcome.output_path
+
+    except Exception as error:
+        # Kayıt commit edilemediyse yayınlanan dosya sahipsiz kalmasın.
+        if published is not None:
+            with suppress(OSError):
+                published.unlink()
+
+        raise _enhancement_failure(error) from error
+
+    progress(100, "")
+
+    return result
+
+
+class EnhancementPreview:
+    """Açık bir belgenin önizleme oturumu. Çağrılar tek tek yapılmalıdır;
+    farklı iş parçacıklarından gelebilir, aynı anda gelemez."""
+
+    def __init__(self, path: str) -> None:
+        from pdf_reme.infrastructure.pdf.enhancement.preview import (
+            PdfEnhancementPreview,
+        )
+
+        try:
+            self._session = PdfEnhancementPreview(path)
+        except Exception as error:
+            raise _enhancement_failure(error) from error
+
+    @property
+    def page_count(self) -> int:
+        return self._session.page_count
+
+    def render(
+        self,
+        page_number: int,
+        options: ScanEnhancementOptions,
+        cancellation: CancellationToken | None = None,
+    ) -> PagePreview:
+        """Sayfanın (1'den başlar) gerçek çıktıyla aynı yoldan üretilen
+        öncesi ve sonrası. `options.pages` dikkate alınmaz."""
+        try:
+            return self._session.render(page_number, options, cancellation)
+        except Exception as error:
+            raise _enhancement_failure(error) from error
+
+    def close(self) -> None:
+        self._session.close()
+
+
+def _enhancement_failure(error: Exception) -> OperationError:
+    if isinstance(error, EnhancementError):
+        return OperationError(
+            _ENHANCEMENT_ERROR_CODES[error.reason], str(error)
+        )
+
+    return _logged_failure("İyileştirme", error)
 
 
 def encrypt_pdf(

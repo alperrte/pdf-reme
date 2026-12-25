@@ -2476,3 +2476,145 @@ QToolTip {
 #appRoot[theme="dark"] #editPageIndicator {
     color: #D5DCE8;
 }
+
+/* =========================================================
+   TARAMA VE GÖRÜNTÜ İYİLEŞTİRME
+   ========================================================= */
+
+#opSegment[segmentPosition="single"] {
+    border-radius: 10px;
+}
+
+#enhancePage #opSegment {
+    padding: 8px 10px;
+}
+
+#enhancePage #opSegment:focus,
+#enhancePage #opIconButton:focus,
+#enhancePage #opSecondaryButton:focus {
+    border: 1px solid #2563EB;
+}
+
+#enhancePage #opFieldLabel:disabled,
+#enhancePage #opHint:disabled {
+    color: #A9B4C4;
+}
+
+#opSlider {
+    min-height: 22px;
+}
+
+#opSlider::groove:horizontal {
+    height: 4px;
+
+    background: #E5EAF1;
+
+    border-radius: 2px;
+}
+
+#opSlider[filled="true"]::sub-page:horizontal {
+    background: #2563EB;
+
+    border-radius: 2px;
+}
+
+#opSlider::handle:horizontal {
+    width: 12px;
+    height: 12px;
+
+    margin: -6px 0;
+
+    background: #FFFFFF;
+
+    border: 2px solid #2563EB;
+    border-radius: 8px;
+}
+
+#opSlider::handle:horizontal:focus {
+    background: #2563EB;
+
+    border: 2px solid #93C5FD;
+}
+
+#opSlider::handle:horizontal:disabled {
+    border: 2px solid #C5CEDB;
+}
+
+#opSlider[filled="true"]::sub-page:horizontal:disabled {
+    background: #C5CEDB;
+}
+
+#enhanceChip,
+#enhanceBadge {
+    background-color: #FFFFFF;
+
+    border: 1px solid #D7E2F0;
+    border-radius: 8px;
+
+    padding: 4px 10px;
+
+    color: #3A4A63;
+
+    font-family: "Plus Jakarta Sans Medium";
+    font-size: 11px;
+}
+
+#enhanceBadge {
+    border: 1px solid #F59E0B;
+
+    color: #92400E;
+}
+
+#appRoot[theme="dark"] #enhancePage #opSegment:focus,
+#appRoot[theme="dark"] #enhancePage #opIconButton:focus,
+#appRoot[theme="dark"] #enhancePage #opSecondaryButton:focus {
+    border: 1px solid #60A5FA;
+}
+
+#appRoot[theme="dark"] #enhancePage #opFieldLabel:disabled,
+#appRoot[theme="dark"] #enhancePage #opHint:disabled {
+    color: #5A667C;
+}
+
+#appRoot[theme="dark"] #opSlider::groove:horizontal {
+    background: #2C374E;
+}
+
+#appRoot[theme="dark"] #opSlider[filled="true"]::sub-page:horizontal {
+    background: #3B82F6;
+}
+
+#appRoot[theme="dark"] #opSlider::handle:horizontal {
+    background: #171D2C;
+
+    border: 2px solid #3B82F6;
+}
+
+#appRoot[theme="dark"] #opSlider::handle:horizontal:focus {
+    background: #3B82F6;
+
+    border: 2px solid #93C5FD;
+}
+
+#appRoot[theme="dark"] #opSlider::handle:horizontal:disabled {
+    border: 2px solid #3A465F;
+}
+
+#appRoot[theme="dark"] #opSlider[filled="true"]::sub-page:horizontal:disabled {
+    background: #3A465F;
+}
+
+#appRoot[theme="dark"] #enhanceChip,
+#appRoot[theme="dark"] #enhanceBadge {
+    background-color: #171D2C;
+
+    border: 1px solid #2C374E;
+
+    color: #B4BECC;
+}
+
+#appRoot[theme="dark"] #enhanceBadge {
+    border: 1px solid #B45309;
+
+    color: #FCD34D;
+}

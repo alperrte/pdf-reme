@@ -1,7 +1,6 @@
 from pathlib import Path
 
 import qtawesome as qta
-
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QColor, QPixmap
 from PySide6.QtWidgets import (
@@ -20,7 +19,6 @@ from PySide6.QtWidgets import (
 from pdf_reme.presentation.app_info import APP_VERSION
 from pdf_reme.presentation.i18n import get_language_manager
 from pdf_reme.presentation.theme import get_theme_manager
-
 
 FLAGS_DIR = (
     Path(__file__).resolve().parents[2]
@@ -313,6 +311,12 @@ class Sidebar(QFrame):
             layout=navigation_layout,
             key="compress",
             icon="fa5s.compress-arrows-alt",
+        )
+
+        self._add_nav_button(
+            layout=navigation_layout,
+            key="enhance",
+            icon="fa5s.magic",
         )
 
         self._add_nav_button(
