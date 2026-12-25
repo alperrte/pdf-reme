@@ -18,11 +18,12 @@ from PySide6.QtWidgets import (
 
 from pdf_reme.presentation import app_settings, backend_gateway
 from pdf_reme.presentation.i18n import get_language_manager
-from pdf_reme.presentation.pages.dashboard_page import DashboardPage
-from pdf_reme.presentation.pages.convert_page import ConvertPage
-from pdf_reme.presentation.pages.edit_page import EditPage
-from pdf_reme.presentation.pages.favorites_page import FavoritesPage
 from pdf_reme.presentation.pages.compress_page import CompressPage
+from pdf_reme.presentation.pages.convert_page import ConvertPage
+from pdf_reme.presentation.pages.dashboard_page import DashboardPage
+from pdf_reme.presentation.pages.edit_page import EditPage
+from pdf_reme.presentation.pages.enhance_page import EnhancePage
+from pdf_reme.presentation.pages.favorites_page import FavoritesPage
 from pdf_reme.presentation.pages.library_page import LibraryPage
 from pdf_reme.presentation.pages.merge_page import MergePage
 from pdf_reme.presentation.pages.recent_page import RecentPage
@@ -32,14 +33,13 @@ from pdf_reme.presentation.pages.split_page import SplitPage
 from pdf_reme.presentation.pages.trash_page import TrashPage
 from pdf_reme.presentation.pages.viewer_page import ViewerPage
 from pdf_reme.presentation.theme import get_theme_manager
-from pdf_reme.presentation.widgets.sidebar import Sidebar
 from pdf_reme.presentation.widgets.language_transition import (
     LanguageTransitionOverlay,
 )
+from pdf_reme.presentation.widgets.sidebar import Sidebar
 from pdf_reme.presentation.widgets.theme_transition import (
     ThemeTransitionOverlay,
 )
-
 
 # Sidebar'daki, henüz gerçek arayüzü olmayan V1 nav öğeleri için
 # placeholder sayfalar. Başlık metni sidebar.nav.<key> çeviri
@@ -50,6 +50,7 @@ TOOL_PAGES = (
     ("merge", MergePage),
     ("split", SplitPage),
     ("compress", CompressPage),
+    ("enhance", EnhancePage),
     ("security", SecurityPage),
 )
 

@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-v1.1.0-2563EB" alt="Version 1.1.0" />
+  <img src="https://img.shields.io/badge/Version-v1.2.0-2563EB" alt="Version 1.2.0" />
   <img src="https://img.shields.io/badge/Platform-Windows%20x64-0078D4?logo=windows11&amp;logoColor=white" alt="Windows x64" />
   <img src="https://img.shields.io/badge/Document%20Processing-Local-059669" alt="Local document processing" />
   <img src="https://img.shields.io/badge/Python-3776AB?logo=python&amp;logoColor=white" alt="Python" />
@@ -86,6 +86,16 @@ Compression limits:
 
 Measurements: [V1.1 compression report (Turkish)](docs/benchmarks/v1.1.md). Release changes: [CHANGELOG.md (Turkish)](CHANGELOG.md).
 
+### Scan and image enhancement (V1.2)
+
+- Automatic, Text Document, Black and White, Faded Document, Color Document, and Custom profiles
+- Deskew, background and shadow cleanup, noise reduction, contrast, brightness, and sharpness
+- Before/after comparison with a draggable divider before you save
+- All pages or selected pages, with progress and cancel
+- Pages that are not scans stay as they are; OCR text stays aligned with the corrected image
+
+Enhancement is not text recognition (OCR) and does not invent missing detail. Limits and measurements: [V1.2 enhancement report (Turkish)](docs/benchmarks/v1.2.md).
+
 ### Document management
 
 - Local library for imported and generated documents
@@ -143,6 +153,12 @@ Measurements: [V1.1 compression report (Turkish)](docs/benchmarks/v1.1.md). Rele
       <br /><strong>Encrypt PDF</strong> — Protect documents with a password and AES-256 encryption.
     </td>
   </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="src/pdf_reme/resources/images/app_images/enhance.png" alt="PDF-REME scan enhancement screen" width="100%" />
+      <br /><strong>Enhance Scans</strong> (V1.2) — Clean up scanned pages and compare before and after.
+    </td>
+  </tr>
 </table>
 
 ## 📁 Supported formats
@@ -172,7 +188,7 @@ Document viewing and processing workflows run on the local machine; files are no
   <img src="src/pdf_reme/resources/images/git_images/yol-haritasi.png" alt="PDF-REME roadmap" width="100%" />
 </p>
 
-V1.1 brings advanced PDF compression. The development plan continues with content-level editing and PDF → Office conversion in V2, translation and digital signatures in V3, and local AI features in V4. These capabilities are not part of V1.
+V1.1 brought advanced PDF compression and V1.2 added scan and image enhancement. Bates numbering (V1.3) is next. The development plan continues with content-level editing and PDF → Office conversion in V2, translation and digital signatures in V3, and local AI features in V4. These capabilities are not part of V1.
 
 ## 💻 System requirements
 
@@ -182,7 +198,7 @@ V1.1 brings advanced PDF compression. The development plan continues with conten
 
 ## 📄 License
 
-PDF-REME is licensed under the [Apache License 2.0](LICENSE).
+PDF-REME is licensed under the [Apache License 2.0](LICENSE). Licenses of the bundled components: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 ## 👨‍💻 Developer
 

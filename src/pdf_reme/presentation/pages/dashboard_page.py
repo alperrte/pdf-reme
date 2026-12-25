@@ -1,5 +1,4 @@
 import qtawesome as qta
-
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
@@ -23,8 +22,9 @@ from pdf_reme.presentation.i18n import get_language_manager
 from pdf_reme.presentation.theme import get_theme_manager
 from pdf_reme.presentation.thumbnails import image_thumbnail
 
-
 _RECENT_PANEL_LIMIT = 5
+# Altı kart tek satırda en küçük pencereye sığmaz.
+_CARD_COLUMNS = 3
 
 CARD_SHADOW_BLUR_REST = 26
 CARD_SHADOW_BLUR_HOVER = 42
@@ -605,6 +605,13 @@ class DashboardPage(QWidget):
                 "accent": "purple",
             },
             {
+                "key": "enhance",
+                "title_key": "dashboard.card.enhance.title",
+                "description_key": "dashboard.card.enhance.description",
+                "icon": "fa5s.magic",
+                "accent": "sky",
+            },
+            {
                 "key": "split",
                 "title_key": "dashboard.card.split.title",
                 "description_key": "dashboard.card.split.description",
@@ -639,14 +646,19 @@ class DashboardPage(QWidget):
                 card
             )
 
+            row, column = divmod(
+                index,
+                _CARD_COLUMNS,
+            )
+
             cards_layout.addWidget(
                 card,
-                0,
-                index,
+                row,
+                column,
             )
 
             cards_layout.setColumnStretch(
-                index,
+                column,
                 1,
             )
 

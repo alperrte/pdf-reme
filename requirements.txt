@@ -11,3 +11,5 @@ alembic
 pikepdf
 cryptography
 qtawesome
+numpy
+opencv-python-headless

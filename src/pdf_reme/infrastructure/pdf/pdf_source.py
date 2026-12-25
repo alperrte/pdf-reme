@@ -6,6 +6,7 @@ from pathlib import Path
 import pikepdf
 
 from pdf_reme.application.compression.errors import (
+    CompressionError,
     CompressionErrorReason,
     SourceRejectedError,
 )
@@ -42,6 +43,28 @@ def check_source_file(source: Path) -> None:
 
     if source.suffix.lower() != ".pdf":
         raise ValueError("Kaynak dosya PDF olmalıdır.")
+
+
+def source_fingerprint(source: Path) -> tuple[int, int]:
+    status = source.stat()
+
+    return status.st_size, status.st_mtime_ns
+
+
+def ensure_source_unchanged(
+    source: Path,
+    fingerprint: tuple[int, int],
+) -> None:
+    try:
+        unchanged = source_fingerprint(source) == fingerprint
+    except FileNotFoundError:
+        unchanged = False
+
+    if not unchanged:
+        raise CompressionError(
+            CompressionErrorReason.SOURCE_CHANGED,
+            "Kaynak PDF işlem sırasında değişti. Yeniden deneyin.",
+        )
 
 
 def source_rejected(

@@ -95,6 +95,33 @@ _WARNING_LOCATION = re.compile(
 _NUMBER = re.compile(r"\d+")
 
 
+def has_new_syntax_problems(
+    original: pikepdf.Pdf,
+    output: pikepdf.Pdf,
+    source: Path,
+    candidate: Path,
+) -> bool:
+    """Gerçek PDF'ler uyarıyla gelebilir; yalnızca kaynakta olmayan yeni
+    sorunlar sayılır."""
+    problems = output.check_pdf_syntax()
+
+    return bool(
+        problems
+        and _normalized(problems, candidate)
+        - _normalized(original.check_pdf_syntax(), source)
+    )
+
+
+def _normalized(problems: list[str], path: Path) -> Counter:
+    return Counter(
+        _NUMBER.sub(
+            "N",
+            _WARNING_LOCATION.sub("", problem.replace(str(path), "")),
+        )
+        for problem in problems
+    )
+
+
 class PdfOutputValidator:
     def validate_structure(
         self,
@@ -122,12 +149,17 @@ class PdfOutputValidator:
                     token,
                 )
                 token.raise_if_cancelled()
-                self._check_syntax(
+
+                if has_new_syntax_problems(
                     original,
                     output,
                     source,
                     candidate,
-                )
+                ):
+                    raise self._invalid(
+                        "Sıkıştırılmış PDF sözdizimi denetiminden "
+                        "geçemedi."
+                    )
 
         except (
             pikepdf.PdfError,
@@ -685,41 +717,6 @@ class PdfOutputValidator:
             return value._type_code
 
         return type(value)
-
-    def _check_syntax(
-        self,
-        original: pikepdf.Pdf,
-        output: pikepdf.Pdf,
-        source: Path,
-        candidate: Path,
-    ) -> None:
-        problems = output.check_pdf_syntax()
-
-        # Gerçek PDF'ler uyarıyla gelebilir; yalnızca
-        # kaynakta olmayan yeni sorunlar hata sayılır.
-        if problems and (
-            self._normalized(problems, candidate)
-            - self._normalized(original.check_pdf_syntax(), source)
-        ):
-            raise self._invalid(
-                "Sıkıştırılmış PDF sözdizimi denetiminden geçemedi."
-            )
-
-    def _normalized(
-        self,
-        problems: list[str],
-        path: Path,
-    ) -> Counter:
-        return Counter(
-            _NUMBER.sub(
-                "N",
-                _WARNING_LOCATION.sub(
-                    "",
-                    problem.replace(str(path), ""),
-                ),
-            )
-            for problem in problems
-        )
 
     def _mismatch(
         self,

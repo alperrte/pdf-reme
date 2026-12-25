@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-v1.1.0-2563EB" alt="Sürüm 1.1.0" />
+  <img src="https://img.shields.io/badge/Version-v1.2.0-2563EB" alt="Sürüm 1.2.0" />
   <img src="https://img.shields.io/badge/Platform-Windows%20x64-0078D4?logo=windows11&amp;logoColor=white" alt="Windows x64" />
   <img src="https://img.shields.io/badge/Document%20Processing-Local-059669" alt="Yerel belge işleme" />
   <img src="https://img.shields.io/badge/Python-3776AB?logo=python&amp;logoColor=white" alt="Python" />
@@ -86,6 +86,16 @@ Sıkıştırma sınırları:
 
 Ölçümler: [V1.1 sıkıştırma raporu](docs/benchmarks/v1.1.md). Sürüm değişiklikleri: [CHANGELOG.md](CHANGELOG.md).
 
+### Tarama ve görüntü iyileştirme (V1.2)
+
+- Otomatik, Metin Belgesi, Siyah-Beyaz, Eski/Soluk Belge, Renkli Belge ve Özel profilleri
+- Eğiklik düzeltme, arka plan ve gölge temizleme, gürültü azaltma, kontrast, parlaklık ve keskinlik
+- Kaydetmeden önce sürüklenebilir çizgiyle önce/sonra karşılaştırması
+- Tüm sayfalarda veya seçili sayfalarda çalışma, ilerleme ve iptal
+- Taranmamış sayfalar olduğu gibi kalır; OCR metni düzeltilen görüntüyle hizalı kalır
+
+İyileştirme, yazı tanıma (OCR) değildir ve eksik ayrıntı üretmez. Sınırlar ve ölçümler: [V1.2 iyileştirme raporu](docs/benchmarks/v1.2.md).
+
 ### Belge yönetimi
 
 - İçe aktarılan ve oluşturulan belgeler için yerel kütüphane
@@ -143,6 +153,12 @@ Sıkıştırma sınırları:
       <br /><strong>PDF Şifrele</strong> — Belgeleri parola ve AES-256 şifreleme ile koruma.
     </td>
   </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="src/pdf_reme/resources/images/app_images/enhance.png" alt="PDF-REME tarama iyileştirme ekranı" width="100%" />
+      <br /><strong>Tarama İyileştirme</strong> (V1.2) — Taranmış sayfaları temizleme ve önce/sonra karşılaştırması.
+    </td>
+  </tr>
 </table>
 
 ## 📁 Desteklenen formatlar
@@ -172,7 +188,7 @@ Belge görüntüleme ve işleme akışları yerel makinede çalışır; belgeler
   <img src="src/pdf_reme/resources/images/git_images/yol-haritasi.png" alt="PDF-REME yol haritası" width="100%" />
 </p>
 
-V1.1 gelişmiş PDF sıkıştırmayı getirir. Geliştirme planı; V2’de içerik düzeyinde düzenleme ve PDF → Office, V3’te çeviri ve dijital imza, V4’te ise yerel yapay zekâ özellikleriyle devam eder. Bu yetenekler V1’in parçası değildir.
+V1.1 gelişmiş PDF sıkıştırmayı, V1.2 tarama ve görüntü iyileştirmeyi getirdi. Sırada Bates numaralandırma (V1.3) var. Geliştirme planı; V2’de içerik düzeyinde düzenleme ve PDF → Office, V3’te çeviri ve dijital imza, V4’te ise yerel yapay zekâ özellikleriyle devam eder. Bu yetenekler V1’in parçası değildir.
 
 ## 💻 Sistem gereksinimleri
 
@@ -182,7 +198,7 @@ V1.1 gelişmiş PDF sıkıştırmayı getirir. Geliştirme planı; V2’de içer
 
 ## 📄 Lisans
 
-PDF-REME, [Apache License 2.0](LICENSE) kapsamında lisanslanmaktadır.
+PDF-REME, [Apache License 2.0](LICENSE) kapsamında lisanslanmaktadır. Paketlerdeki bileşenlerin lisansları: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 ## 👨‍💻 Geliştirici
 
