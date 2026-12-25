@@ -1,9 +1,10 @@
 """Numaralanmış PDF'in yayınlanmadan önce kaynakla karşılaştırılması."""
 
+import hashlib
 import logging
 import re
 import unicodedata
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 
 import pikepdf
@@ -41,9 +42,12 @@ _ROUNDING = 1.0
 _MAX_INSET_RATIO = 0.1
 # Numara en son yazılır; sayfanın sonundaki eşleşmeler yeterlidir.
 _MAX_MATCHES = 50
-# İlerlemede sayfa karşılaştırmasının payı. Kalanı sözdizimi denetimidir;
-# görselleri çözdüğü için taramalarda sürenin çoğunu alır.
-_PAGES_SHARE = 0.2
+# İlerlemede sayfa karşılaştırmasının ve hızlı denetimin bittiği yer; kalanı
+# yalnızca sorunlu belgelerde gereken tam sözdizimi denetimidir.
+_PAGES_END = 0.9
+_QUICK_CHECK_END = 0.95
+# Kayıtta nesne numaraları değişir.
+_REFERENCE = re.compile(rb"\d+ \d+ R")
 
 
 def check_output(
@@ -68,7 +72,7 @@ def check_output(
                 zip(original.pages, output.pages)
             ):
                 cancellation.raise_if_cancelled()
-                progress(_PAGES_SHARE * index / count)
+                progress(_PAGES_END * index / count)
                 _require_same(page_frame_difference(page, changed))
                 stamp = stamped.get(index)
 
@@ -80,8 +84,14 @@ def check_output(
                 ):
                     raise _invalid(f"numara, sayfa {index + 1}")
 
-            cancellation.raise_if_cancelled()
+            if _is_clean(original, output, cancellation, progress):
+                return
 
+        # Okunan uyarı bir daha verilmez; tam denetim belgeleri yeniden açar.
+        with (
+            pikepdf.open(source) as original,
+            pikepdf.open(candidate) as output,
+        ):
             if has_new_syntax_problems(
                 original,
                 output,
@@ -89,12 +99,74 @@ def check_output(
                 candidate,
                 cancellation,
                 lambda ratio: progress(
-                    _PAGES_SHARE + (1 - _PAGES_SHARE) * ratio
+                    _QUICK_CHECK_END + (1 - _QUICK_CHECK_END) * ratio
                 ),
             ):
                 raise _invalid("sözdizimi")
     except (*PDF_OBJECT_ERRORS, CompressionError) as error:
         raise _invalid("okunamıyor") from error
+
+
+class _DiscardingParser(pikepdf.StreamParser):
+    def handle_object(self, *_args) -> None:
+        pass
+
+    def handle_eof(self) -> None:
+        pass
+
+
+def _is_clean(
+    original: pikepdf.Pdf,
+    output: pikepdf.Pdf,
+    cancellation: CancellationToken,
+    progress: Callable[[float], None],
+) -> bool:
+    """Tam sözdizimi denetimi bütün görselleri çözer ve bu sırada arayüzü
+    bekletir. Kaynaktakiyle aynı olan veri yeni sorun doğurmaz; yalnızca
+    değişen veri çözülür. False: karar tam denetime kalır."""
+    try:
+        known = {key for _, key in _streams(original, cancellation)}
+
+        for stream, key in _streams(output, cancellation):
+            if key not in known:
+                stream.read_bytes()
+
+        count = len(output.pages)
+        share = _QUICK_CHECK_END - _PAGES_END
+
+        for index, page in enumerate(output.pages, start=1):
+            cancellation.raise_if_cancelled()
+            progress(_PAGES_END + share * index / count)
+            page.parse_contents(_DiscardingParser())
+    except PDF_OBJECT_ERRORS:
+        return False
+
+    return not output.get_warnings()
+
+
+def _streams(
+    pdf: pikepdf.Pdf,
+    cancellation: CancellationToken,
+) -> Iterator[tuple[pikepdf.Stream, tuple[bytes, bytes]]]:
+    """Belgedeki veriler; anahtar, içeriğin ve kodlamasının özetidir."""
+    for item in pdf.objects:
+        if not isinstance(item, pikepdf.Stream):
+            continue
+
+        cancellation.raise_if_cancelled()
+        coding = b" ".join(
+            value.unparse(resolved=True)
+            for value in (item.get("/Filter"), item.get("/DecodeParms"))
+            if value is not None
+        )
+
+        yield (
+            item,
+            (
+                hashlib.sha256(item.read_raw_bytes()).digest(),
+                _REFERENCE.sub(b"R", coding),
+            ),
+        )
 
 
 def _has_same_content(

@@ -3,6 +3,7 @@
 import hashlib
 import re
 import time
+import zlib
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -37,6 +38,7 @@ from pdf_reme.application.use_cases.number_pdfs import (
     BatesSource,
     NumberPdfsUseCase,
 )
+from pdf_reme.infrastructure.pdf.bates import output_check
 from pdf_reme.infrastructure.pdf.bates.output_check import check_output
 from pdf_reme.infrastructure.pdf.bates.pipeline import PdfBatesPipeline
 from pdf_reme.infrastructure.pdf.bates.preview import PdfBatesPreview
@@ -432,6 +434,81 @@ def test_damaged_output_is_rejected(tmp_path, damage):
         )
 
     assert error.value.reason == BatesErrorReason.OUTPUT_INVALID
+
+
+@pytest.mark.parametrize("damage", ["stream", "structure"])
+@pytest.mark.parametrize("damaged_source", [False, True])
+def test_only_new_syntax_problems_are_rejected(
+    tmp_path, caplog, damage, damaged_source
+):
+    def write(path, damaged):
+        with pikepdf.new() as pdf:
+            pdf.add_blank_page()
+            stream = pdf.make_stream(b"veri")
+
+            if damaged and damage == "stream":
+                stream.write(b"bozuk veri", filter=Name.FlateDecode)
+
+            pdf.Root.PieceInfo = Dictionary(X=pdf.make_indirect(stream))
+            pdf.save(path)
+
+        if damaged and damage == "structure":
+            data = path.read_bytes()
+            path.write_bytes(data.replace(b"startxref\n", b"startxref\n9"))
+
+    source, candidate = tmp_path / "s.pdf", tmp_path / "c.pdf"
+    write(source, damaged_source)
+    write(candidate, True)
+
+    if damaged_source:
+        _check_unnumbered(source, candidate)
+    else:
+        with pytest.raises(BatesError):
+            _check_unnumbered(source, candidate)
+
+        assert "sözdizimi" in caplog.text
+
+
+def _save_with_stream(path, data, coding):
+    with pikepdf.new() as pdf:
+        pdf.add_blank_page()
+        stream = pdf.make_stream(b"")
+        stream.write(data, filter=coding)
+        stream.Filter = pdf.make_indirect(coding)
+        pdf.Root.PieceInfo = Dictionary(X=pdf.make_indirect(stream))
+        pdf.save(path)
+
+
+def _check_unnumbered(source, candidate):
+    check_output(
+        source, candidate, {}, CancellationToken(), lambda ratio: None
+    )
+
+
+def test_unchanged_data_is_not_decoded_again(tmp_path, monkeypatch):
+    """Çözülseydi bozuk JPEG tam denetimi başlatırdı."""
+    source, candidate = tmp_path / "s.pdf", tmp_path / "c.pdf"
+
+    for path in (source, candidate):
+        _save_with_stream(path, b"bozuk jpeg", Name.DCTDecode)
+
+    monkeypatch.setattr(
+        output_check,
+        "has_new_syntax_problems",
+        lambda *args: pytest.fail("tam denetim çalıştı"),
+    )
+
+    _check_unnumbered(source, candidate)
+
+
+def test_changed_indirect_filter_is_rejected(tmp_path):
+    source, candidate = tmp_path / "s.pdf", tmp_path / "c.pdf"
+    data = zlib.compress(b"veri" * 100)
+    _save_with_stream(source, data, Name.FlateDecode)
+    _save_with_stream(candidate, data, Name.ASCII85Decode)
+
+    with pytest.raises(BatesError):
+        _check_unnumbered(source, candidate)
 
 
 class _Repository:
