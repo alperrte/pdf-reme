@@ -12,12 +12,13 @@ from pikepdf import Array, Dictionary, Name, Stream, String
 from PIL import Image
 from PySide6.QtCore import QFile, QIODevice, QSize
 from PySide6.QtGui import QImage
-from PySide6.QtPdf import QPdfDocument, QPdfDocumentRenderOptions
+from PySide6.QtPdf import QPdfDocument
 
 from pdf_reme.application.compression.errors import (
     CompressionError,
     CompressionErrorReason,
 )
+from pdf_reme.infrastructure.pdf.page_drawing import draw_page
 from pdf_reme.infrastructure.pdf.pdf_source import (
     open_compressible_source,
 )
@@ -166,9 +167,7 @@ def render_page(
     size: tuple[int, int],
 ) -> Image.Image:
     """Sayfayı annotation görünümleriyle, beyaz zemine çizer."""
-    options = QPdfDocumentRenderOptions()
-    options.setRenderFlags(QPdfDocumentRenderOptions.RenderFlag.Annotations)
-    rendered = document.render(index, QSize(*size), options)
+    rendered = draw_page(document, index, QSize(*size), annotations=True)
 
     if rendered.isNull():
         raise raster_unavailable(

@@ -4,6 +4,8 @@ from pypdf import PdfReader
 from PySide6.QtCore import QSize
 from PySide6.QtPdf import QPdfDocument
 
+from pdf_reme.infrastructure.pdf.page_drawing import draw_page
+
 
 class PdfToImageService:
     def convert_to_jpg(
@@ -97,7 +99,8 @@ class PdfToImageService:
                     ),
                 )
 
-                image = document.render(
+                image = draw_page(
+                    document,
                     page_index,
                     image_size,
                 )

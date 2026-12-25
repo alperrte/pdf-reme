@@ -12,7 +12,7 @@ import numpy as np
 import pikepdf
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QSize
 from PySide6.QtGui import QImage
-from PySide6.QtPdf import QPdfDocument, QPdfDocumentRenderOptions
+from PySide6.QtPdf import QPdfDocument
 
 from pdf_reme.application.enhancement.result import (
     PageTreatment,
@@ -36,6 +36,7 @@ from pdf_reme.infrastructure.pdf.enhancement.page_geometry import (
     scaling,
     translation,
 )
+from pdf_reme.infrastructure.pdf.page_drawing import draw_page
 from pdf_reme.infrastructure.pdf.pdf_image_support import inspect_image
 
 POINTS_PER_INCH = 72
@@ -585,14 +586,7 @@ def _draw_page(
     annotations: bool = False,
 ) -> QImage:
     """Zemini saydam bırakılmış görüntü."""
-    options = QPdfDocumentRenderOptions()
-
-    if annotations:
-        options.setRenderFlags(
-            QPdfDocumentRenderOptions.RenderFlag.Annotations
-        )
-
-    image = document.render(index, QSize(*size), options)
+    image = draw_page(document, index, QSize(*size), annotations)
 
     if image.isNull():
         raise PageSkipped(SkipReason.UNREADABLE)
