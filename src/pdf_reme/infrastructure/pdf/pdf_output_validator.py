@@ -3,7 +3,7 @@
 import re
 import zlib
 from collections import Counter
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from enum import Enum
 from io import BytesIO
 from pathlib import Path
@@ -100,15 +100,25 @@ def has_new_syntax_problems(
     output: pikepdf.Pdf,
     source: Path,
     candidate: Path,
+    cancellation: CancellationToken,
+    progress: Callable[[float], None] | None = None,
 ) -> bool:
     """Gerçek PDF'ler uyarıyla gelebilir; yalnızca kaynakta olmayan yeni
     sorunlar sayılır."""
-    problems = output.check_pdf_syntax()
+
+    # Büyük taramalarda saniyeler sürer.
+    def advance(percent: int) -> None:
+        cancellation.raise_if_cancelled()
+
+        if progress is not None:
+            progress(percent / 100)
+
+    problems = output.check_pdf_syntax(advance)
 
     return bool(
         problems
         and _normalized(problems, candidate)
-        - _normalized(original.check_pdf_syntax(), source)
+        - _normalized(original.check_pdf_syntax(advance), source)
     )
 
 
@@ -155,6 +165,7 @@ class PdfOutputValidator:
                     output,
                     source,
                     candidate,
+                    token,
                 ):
                     raise self._invalid(
                         "Sıkıştırılmış PDF sözdizimi denetiminden "

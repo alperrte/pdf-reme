@@ -612,6 +612,13 @@ class DashboardPage(QWidget):
                 "accent": "sky",
             },
             {
+                "key": "bates",
+                "title_key": "dashboard.card.bates.title",
+                "description_key": "dashboard.card.bates.description",
+                "icon": "fa5s.sort-numeric-down",
+                "accent": "orange",
+            },
+            {
                 "key": "split",
                 "title_key": "dashboard.card.split.title",
                 "description_key": "dashboard.card.split.description",

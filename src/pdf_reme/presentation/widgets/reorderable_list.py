@@ -52,6 +52,7 @@ class ReorderableRowList(QWidget):
     """
 
     reordered = Signal(int, int)  # kaynak indeks, ekleme aralığı (0..n)
+    row_clicked = Signal(int)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -137,7 +138,11 @@ class ReorderableRowList(QWidget):
                 self._press = (watched, event.position().toPoint())
 
         elif kind == event.Type.MouseButtonRelease:
+            clicked = self._press is not None and self._press[0] is watched
             self._press = None
+
+            if clicked:
+                self.row_clicked.emit(self._rows.index(watched))
 
         elif kind == event.Type.MouseMove and self._press is not None:
             row, origin = self._press

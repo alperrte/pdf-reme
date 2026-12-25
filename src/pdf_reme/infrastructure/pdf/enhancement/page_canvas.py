@@ -518,6 +518,16 @@ def render_first_page(
     return image_pixels(_draw_pdf(_saved(pdf), size, annotations))
 
 
+def render_first_layer(
+    pdf: pikepdf.Pdf,
+    size: tuple[int, int],
+) -> np.ndarray:
+    """İlk sayfanın içeriği saydam zeminde: önceden çarpılmış RGBA."""
+    image = _draw_pdf(_saved(pdf), size)
+
+    return _rgba(image).copy()
+
+
 def _draw_pdf(
     data: bytes,
     size: tuple[int, int],

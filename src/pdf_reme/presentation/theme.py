@@ -1,12 +1,14 @@
+import qtawesome as qta
 from PySide6.QtCore import QObject, Signal
-from PySide6.QtGui import QColor, QPalette
+from PySide6.QtGui import QColor, QIcon, QPalette
 from PySide6.QtWidgets import QApplication
-
 
 LIGHT_THEME = "light"
 DARK_THEME = "dark"
 
 DEFAULT_THEME = LIGHT_THEME
+
+_DISABLED_ICON_OPACITY = 0.35
 
 # Bu tokenlar app.qss içindeki [theme="dark"] bloğuyla elle senkron
 # tutulur — QSS, Python sabitlerini okuyamadığı için tek kaynak
@@ -123,6 +125,14 @@ class ThemeManager(QObject):
         return str(
             self.tokens()["icon_neutral"]
         )
+
+    def control_icon(self, name: str) -> QIcon:
+        """Düğme simgesi; düğme kapalıyken soluk çizilir."""
+        color = QColor(self.icon_color())
+        disabled = QColor(color)
+        disabled.setAlphaF(_DISABLED_ICON_OPACITY)
+
+        return qta.icon(name, color=color, color_disabled=disabled)
 
     def accent_hex(
         self,

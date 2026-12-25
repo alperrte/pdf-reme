@@ -7,7 +7,6 @@ from pathlib import Path
 import cv2
 import numpy as np
 import pikepdf
-from pikepdf import Name, Stream
 
 from pdf_reme.application.compression.cancellation import (
     CancellationToken,
@@ -33,6 +32,12 @@ from pdf_reme.infrastructure.pdf.pdf_output_validator import (
     has_new_syntax_problems,
 )
 from pdf_reme.infrastructure.pdf.pdf_page_renderer import open_document
+from pdf_reme.infrastructure.pdf.structure_check import (
+    document_difference,
+    page_frame_difference,
+    page_images,
+    page_streams,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -41,8 +46,6 @@ _RENDER_FACTOR = 4
 # Karşılaştırılan karelerin kenarı ve izin verilen parlaklık farkı.
 _BLOCK = 4
 _MAX_BLOCK_DIFFERENCE = 24
-# qpdf bu anahtarı kayıtta kendisi günceller.
-_REWRITTEN_ROOT_KEYS = frozenset({"/Extensions"})
 
 
 def check_output(
@@ -61,7 +64,7 @@ def check_output(
             pikepdf.open(candidate) as output,
             open_document(candidate) as document,
         ):
-            _check_document(original, output)
+            _require_same(document_difference(original, output))
             count = len(output.pages)
 
             for index, (page, changed) in enumerate(
@@ -70,12 +73,18 @@ def check_output(
                 cancellation.raise_if_cancelled()
                 progress(index / count)
                 done = enhanced.get(index)
-                _check_page_frame(page, changed, done)
+                _require_same(
+                    page_frame_difference(
+                        page,
+                        changed,
+                        is_cropped=done is not None and done.result.cropped,
+                    )
+                )
 
                 if done is None:
                     _require(
-                        _content(page) == _content(changed)
-                        and _images(page) == _images(changed),
+                        page_streams(page) == page_streams(changed)
+                        and page_images(page) == page_images(changed),
                         "seçilmeyen sayfa",
                     )
                     continue
@@ -91,58 +100,12 @@ def check_output(
             cancellation.raise_if_cancelled()
             _require(
                 not has_new_syntax_problems(
-                    original, output, source, candidate
+                    original, output, source, candidate, cancellation
                 ),
                 "sözdizimi",
             )
     except (*PDF_OBJECT_ERRORS, LookupError, PageSkipped) as error:
         raise _invalid("okunamıyor") from error
-
-
-def _check_document(original: pikepdf.Pdf, output: pikepdf.Pdf) -> None:
-    _require(not output.is_encrypted, "şifreleme")
-    _require(len(original.pages) == len(output.pages), "sayfa sayısı")
-    _require(
-        set(original.Root.keys()) - _REWRITTEN_ROOT_KEYS
-        == set(output.Root.keys()) - _REWRITTEN_ROOT_KEYS,
-        "belge yapısı",
-    )
-
-    for path in (("/Outlines", "/Count"), ("/AcroForm", "/Fields")):
-        _require(
-            _size_of(original.Root, *path) == _size_of(output.Root, *path),
-            path[0],
-        )
-
-
-def _size_of(root, key: str, detail: str) -> int | None:
-    parent = root.get(key)
-    value = None if parent is None else parent.get(detail)
-
-    if value is None or isinstance(value, int):
-        return value
-
-    return len(value)
-
-
-def _check_page_frame(
-    page: pikepdf.Page,
-    changed: pikepdf.Page,
-    done: EnhancedPage | None,
-) -> None:
-    is_cropped = done is not None and done.result.cropped
-    _require(
-        _numbers(page.mediabox) == _numbers(changed.mediabox)
-        and page.rotation == changed.rotation
-        and page.obj.get("/UserUnit") == changed.obj.get("/UserUnit")
-        and (is_cropped or _numbers(page.cropbox) == _numbers(changed.cropbox)),
-        "sayfa boyutu",
-    )
-    _require(
-        len(page.obj.get("/Annots", []))
-        == len(changed.obj.get("/Annots", [])),
-        "annotation",
-    )
 
 
 def _check_appearance(document, index: int, expected: np.ndarray) -> None:
@@ -161,44 +124,17 @@ def _check_appearance(document, index: int, expected: np.ndarray) -> None:
     )
 
 
-def _numbers(box) -> list[float]:
-    return [round(float(value), 3) for value in box]
-
-
-def _content(page: pikepdf.Page) -> bytes:
-    contents = page.obj.get("/Contents")
-
-    if contents is None:
-        return b""
-
-    streams = [contents] if isinstance(contents, Stream) else contents
-
-    return b"\n".join(stream.read_bytes() for stream in streams)
-
-
-def _images(page: pikepdf.Page) -> dict[str, tuple]:
-    """Görsellerin boyutu ve kodlaması; sıkıştırılmış verinin uzunluğu,
-    kayıtta yalnızca eski filtrelerde değişebilir."""
-    images = {}
-
-    for name, item in page.resources.get("/XObject", {}).items():
-        if isinstance(item, Stream) and item.get("/Subtype") == Name.Image:
-            is_jpeg = item.get("/Filter") == Name.DCTDecode
-            images[name] = (
-                int(item.Width),
-                int(item.Height),
-                item.read_raw_bytes() if is_jpeg else None,
-            )
-
-    return images
-
-
 def _texts(pdf: pikepdf.Pdf, page: pikepdf.Page) -> list[bytes]:
     return [
         mark.text
         for mark in read_marks(pdf, page)
         if mark.kind == MarkKind.TEXT and not mark.is_drawn_text
     ]
+
+
+def _require_same(difference: str | None) -> None:
+    if difference is not None:
+        raise _invalid(difference)
 
 
 def _require(condition: bool, subject: str) -> None:

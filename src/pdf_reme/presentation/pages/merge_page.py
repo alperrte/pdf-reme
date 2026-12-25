@@ -1,5 +1,4 @@
 import qtawesome as qta
-
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QFrame,
@@ -56,7 +55,7 @@ class MergePage(PdfToolPage):
         self._clear_button = QPushButton()
         self._clear_button.setObjectName("opSecondaryButton")
         self._clear_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._clear_button.clicked.connect(self.clear_files)
+        self._clear_button.clicked.connect(self._on_clear)
 
         self._remove_selected_button = QPushButton()
         self._remove_selected_button.setObjectName("opSecondaryButton")

@@ -322,6 +322,9 @@ class BeforeAfterView(QWidget):
         *,
         leading: bool,
     ) -> None:
+        if not text:
+            return
+
         metrics = painter.fontMetrics()
         box = QRectF(
             0,

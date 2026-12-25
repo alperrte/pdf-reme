@@ -1,4 +1,5 @@
 import logging
+from collections.abc import Sequence
 from pathlib import Path
 
 import qtawesome as qta
@@ -28,6 +29,7 @@ from pdf_reme.presentation.i18n import get_language_manager
 from pdf_reme.presentation.theme import get_theme_manager
 from pdf_reme.presentation.widgets.app_dialog import AppDialog, DialogItem
 from pdf_reme.presentation.widgets.busy_overlay import BusyOverlay
+from pdf_reme.presentation.widgets.elided_label import ElidedLabel
 from pdf_reme.presentation.widgets.file_drop_area import DropOverlay
 from pdf_reme.presentation.widgets.pdf_picker_dialog import PdfPickerDialog
 from pdf_reme.presentation.widgets.reorderable_list import move_item
@@ -305,9 +307,7 @@ class PdfToolPage(QWidget):
         button.setObjectName("opIconButton")
         button.setFixedSize(30, 30)
         button.setCursor(Qt.CursorShape.PointingHandCursor)
-        button.setIcon(
-            qta.icon(icon_name, color=self._theme_manager.icon_color())
-        )
+        button.setIcon(self._theme_manager.control_icon(icon_name))
         button.setEnabled(enabled)
         button.clicked.connect(callback)
 
@@ -374,12 +374,12 @@ class PdfToolPage(QWidget):
             ).pixmap(22, 22)
         )
 
-        name_label = QLabel(Path(path).name)
+        name_label = ElidedLabel(Path(path).name)
         name_label.setObjectName("opFileName")
 
         detail = self._info_text(path)
 
-        detail_label = QLabel(
+        detail_label = ElidedLabel(
             f"{index + 1}.  {detail}" if movable else detail
         )
         detail_label.setObjectName("opFileDetail")
@@ -622,6 +622,9 @@ class PdfToolPage(QWidget):
             self._refresh()
 
     def _move_file(self, index: int, offset: int) -> None:
+        if self._runner.is_running:
+            return
+
         target = index + offset
 
         if 0 <= target < len(self._paths):
@@ -638,6 +641,10 @@ class PdfToolPage(QWidget):
 
         self._paths[:] = move_item(self._paths, source, slot)
         self._refresh()
+
+    def _on_clear(self) -> None:
+        if not self._runner.is_running:
+            self.clear_files()
 
     def clear_files(self) -> None:
         self._paths.clear()
@@ -749,7 +756,9 @@ class PdfToolPage(QWidget):
         icon_name: str = "fa5s.check",
         view_on_confirm: bool = False,
         details: list[tuple[str, str]] | None = None,
+        extra_items: Sequence[DialogItem] = (),
     ) -> None:
+        """`extra_items`, belgelerden sonra listelenir."""
         tr = self._language_manager.tr
 
         items = []
@@ -781,7 +790,7 @@ class PdfToolPage(QWidget):
             ],
             variant=variant,
             icon_name=icon_name,
-            items=items,
+            items=[*items, *extra_items],
             confirm_action="view" if view_on_confirm else None,
             details=details,
         )

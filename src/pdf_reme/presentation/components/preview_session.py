@@ -10,10 +10,7 @@ from PySide6.QtCore import QObject, QTimer, Signal
 from pdf_reme.application.compression.cancellation import (
     CompressionCancelled,
 )
-from pdf_reme.application.enhancement.options import ScanEnhancementOptions
-from pdf_reme.presentation import backend_gateway
 from pdf_reme.presentation.backend_gateway import OperationError
-from pdf_reme.presentation.components.before_after_view import build_pyramid
 from pdf_reme.presentation.widgets.task_runner import TaskRunner
 
 logger = logging.getLogger(__name__)
@@ -26,8 +23,13 @@ class _Handle:
     """Bir dosyanın oturumu. Kilit, işlerin üst üste binmesini önler; atılan
     oturum, süren iş biter bitmez kapanır."""
 
-    def __init__(self, path: str) -> None:
-        self.path = path
+    def __init__(
+        self,
+        path: str,
+        open_session: Callable[[str], object],
+    ) -> None:
+        self._path = path
+        self._open_session = open_session
         self.session = None
         self.failed = False
         self._lock = threading.Lock()
@@ -35,7 +37,7 @@ class _Handle:
 
     def open(self) -> int:
         def operation() -> int:
-            self.session = backend_gateway.EnhancementPreview(self.path)
+            self.session = self._open_session(self._path)
 
             return self.session.page_count
 
@@ -66,17 +68,29 @@ class _Handle:
             self._lock.release()
 
 
-class EnhancePreviewSession(QObject):
+class PreviewSession(QObject):
+    """`open_session(yol)`, `page_count`, `render(sayfa, seçenekler, iptal)`
+    ve `close` sunan bir oturum döner. `to_layers`, çizimden (öncesi,
+    sonrası) piramitlerini iş parçacığında üretir."""
+
     # Sayfa sayısı.
     opened = Signal(int)
-    # (sayfa, PagePreview, öncesi piramidi, sonrası piramidi)
+    # (sayfa, çizim, öncesi piramidi, sonrası piramidi)
     rendered = Signal(int, object, object, object)
     # (hata kodu, sayfa; dosya açılamadıysa 0)
     failed = Signal(str, int)
     busy_changed = Signal(bool)
 
-    def __init__(self, parent: QObject | None = None) -> None:
+    def __init__(
+        self,
+        open_session: Callable[[str], object],
+        to_layers: Callable[[object], tuple[tuple, tuple]],
+        parent: QObject | None = None,
+    ) -> None:
         super().__init__(parent)
+
+        self._open_session = open_session
+        self._to_layers = to_layers
 
         self._runner = TaskRunner(self)
         self._runner.succeeded.connect(self._on_succeeded)
@@ -91,7 +105,7 @@ class EnhancePreviewSession(QObject):
         # Seçili dosyanın oturumu ve iş parçacığında açık olan oturum.
         self._wanted: _Handle | None = None
         self._live: _Handle | None = None
-        self._request: tuple[int, ScanEnhancementOptions] | None = None
+        self._request: tuple[int, object] | None = None
         self._dirty = False
         self._generation = 0
         # Süren iş: ("open" | "close" | "render", oturum, istek no, sayfa).
@@ -112,7 +126,7 @@ class EnhancePreviewSession(QObject):
         self._closing = False
         self._timer.stop()
         self._runner.cancel()
-        self._wanted = _Handle(path) if path else None
+        self._wanted = _Handle(path, self._open_session) if path else None
         self._request = None
         self._dirty = False
         self._pump()
@@ -120,7 +134,7 @@ class EnhancePreviewSession(QObject):
     def request(
         self,
         page_number: int,
-        options: ScanEnhancementOptions,
+        options: object,
         *,
         immediate: bool = False,
     ) -> None:
@@ -137,7 +151,7 @@ class EnhancePreviewSession(QObject):
             self._sync_busy()
 
     def pause(self) -> None:
-        """İyileştirme sürerken önizleme çizilmez."""
+        """Asıl işlem sürerken önizleme çizilmez."""
         self._paused = True
 
         if self._job is not None and self._job[0] == "render":
@@ -233,11 +247,7 @@ class EnhancePreviewSession(QObject):
 
             preview = handle.run(render)
 
-            return (
-                preview,
-                build_pyramid(preview.before),
-                build_pyramid(preview.after),
-            )
+            return preview, *self._to_layers(preview)
 
         self._start("render", handle, task, page_number, cancellable=True)
 

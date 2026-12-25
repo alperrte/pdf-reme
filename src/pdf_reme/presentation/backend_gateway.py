@@ -7,7 +7,7 @@ import sys
 import threading
 import time
 import traceback
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -19,7 +19,15 @@ from pypdf import PdfReader
 from pypdf.errors import PyPdfError
 from PySide6.QtCore import QUrl
 from PySide6.QtGui import QDesktopServices
+from sqlalchemy.exc import SQLAlchemyError
 
+from pdf_reme.application.bates.errors import (
+    BatesError,
+    BatesErrorReason,
+)
+from pdf_reme.application.bates.options import BatesOptions, BatesStyle
+from pdf_reme.application.bates.preview import BatesPreviewRequest
+from pdf_reme.application.bates.progress import BatesStage
 from pdf_reme.application.compression.cancellation import (
     CancellationToken,
     CompressionCancelled,
@@ -47,7 +55,10 @@ from pdf_reme.application.enhancement.options import (
 from pdf_reme.application.enhancement.progress import (
     EnhancementStage,
 )
-from pdf_reme.application.enhancement.result import PagePreview
+from pdf_reme.application.enhancement.result import (
+    PagePreview,
+    PreviewImage,
+)
 from pdf_reme.application.pdf_analysis import PdfAnalysisResult
 from pdf_reme.application.services.import_document_service import (
     ImportDocumentService,
@@ -80,6 +91,11 @@ from pdf_reme.application.use_cases.enhance_pdf import (
     EnhancePdfUseCase,
 )
 from pdf_reme.application.use_cases.merge_pdfs import MergePdfsUseCase
+from pdf_reme.application.use_cases.number_pdfs import (
+    BatesSource,
+    NumberedPdf,
+    NumberPdfsUseCase,
+)
 from pdf_reme.application.use_cases.split_pdf import SplitPdfUseCase
 from pdf_reme.infrastructure.conversion.image_to_pdf_service import (
     ImageToPdfService,
@@ -107,6 +123,7 @@ from pdf_reme.infrastructure.pdf.output_publisher import OutputPublisher
 from pdf_reme.infrastructure.pdf.pdf_compression_pipeline import (
     PdfCompressionPipeline,
 )
+from pdf_reme.infrastructure.pdf.pdf_image_usage import PDF_OBJECT_ERRORS
 from pdf_reme.infrastructure.pdf.pdf_merge_service import PdfMergeService
 from pdf_reme.infrastructure.pdf.pdf_page_edit_service import (
     PdfPageEditService,
@@ -586,6 +603,13 @@ _ENHANCEMENT_ERROR_CODES = {
 }
 
 
+_BATES_ERROR_CODES = {
+    BatesErrorReason.NOTHING_TO_NUMBER: "nothing_to_number",
+    BatesErrorReason.UNSUPPORTED_CHARACTER: "unsupported_character",
+    BatesErrorReason.OUTPUT_INVALID: "bates_failed",
+}
+
+
 def _operation_error_from(error: Exception) -> OperationError:
     if isinstance(error, OperationError):
         return error
@@ -601,6 +625,9 @@ def _operation_error_from(error: Exception) -> OperationError:
 
     if isinstance(error, pikepdf.PdfError):
         return OperationError("corrupt_pdf", message)
+
+    if isinstance(error, SQLAlchemyError):
+        return OperationError("library_failed", message)
 
     if isinstance(error, FileExistsError):
         return OperationError("output_exists", message)
@@ -1544,6 +1571,125 @@ def _enhancement_failure(error: Exception) -> OperationError:
         )
 
     return _logged_failure("İyileştirme", error)
+
+
+@dataclass(frozen=True)
+class BatesFailure:
+    path: str
+    reason: str
+
+
+@dataclass(frozen=True)
+class BatesResult:
+    numbered: tuple[NumberedPdf, ...]
+    failed: tuple[BatesFailure, ...]
+    # Seçime giren sayfası olmayan belgeler.
+    skipped: tuple[str, ...]
+
+
+def number_pdfs(
+    sources: Sequence[BatesSource],
+    options: BatesOptions,
+    report: ProgressReport | None = None,
+    cancellation: CancellationToken | None = None,
+) -> BatesResult:
+    from pdf_reme.infrastructure.pdf.bates.pipeline import PdfBatesPipeline
+
+    progress = _Progress(report)
+    progress(0, "")
+
+    def on_step(stage: BatesStage, index: int, ratio: float) -> None:
+        progress(ratio * 100, _bates_stage_text(stage, index, len(sources)))
+
+    result = None
+
+    try:
+        with _scope() as session:
+            result = NumberPdfsUseCase(
+                SQLAlchemyDocumentRepository(session),
+                PdfBatesPipeline(),
+                AppPaths(),
+            ).execute(sources, options, on_step, cancellation)
+
+    except Exception as error:
+        # Kayıtlar commit edilemediyse yayınlanan dosyalar sahipsiz kalmasın.
+        for item in result.numbered if result else ():
+            with suppress(OSError):
+                item.outcome.output_path.unlink()
+
+        raise _bates_failure(error) from error
+
+    progress(100, "")
+
+    return BatesResult(
+        result.numbered,
+        tuple(
+            BatesFailure(str(item.path), _bates_failure(item.error).reason)
+            for item in result.failed
+        ),
+        tuple(str(path) for path in result.skipped),
+    )
+
+
+def _bates_stage_text(stage: BatesStage, index: int, count: int) -> str:
+    tr = get_language_manager().tr
+    text = tr(f"bates.stage.{stage.value}")
+
+    if count == 1:
+        return text
+
+    return tr("bates.stage.document").format(
+        stage=text, index=index + 1, count=count
+    )
+
+
+def unsupported_bates_characters(text: str, style: BatesStyle) -> str:
+    """`text` içinde seçili yazı tipinin yazamadığı karakterler."""
+    from pdf_reme.infrastructure.pdf.bates.font import load_font
+
+    return load_font(style.font, style.bold).missing_characters(text)
+
+
+class BatesPreview:
+    """Açık bir belgenin numaralı önizlemesi. Çağrı kuralları
+    `EnhancementPreview` ile aynıdır."""
+
+    def __init__(self, path: str) -> None:
+        from pdf_reme.infrastructure.pdf.bates.preview import (
+            PdfBatesPreview,
+        )
+
+        try:
+            self._session = PdfBatesPreview(path)
+        except Exception as error:
+            raise _bates_failure(error) from error
+
+    @property
+    def page_count(self) -> int:
+        return self._session.page_count
+
+    def render(
+        self,
+        page_number: int,
+        request: BatesPreviewRequest,
+        cancellation: CancellationToken | None = None,
+    ) -> PreviewImage:
+        try:
+            return self._session.render(page_number, request, cancellation)
+        except PDF_OBJECT_ERRORS as error:
+            raise OperationError("corrupt_pdf", str(error)) from error
+        except Exception as error:
+            raise _bates_failure(error) from error
+
+    def close(self) -> None:
+        self._session.close()
+
+
+def _bates_failure(error: Exception) -> OperationError:
+    if isinstance(error, BatesError):
+        return OperationError(_BATES_ERROR_CODES[error.reason], str(error))
+
+    return _logged_failure("Numaralandırma", error)
 
 
 def encrypt_pdf(
