@@ -55,7 +55,8 @@ WizardImageFile=assets\wizard-image.bmp
 WizardSmallImageFile=assets\wizard-small-image.bmp
 OutputDir=..\..\dist\installers
 OutputBaseFilename=PDF-REME-v{#AppVersion}-Setup
-Compression=lzma2/normal
+Compression=lzma2/ultra64
+LZMAUseSeparateProcess=yes
 SolidCompression=yes
 WizardStyle=modern
 ArchitecturesAllowed=x64compatible
@@ -76,17 +77,24 @@ english.FinishedLabel=PDF-REME has been successfully installed.
 [CustomMessages]
 turkish.FeaturesPageCaption=PDF-REME ile neler yapabilirsiniz?
 turkish.FeaturesPageSubCaption=Kuruluma devam etmeden önce öne çıkan özelliklere göz atın.
-turkish.FeaturesPageBody=• PDF görüntüleme ve sayfa düzenleme%n• PDF birleştirme ve bölme%n• Görsel ve Office belgelerini PDF'ye dönüştürme%n• PDF sıkıştırma%n• Parola ile koruma ve şifre kaldırma%n• Yerel kütüphane (dosyalarınız cihazınızda kalır)%n• Türkçe / İngilizce dil desteği%n• Açık / Koyu tema
+turkish.FeaturesPageBody=• PDF görüntüleme ve sayfa düzenleme%n• PDF birleştirme ve bölme%n• Görsel ve Office belgelerini PDF'ye dönüştürme%n• PDF sıkıştırma%n• Taranmış sayfaları iyileştirme%n• Bates numaralandırma%n• Parola ile koruma ve şifre kaldırma%n• Yerel kütüphane (dosyalarınız cihazınızda kalır)%n• Türkçe / İngilizce dil desteği%n• Açık / Koyu tema
 english.FeaturesPageCaption=What can you do with PDF-REME?
 english.FeaturesPageSubCaption=A quick look at the main features before you continue.
-english.FeaturesPageBody=• View PDFs and edit pages%n• Merge and split PDFs%n• Convert images and Office documents to PDF%n• Compress PDFs%n• Password-protect PDFs and remove passwords%n• Local library (your files stay on your device)%n• Turkish / English language support%n• Light / Dark theme
+english.FeaturesPageBody=• View PDFs and edit pages%n• Merge and split PDFs%n• Convert images and Office documents to PDF%n• Compress PDFs%n• Clean up scanned pages%n• Bates numbering%n• Password-protect PDFs and remove passwords%n• Local library (your files stay on your device)%n• Turkish / English language support%n• Light / Dark theme
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
+[InstallDelete]
+; Guncellemede eski surumun artik dagitilmayan dosyalari kalmasin.
+Type: filesandordirs; Name: "{app}\_internal"; Check: IsUpgrade
+Type: filesandordirs; Name: "{app}\runtime\libreoffice"; Check: IsUpgrade
+
 [Files]
-; Yalnizca calisan dagitim icerigi: exe, _internal ve runtime\libreoffice.
+; Yalnizca calisan dagitim icerigi: exe, lisanslar, _internal ve runtime\libreoffice.
 Source: "{#SourceRoot}\{#AppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceRoot}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceRoot}\THIRD-PARTY-NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceRoot}\_internal\*"; DestDir: "{app}\_internal"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#SourceRoot}\runtime\*"; DestDir: "{app}\runtime"; Flags: ignoreversion recursesubdirs createallsubdirs
 
@@ -99,6 +107,12 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; WorkingDir: "
 Filename: "{app}\{#AppExeName}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
 
 [Code]
+function IsUpgrade: Boolean;
+begin
+  Result := FileExists(ExpandConstant('{app}\unins000.exe'))
+    and FileExists(ExpandConstant('{app}\{#AppExeName}'));
+end;
+
 procedure InitializeWizard();
 var
   FeaturesPage: TWizardPage;

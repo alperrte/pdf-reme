@@ -1,0 +1,18 @@
+Qt and Qt for Python (PySide6, shiboken6) in PDF-REME
+=====================================================
+
+PDF-REME uses the Qt libraries and Qt for Python under the GNU Lesser General
+Public License, version 3 (LGPL-3.0.txt, which refers to GPL-3.0.txt).
+Copyright (C) The Qt Company Ltd. and other contributors.
+
+- The libraries are shipped unmodified, as published by the Qt Project on
+  https://pypi.org/project/PySide6/ . Modules that PDF-REME does not use are
+  left out.
+- They are separate DLL files in _internal\PySide6 and _internal\shiboken6.
+  You may replace them with your own compatible build; PDF-REME does not
+  prevent this, and its license does not forbid reverse engineering for
+  debugging such changes.
+- Source code of the same version:
+  https://download.qt.io/official_releases/qt/
+  https://download.qt.io/official_releases/QtForPython/pyside6/
+- Code from other projects inside Qt: THIRD-PARTY-ATTRIBUTIONS.txt

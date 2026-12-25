@@ -9,32 +9,68 @@ components below. Each one is covered by its own license.
 | Bileşen / Component | Lisans / License |
 |---|---|
 | [Python](https://www.python.org/) | PSF-2.0 |
-| [PySide6 / Qt](https://www.qt.io/qt-for-python) | LGPL-3.0 |
-| [pikepdf](https://github.com/pikepdf/pikepdf) | MPL-2.0 |
-| [pypdf](https://github.com/py-pdf/pypdf) | BSD-3-Clause |
-| [Pillow](https://python-pillow.org/) | MIT-CMU |
-| [cryptography](https://github.com/pyca/cryptography) | Apache-2.0 / BSD-3-Clause |
-| [SQLAlchemy](https://www.sqlalchemy.org/) | MIT |
-| [Alembic](https://alembic.sqlalchemy.org/) | MIT |
-| [platformdirs](https://github.com/tox-dev/platformdirs) | MIT |
-| [QtAwesome](https://github.com/spyder-ide/qtawesome) | MIT |
-| [NumPy](https://numpy.org/) (V1.2) | BSD-3-Clause |
-| [OpenCV](https://opencv.org/) (`opencv-python-headless`, V1.2) | Apache-2.0 |
-| [Liberation Fonts](https://github.com/liberationfonts/liberation-fonts) (V1.3) | OFL-1.1 |
+| [PySide6, shiboken6 / Qt](https://www.qt.io/qt-for-python) | LGPL-3.0 |
 | [LibreOffice](https://www.libreoffice.org/) | MPL-2.0 |
+| [pikepdf](https://github.com/pikepdf/pikepdf), [qpdf](https://github.com/qpdf/qpdf) | MPL-2.0, Apache-2.0 |
+| [pypdf](https://github.com/py-pdf/pypdf) | BSD-3-Clause |
+| [lxml](https://github.com/lxml/lxml) | BSD-3-Clause |
+| [Pillow](https://github.com/python-pillow/Pillow) | MIT-CMU |
+| [OpenCV](https://github.com/opencv/opencv-python) (`opencv-python-headless`) | Apache-2.0 |
+| [NumPy](https://github.com/numpy/numpy) | BSD-3-Clause |
+| [uharfbuzz](https://github.com/harfbuzz/uharfbuzz), [HarfBuzz](https://github.com/harfbuzz/harfbuzz) | Apache-2.0, MIT |
+| [cryptography](https://github.com/pyca/cryptography) | Apache-2.0 / BSD-3-Clause |
+| [cffi](https://github.com/python-cffi/cffi) | MIT-0 |
+| [SQLAlchemy](https://github.com/sqlalchemy/sqlalchemy) | MIT |
+| [greenlet](https://github.com/python-greenlet/greenlet) | MIT, PSF-2.0 |
+| [QtAwesome](https://github.com/spyder-ide/qtawesome) | MIT |
+| [QtPy](https://github.com/spyder-ide/qtpy) | MIT |
+| [typing_extensions](https://github.com/python/typing_extensions) | PSF-2.0 |
+| [packaging](https://github.com/pypa/packaging) | Apache-2.0 / BSD-2-Clause |
+| [PyInstaller](https://github.com/pyinstaller/pyinstaller) (başlatıcı / bootloader) | GPL-2.0-or-later, bootloader exception |
+| [OpenSSL](https://www.openssl.org/) (`libcrypto-1_1.dll`) | OpenSSL, SSLeay |
+| [libffi](https://github.com/libffi/libffi) | MIT |
+| [SQLite](https://www.sqlite.org/copyright.html) | Kamu malı / Public domain |
+| [Microsoft Visual C++ Runtime](https://learn.microsoft.com/cpp/windows/redistributing-visual-cpp-files) | Microsoft Distributable Code |
+| [Font Awesome 5 Free](https://github.com/FortAwesome/Font-Awesome) (yazı tipi / fonts) | OFL-1.1 |
+| [Plus Jakarta Sans](https://github.com/tokotype/PlusJakartaSans) | OFL-1.1 |
+| [Liberation Fonts](https://github.com/liberationfonts/liberation-fonts) | OFL-1.1 |
+| [Noto Sans](https://github.com/notofonts) | OFL-1.1 |
+| [Droid Sans Fallback](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/data/fonts/) | Apache-2.0 |
 
-- NumPy ve OpenCV'nin tam lisans metinleri, içerdikleri kitaplıklarla birlikte paketin
-  `_internal/licenses` klasöründedir. LibreOffice bildirimi `runtime/LIBREOFFICE-NOTICE.txt`
-  dosyasındadır.
-- OpenCV'nin video eklentisi (FFmpeg, LGPL) kullanılmaz ve pakete konmaz.
-- Liberation yazı tipleri değiştirilmeden dağıtılır; lisans metni
-  `_internal/pdf_reme/resources/fonts/LICENSE` dosyasındadır. Numaralı PDF'lere yalnızca kullanılan
-  harfler gömülür.
+**Lisans metinleri nerede?**
+
+- Python bileşenleri, Qt ve içlerindeki kitaplıklar: `_internal/licenses`
+- Yazı tipleri: `_internal/pdf_reme/resources/fonts`
+- LibreOffice: `runtime/LIBREOFFICE-NOTICE.txt` ve `runtime/libreoffice/LICENSE.html`
+
+**Bilinmesi gerekenler**
+
+- Qt ve Qt for Python, LGPL-3.0 ile ve değiştirilmeden kullanılır. Ayrı DLL dosyalarıdır; uyumlu
+  kendi derlemenizle değiştirebilirsiniz. Kaynak kodu:
+  [Qt](https://download.qt.io/official_releases/qt/),
+  [Qt for Python](https://download.qt.io/official_releases/QtForPython/pyside6/).
+- LibreOffice dosyaları değiştirilmemiştir; dönüşümde kullanılmayan parçalar pakete alınmaz.
+  Kaynak kodu: [LibreOffice](https://download.documentfoundation.org/libreoffice/src/).
+- pikepdf (MPL-2.0) değiştirilmeden kullanılır; kaynak kodu yukarıdaki adrestedir.
+- FFmpeg, Poppler ve Qt Virtual Keyboard pakette yoktur.
+- Yazı tipleri değiştirilmez. Numaralı PDF'lere yalnızca kullanılan harfler gömülür.
 
 ---
 
-- The full NumPy and OpenCV license texts, including those of the libraries they bundle, are in the
-  package's `_internal/licenses` folder. The LibreOffice notice is in `runtime/LIBREOFFICE-NOTICE.txt`.
-- OpenCV's video plugin (FFmpeg, LGPL) is not used and is not included in the package.
-- The Liberation fonts are distributed unmodified; their license is in
-  `_internal/pdf_reme/resources/fonts/LICENSE`. Only the glyphs in use are embedded in numbered PDFs.
+**Where are the license texts?**
+
+- Python components, Qt and the libraries inside them: `_internal/licenses`
+- Fonts: `_internal/pdf_reme/resources/fonts`
+- LibreOffice: `runtime/LIBREOFFICE-NOTICE.txt` and `runtime/libreoffice/LICENSE.html`
+
+**Good to know**
+
+- Qt and Qt for Python are used unmodified under LGPL-3.0. They are separate DLL files, so you can
+  replace them with your own compatible build. Source code:
+  [Qt](https://download.qt.io/official_releases/qt/),
+  [Qt for Python](https://download.qt.io/official_releases/QtForPython/pyside6/).
+- The LibreOffice files are unmodified; parts that conversion does not use are left out. Source
+  code: [LibreOffice](https://download.documentfoundation.org/libreoffice/src/).
+- pikepdf (MPL-2.0) is used unmodified; its source code is at the address above.
+- FFmpeg, Poppler and Qt Virtual Keyboard are not in the package.
+- The fonts are not modified. Only the glyphs in use are embedded in numbered PDFs.

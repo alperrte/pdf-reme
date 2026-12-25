@@ -84,6 +84,9 @@ class OfficeToPdfService:
                         "--nologo",
                         "--nodefault",
                         "--nofirststartwizard",
+                        # Çökme dökümü belgeden parçalar içerebilir; diskte
+                        # bırakılmaz.
+                        "-env:CrashDumpEnable=false",
                         (
                             "-env:UserInstallation="
                             f"{profile_path.resolve().as_uri()}"
