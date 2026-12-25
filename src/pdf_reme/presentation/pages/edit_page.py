@@ -1,5 +1,5 @@
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from uuid import uuid4
 
@@ -28,6 +28,7 @@ from pdf_reme.presentation.backend_gateway import (
 )
 from pdf_reme.presentation.document_format import (
     format_document_meta,
+    signature_note,
     type_icon,
 )
 from pdf_reme.presentation.edit_page_labels import identity_label
@@ -407,6 +408,7 @@ class EditPage(QWidget):
 
         self._status_label = QLabel()
         self._status_label.setObjectName("opHint")
+        self._status_label.setWordWrap(True)
 
         self._name_input = QLineEdit()
         self._name_input.setObjectName("opInput")
@@ -624,7 +626,12 @@ class EditPage(QWidget):
             return
 
         try:
-            page_count = backend_gateway.read_pdf_page_count(resolved)
+            info = replace(
+                backend_gateway.inspect_pdf(resolved),
+                detached_signature=backend_gateway.detached_signature_name(
+                    path
+                ),
+            )
 
         except OperationError as error:
             self._show_error(error.reason)
@@ -639,7 +646,8 @@ class EditPage(QWidget):
         self._records = []
         self._cursor = 0
         self._selected = set()
-        self._page_identities = initial_identities(page_count)
+        self._page_identities = initial_identities(info.page_count)
+        self._notice = signature_note(tr, [info])
 
         self._name_input.setText(f"{Path(path).stem}{tr('edit.name_suffix')}")
 

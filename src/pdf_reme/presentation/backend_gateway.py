@@ -131,6 +131,10 @@ from pdf_reme.infrastructure.pdf.pdf_page_edit_service import (
 from pdf_reme.infrastructure.pdf.pdf_security_service import (
     PdfSecurityService,
 )
+from pdf_reme.infrastructure.pdf.pdf_signatures import (
+    find_detached_signature,
+    has_signed_field,
+)
 from pdf_reme.infrastructure.pdf.pdf_split_service import PdfSplitService
 from pdf_reme.presentation.i18n import get_language_manager
 from pdf_reme.presentation.runtime_paths import bundled_libreoffice_dir
@@ -1214,18 +1218,36 @@ class PdfInfo:
     page_count: int | None
     size: int
     encrypted: bool
+    signed: bool = False
+    # PDF'in yanındaki ayrık imza dosyasının adı.
+    detached_signature: str | None = None
+
+
+def detached_signature_name(path: str) -> str | None:
+    signature = find_detached_signature(Path(path))
+
+    return signature.name if signature else None
 
 
 def inspect_pdf(path: str) -> PdfInfo:
     """PDF'i şifreliyse de hata saymadan inceler (Şifreleme sayfası için)."""
     try:
         size = Path(path).stat().st_size
+        detached_signature = detached_signature_name(path)
         reader = PdfReader(str(path))
 
         if reader.is_encrypted:
-            return PdfInfo(None, size, True)
+            return PdfInfo(
+                None, size, True, detached_signature=detached_signature
+            )
 
-        return PdfInfo(len(reader.pages), size, False)
+        return PdfInfo(
+            len(reader.pages),
+            size,
+            False,
+            signed=has_signed_field(reader),
+            detached_signature=detached_signature,
+        )
 
     except FileNotFoundError as error:
         raise OperationError("not_found", str(error)) from error

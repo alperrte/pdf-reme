@@ -345,6 +345,8 @@
     "tool.drop_overlay_body_single": "It will be added as the selected file.",
     "tool.drop_overlay_body_multi": "It will be added to the list.",
     "tool.encrypted_label": "Encrypted",
+    "tool.signature.embedded": "Digitally signed PDF: the signature won't be valid in the new file. The original file and its signature stay unchanged.",
+    "tool.signature.detached": "There is a separate signature file next to it: {name}. The new file can't be verified with that signature. The original file and its signature stay unchanged.",
     "tool.rejected_title": "Some files could not be added",
     "tool.rejected_body": "The following files can't be used for this operation:",
     "tool.reject.encrypted.security": "Encrypted PDF can't be used.",

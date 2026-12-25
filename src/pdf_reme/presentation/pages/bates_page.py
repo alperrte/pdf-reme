@@ -65,6 +65,7 @@ class BatesPage(PreviewToolPage):
     MULTIPLE = True
     ICON = "fa5s.sort-numeric-down"
     ACCENT = "orange"
+    REJECTS_SIGNED = True
 
     def _init_state(self) -> None:
         super()._init_state()
@@ -279,7 +280,10 @@ class BatesPage(PreviewToolPage):
                 continue
 
             if not info.encrypted:
-                self._infos[path] = info
+                self._infos[path] = replace(
+                    info,
+                    detached_signature=self._infos[path].detached_signature,
+                )
                 changed.add(path)
 
         if not changed:

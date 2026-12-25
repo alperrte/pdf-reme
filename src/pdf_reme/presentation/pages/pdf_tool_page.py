@@ -1,5 +1,6 @@
 import logging
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 
 import qtawesome as qta
@@ -22,6 +23,7 @@ from pdf_reme.presentation.backend_gateway import OperationError, PdfInfo
 from pdf_reme.presentation.document_format import (
     format_document_meta,
     format_file_size,
+    signature_note,
     type_icon,
 )
 from pdf_reme.presentation.encrypted_pdf_resolver import EncryptedPdfResolver
@@ -70,6 +72,8 @@ class PdfToolPage(QWidget):
     ACCENT = "blue"
     # Şifreli PDF'in seçilmesine izin verilir mi (yalnız Şifreleme sayfası).
     ALLOW_ENCRYPTED = False
+    # İmzalı PDF'i kendisi reddeden araçta ayrıca uyarı gösterilmez.
+    REJECTS_SIGNED = False
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -158,6 +162,13 @@ class PdfToolPage(QWidget):
         layout.addWidget(self._title_label)
         layout.addWidget(self._description_label)
         layout.addSpacing(18)
+
+        self._signature_note = QLabel()
+        self._signature_note.setObjectName("opWarning")
+        self._signature_note.setWordWrap(True)
+        self._signature_note.hide()
+
+        layout.addWidget(self._signature_note)
 
         self._stack = QStackedLayout()
         self._stack.addWidget(self._build_empty_state())
@@ -466,7 +477,17 @@ class PdfToolPage(QWidget):
     def _refresh(self) -> None:
         self._selected_paths &= set(self._paths)
         self._stack.setCurrentIndex(1 if self._paths else 0)
+        self._refresh_signature_note()
         self._refresh_content()
+
+    def _refresh_signature_note(self) -> None:
+        note = signature_note(
+            self._language_manager.tr,
+            [self._infos[path] for path in self._paths if path in self._infos],
+            embedded=not self.REJECTS_SIGNED,
+        )
+        self._signature_note.setText(note)
+        self._signature_note.setVisible(bool(note))
 
     # ------------------------------------------------------------------
     # Dosya seçme / ekleme
@@ -604,7 +625,13 @@ class PdfToolPage(QWidget):
             return None, None
 
         try:
-            self._infos[resolved] = backend_gateway.inspect_pdf(resolved)
+            # Şifresi çözülen kopyanın yanında ayrık imza bulunmaz.
+            self._infos[resolved] = replace(
+                backend_gateway.inspect_pdf(resolved),
+                detached_signature=backend_gateway.detached_signature_name(
+                    path
+                ),
+            )
         except OperationError as error:
             return None, tr(f"op.error.{error.reason}")
 

@@ -345,6 +345,8 @@
     "tool.drop_overlay_body_single": "Bırakınca seçili dosya olarak eklenecek.",
     "tool.drop_overlay_body_multi": "Bırakınca listeye eklenecek.",
     "tool.encrypted_label": "Şifreli",
+    "tool.signature.embedded": "Dijital imzalı PDF: oluşturulan dosyada imza geçersiz olur. Özgün dosya ve imzası değişmez.",
+    "tool.signature.detached": "Yanında ayrı bir imza dosyası var: {name}. Oluşturulan dosya bu imzayla doğrulanamaz. Özgün dosya ve imzası değişmez.",
     "tool.rejected_title": "Bazı dosyalar eklenemedi",
     "tool.rejected_body": "Aşağıdaki dosyalar bu işlem için kullanılamıyor:",
     "tool.reject.encrypted.security": "Şifreli PDF kullanılamıyor.",

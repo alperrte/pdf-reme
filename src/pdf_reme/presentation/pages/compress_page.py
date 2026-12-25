@@ -104,6 +104,7 @@ class CompressPage(PdfToolPage):
     MULTIPLE = False
     ICON = "fa5s.compress-arrows-alt"
     ACCENT = "orange"
+    REJECTS_SIGNED = True
 
     def _init_state(self) -> None:
         self._analysis_runner = TaskRunner(self)

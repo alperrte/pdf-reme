@@ -1,7 +1,8 @@
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import datetime
 
 from pdf_reme.infrastructure.database.models.document import Document
+from pdf_reme.presentation.backend_gateway import PdfInfo
 from pdf_reme.presentation.i18n import get_language_manager
 
 # document_type -> (qtawesome ikonu, tema aksan rengi)
@@ -65,3 +66,27 @@ def format_document_meta(
         )
 
     return "  •  ".join(parts)
+
+
+def signature_note(
+    tr: Callable[[str], str],
+    infos: Sequence[PdfInfo],
+    *,
+    embedded: bool = True,
+) -> str:
+    """İmzalı belgelerden üretilecek dosya için uyarı; gerekmiyorsa boş."""
+    lines = []
+
+    if embedded and any(info.signed for info in infos):
+        lines.append(tr("tool.signature.embedded"))
+
+    names = [
+        info.detached_signature for info in infos if info.detached_signature
+    ]
+
+    if names:
+        lines.append(
+            tr("tool.signature.detached").format(name=", ".join(names))
+        )
+
+    return "\n".join(lines)

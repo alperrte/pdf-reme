@@ -45,6 +45,7 @@ class EnhancePage(PreviewToolPage):
     MULTIPLE = False
     ICON = "fa5s.magic"
     ACCENT = "sky"
+    REJECTS_SIGNED = True
 
     def _init_state(self) -> None:
         super()._init_state()
