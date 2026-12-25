@@ -595,6 +595,17 @@ def _content_size(content) -> int:
     )
 
 
+def copy_stream(pdf: pikepdf.Pdf, stream: Stream) -> Stream:
+    """Aynı veri ve ayarlarla, ayrı değiştirilebilen akış."""
+    copied = pdf.make_stream(stream.read_raw_bytes())
+
+    for key in list(stream.keys()):
+        if key != "/Length":
+            copied[key] = stream[key]
+
+    return copied
+
+
 def unused_name(names, prefix: str) -> str:
     number = 0
 

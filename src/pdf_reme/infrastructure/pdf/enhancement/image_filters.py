@@ -22,6 +22,8 @@ _WHITE = 255
 _INK_PULL = 1.3
 _BLACK_INK = 0.08
 _MAX_BLACK_POINT = 0.8
+# Düşük çözünürlükte keskinleştirmenin azaldığı pay.
+_COARSE_SOFTENING = 0.6
 # Bu kadar satır bir arada işlenir: ara sonuçlar belleği katlamasın.
 _BAND_PIXELS = 4_000_000
 
@@ -74,7 +76,11 @@ def apply_adjustments(
         pixels = _apply_tone(pixels, measured, adjustments, background)
 
     if adjustments.sharpness:
-        pixels = _sharpen(pixels, adjustments.sharpness, dots_per_mm)
+        # Kaba taramada keskinleştirme harfi değil JPEG karelerini belirtir.
+        softening = 1 - _COARSE_SOFTENING * (1 - measured.summary.detail)
+        pixels = _sharpen(
+            pixels, adjustments.sharpness * softening, dots_per_mm
+        )
 
     if is_black_white:
         if adjustments.threshold_mode == ThresholdMode.MANUAL:
@@ -139,7 +145,7 @@ def _clean_paper(
 
     # Resimlerde yalnızca kâğıdın genel tonu düzeltilir, beyaza çekilmez.
     noise = measured.summary.noise / max(0.3, measured.summary.paper_level)
-    clip = strength * min(0.16, 0.03 + 2.5 * noise)
+    clip = strength * min(0.16, 0.03 + 2.5 * noise) * measured.summary.detail
     picture = cv2.GaussianBlur(measured.picture, (0, 0), 1.0)[..., None]
     target = 1 / (1 - clip * (1 - picture))
     gain = (1 - strength) + strength * target / paper
@@ -219,13 +225,14 @@ def _apply_tone(
         return pixels
 
     paper = float(paper_color(measured, background).mean()) / _WHITE
-    text = _tone_curve(adjustments, measured.ink, paper)
+    detail = measured.summary.detail
+    text = _tone_curve(adjustments, measured.ink, paper, detail)
 
     if not (measured.picture > 0.5).any():
         return cv2.LUT(pixels, text)
 
     # Mürekkebi siyaha çeken eğri fotoğrafın gölgelerini boğar.
-    picture = _tone_curve(adjustments, 0.0, paper)
+    picture = _tone_curve(adjustments, 0.0, paper, detail)
     mask = _upscale(
         cv2.GaussianBlur(measured.picture, (0, 0), 1.0), pixels.shape[:2]
     )
@@ -243,6 +250,7 @@ def _tone_curve(
     adjustments: ImageAdjustments,
     ink: float,
     paper: float,
+    detail: float,
 ) -> np.ndarray:
     """`ink`, mürekkebin kâğıda oranla parlaklığıdır (0 siyah)."""
     values = np.arange(256, dtype=np.float32) / _WHITE
@@ -256,8 +264,9 @@ def _tone_curve(
         black = min(_MAX_BLACK_POINT, (ink - wanted) / (1 - wanted))
         stretched = (values - paper * black) / (1 - black)
         values = np.where(values < paper, np.maximum(stretched, 0), values)
+        # Açık tonları daha da açan eğri, kaba taramada ince çizgiyi siler.
         curve = values * values * (3 - 2 * values)
-        values += 0.6 * contrast * (curve - values)
+        values += 0.6 * contrast * detail * (curve - values)
     elif contrast < 0:
         values = 0.5 + (values - 0.5) * (1 + 0.7 * contrast)
 
@@ -269,7 +278,7 @@ def _tone_curve(
 
 def _sharpen(
     pixels: np.ndarray,
-    level: int,
+    level: float,
     dots_per_mm: float,
 ) -> np.ndarray:
     sigma = float(np.clip(dots_per_mm / 11.8, 0.7, 2.0))

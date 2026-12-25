@@ -35,6 +35,14 @@ class ScanPageAnalysis:
     dpi: float
 
     @property
+    def detail(self) -> float:
+        """Harf çizgisinin ara tonlardan bağımsızlığı: 0 iken çizgi, atılırsa
+        harfin kopacağı bir iki yarı koyu pikselden oluşur."""
+        spread = (self.dpi - _COARSE_DPI) / (_FINE_DPI - _COARSE_DPI)
+
+        return max(0.0, min(1.0, spread))
+
+    @property
     def has_printed_background(self) -> bool:
         """Zemin rengi eskimeden değil, belgenin tasarımından geliyor."""
         return (
@@ -58,7 +66,9 @@ _GOOD_INK = 0.25
 _FADED_INK = 0.62
 # Bunun altında bir harf çizgisi bir iki pikseldir; ara tonlar atılınca
 # kopar.
-_MIN_BLACK_WHITE_DPI = 150
+_COARSE_DPI = 150
+# Bundan sonra çizginin ortası tam koyudur.
+_FINE_DPI = 200
 
 
 def recommended_adjustments(analysis: ScanPageAnalysis) -> ImageAdjustments:
@@ -105,7 +115,7 @@ def is_too_coarse(
     return (
         adjustments.color_mode == ColorMode.BLACK_WHITE
         and not analysis.is_bilevel
-        and analysis.dpi < _MIN_BLACK_WHITE_DPI
+        and analysis.dpi < _COARSE_DPI
     )
 
 

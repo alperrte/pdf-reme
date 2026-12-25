@@ -44,6 +44,7 @@ from pdf_reme.infrastructure.database.base import Base
 from pdf_reme.infrastructure.database.repositories.document_repository import (
     SQLAlchemyDocumentRepository,
 )
+from pdf_reme.infrastructure.pdf import pdf_page_renderer
 from pdf_reme.infrastructure.pdf.enhancement import (
     page_canvas,
     page_enhancer,
@@ -530,6 +531,38 @@ def test_low_resolution_warning_only_for_black_white(tmp_path):
 
     normal = write(tmp_path / "normal.pdf", text_page())
     assert not enhance(normal, black_white, name="c.pdf").pages[0].is_coarse
+
+
+def test_half_tone_strokes_survive_at_low_resolution(tmp_path):
+    """90 DPI'da ince çizgi yarı koyu piksellerdir; kâğıtla birlikte beyaza
+    çekilirse harf kopar."""
+    pixels = np.full((1650, 1275, 3), 250, np.uint8)
+
+    for row in range(40):
+        cv2.putText(
+            pixels,
+            f"Satir {row} ince ve soluk yazilmis evrak",
+            (120, 150 + row * 34),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.6,
+            (150,) * 3,
+            1,
+            cv2.LINE_AA,
+        )
+
+    small = cv2.resize(pixels, None, fx=0.6, fy=0.6, interpolation=cv2.INTER_AREA)
+    source = write(tmp_path / "in.pdf", small)
+    enhance(source)
+
+    def ink(path):
+        page = draw(path)[..., 1].astype(int)
+
+        return page.max() - page
+
+    before, after = ink(source), ink(tmp_path / "out.pdf")
+    faint = (before > 8) & (before < 16)
+    assert faint.sum() > 1000
+    assert after[faint].mean() > before[faint].mean() * 1.4
 
 
 def test_bilevel_scan_stays_bilevel(tmp_path):
@@ -1485,6 +1518,136 @@ def test_existing_output_is_never_overwritten(tmp_path):
         enhance(source)
 
     assert output.read_bytes() == b"baskasinin dosyasi"
+
+
+def _draw_with_annotations(path):
+    with open_document(path) as document:
+        points = document.pagePointSize(0)
+        size = round(points.width() * SCALE), round(points.height() * SCALE)
+
+        return np.asarray(pdf_page_renderer.render_page(document, 0, size))
+
+
+def _manual(angle):
+    return ScanEnhancementOptions(
+        profile=EnhancementProfile.CUSTOM,
+        adjustments=ImageAdjustments(),
+        deskew=DeskewMode.MANUAL,
+        angle=angle,
+        edges=EdgeMode.KEEP,
+    )
+
+
+@pytest.mark.parametrize("page_rotation", [0, 90, 180, 270])
+def test_patterns_and_annotations_turn_with_the_scan(tmp_path, page_rotation):
+    """Desen `cm` ile dönmez, açıklamanın görünümü ise yalnızca taşınırdı."""
+    source = tmp_path / "in.pdf"
+
+    with pikepdf.new() as pdf:
+        page = add_page(pdf, scan_stream(pdf, text_page()))
+        page.obj.Rotate = page_rotation
+        stripes = pdf.make_stream(
+            b"0 0 1 rg 0 0 20 40 re f",
+            Type=Name.Pattern,
+            PatternType=1,
+            PaintType=1,
+            TilingType=1,
+            BBox=[0, 0, 40, 40],
+            XStep=40,
+            YStep=40,
+            Resources=Dictionary(),
+        )
+        shading = Dictionary(
+            PatternType=2,
+            Matrix=[1, 0, 0, 1, 0, 0],
+            Shading=Dictionary(
+                ShadingType=2,
+                ColorSpace=Name.DeviceRGB,
+                Coords=[330, 0, 450, 0],
+                Function=Dictionary(
+                    FunctionType=2,
+                    Domain=[0, 1],
+                    C0=[1, 0, 0],
+                    C1=[0, 1, 0],
+                    N=1,
+                ),
+            ),
+        )
+        page.resources["/Pattern"] = Dictionary(
+            Stripes=pdf.make_indirect(stripes), Fade=shading
+        )
+        page.contents_add(
+            b"/Pattern cs /Stripes scn 150 300 120 160 re f"
+            b" /Fade scn 330 300 120 160 re f"
+        )
+        # Görünümün kendi dönüşümü ve kutusu Rect'e oturtulur.
+        look = pdf.make_stream(
+            b"1 0 0 rg 0 0 50 100 re f 0 1 0 rg 50 0 50 100 re f",
+            Type=Name.XObject,
+            Subtype=Name.Form,
+            BBox=[0, 0, 100, 100],
+            Matrix=[0, 1, -1, 0, 0, 0],
+        )
+        page.obj.Annots = Array(
+            [
+                pdf.make_indirect(
+                    Dictionary(
+                        Type=Name.Annot,
+                        Subtype=Name.Stamp,
+                        Rect=[200, 500, 420, 560],
+                        AP=Dictionary(N=look),
+                    )
+                )
+            ]
+        )
+        pdf.save(source)
+
+    outcome = enhance(source, _manual(10))
+
+    assert not outcome.pages[0].has_upright_items
+
+    scale = outcome.pages[0].scale
+    before, after = (
+        _draw_with_annotations(path) for path in (source, tmp_path / "out.pdf")
+    )
+    height, width = before.shape[:2]
+    turn = cv2.getRotationMatrix2D((width / 2, height / 2), 10, scale)
+    expected = cv2.warpAffine(
+        before, turn, (width, height), borderValue=(255, 255, 255)
+    )
+    difference = cv2.absdiff(expected, after).max(axis=2)
+    # Desen karoları tam piksele yuvarlanır; kenarlarda ince fark kalır.
+    misplaced = cv2.erode((difference > 60).astype(np.uint8), np.ones((7, 7)))
+
+    assert not misplaced.any()
+
+
+@pytest.mark.parametrize(
+    ("subtype", "angle", "is_reported"),
+    [("Widget", 10, True), ("Widget", 1, False), ("Link", 10, False)],
+)
+def test_items_that_stay_upright_are_reported(
+    tmp_path, subtype, angle, is_reported
+):
+    source = tmp_path / "in.pdf"
+
+    with pikepdf.new() as pdf:
+        page = add_page(pdf, scan_stream(pdf, text_page()))
+        page.obj.Annots = Array(
+            [
+                Dictionary(
+                    Type=Name.Annot,
+                    Subtype=Name("/" + subtype),
+                    Rect=[100, 100, 200, 120],
+                )
+            ]
+        )
+        pdf.save(source)
+
+    page = enhance(source, _manual(angle)).pages[0]
+
+    assert page.angle == angle
+    assert page.has_upright_items is is_reported
 
 
 def _encrypted(path):

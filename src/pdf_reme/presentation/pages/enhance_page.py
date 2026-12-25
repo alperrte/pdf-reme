@@ -211,6 +211,9 @@ class EnhancePage(PreviewToolPage):
         if result.is_coarse:
             parts.append(tr("enhance.status.coarse"))
 
+        if result.has_upright_items:
+            parts.append(tr("enhance.status.upright_items"))
+
         return "  •  ".join(parts) or tr("enhance.status.done")
 
     # ------------------------------------------------------------------
@@ -272,6 +275,18 @@ class EnhancePage(PreviewToolPage):
 
         if result.outcome.size_ratio > _NOTABLE_GROWTH:
             body = f"{body}\n\n{tr('enhance.success_larger')}"
+
+        upright = {
+            page.page_number
+            for page in result.outcome.pages
+            if page.has_upright_items
+        }
+
+        if upright:
+            notice = tr("enhance.success_upright_items").format(
+                pages=_format_page_ranges(upright)
+            )
+            body = f"{body}\n\n{notice}"
 
         self._show_result(
             title=tr("enhance.success_title"),

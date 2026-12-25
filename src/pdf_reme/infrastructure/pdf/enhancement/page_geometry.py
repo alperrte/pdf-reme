@@ -66,6 +66,10 @@ def bounds(points: np.ndarray) -> Rect:
     return Rect(float(left), float(bottom), float(right), float(top))
 
 
+# `matrix` için birim dönüşüm.
+IDENTITY_OPERANDS = (1, 0, 0, 1, 0, 0)
+
+
 def matrix(values) -> np.ndarray:
     a, b, c, d, e, f = (float(value) for value in values)
 

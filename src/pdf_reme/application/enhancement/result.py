@@ -38,6 +38,8 @@ class PageResult:
     adjustments: ImageAdjustments | None = None
     # Çözünürlük siyah-beyaz için düşük: ince yazı kopabilir.
     is_coarse: bool = False
+    # Form alanı gibi dik kalan öğeler, belirgin dönen taramaya uymuyor.
+    has_upright_items: bool = False
 
     @property
     def enhanced(self) -> bool:
