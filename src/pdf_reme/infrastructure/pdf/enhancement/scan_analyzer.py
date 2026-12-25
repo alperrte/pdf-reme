@@ -33,6 +33,9 @@ _MIN_SHEET_LEVEL = 0.35
 _SHADOW_TEXTURE = 0.06
 _MIN_SHADOW_RATIO = 0.25
 _SHADOW_COLOR_DISTANCE = 0.1
+_MAX_SHADOW_STEP = 0.1
+_MIN_SOLIDITY = 0.5
+_MIN_WORN_NOISE = 0.006
 # Tarayıcının bıraktığı koyu kenar: kenara değer ve ince bir bant kaplar.
 _EDGE_DARKNESS = 0.42
 # Kapağın gölgesi renksizdir; renkli bant, belgenin tasarımıdır.
@@ -40,6 +43,20 @@ _EDGE_COLOR_DISTANCE = 0.12
 # İçinde bu kadar (mm²) açık bölge varsa üzerinde yazı veya logo vardır.
 _MAX_EDGE_HOLE_MM2 = 1.5
 _EDGE_BAND_RATIO = 0.12
+# Gerçek kenarın komşusu kâğıttır; fotoğrafın koyu köşesininki resimdir.
+_EDGE_NEIGHBOR_MM = 3.0
+_MIN_EDGE_NEIGHBOR = 0.65
+_MIN_PAPER_NEIGHBORS = 0.6
+_MIN_BAND_TINT = 0.05
+_MAX_BAND_SATURATION = 0.35
+# Bantta gürültünün bu kadar üstüne çıkan ince çizgiler yazıdır. Ölçüt
+# parlaklığa değil gürültüye bakar: siyah bantta soluk etiket de bulunur.
+_WRITING_SIGNAL = 5.0
+_MIN_BAND_NOISE = 0.004
+_MIN_WRITING_MM = 3.0
+_MIN_WRITING_HEIGHT_MM = 1.0
+_MIN_WRITING_MM2 = 1.5
+_MIN_STREAK_RATIO = 0.4
 _INK_DARKNESS = 0.18
 _MIN_CONTENT_PIXELS = 60
 # Kâğıdın kendi tonundan bu kadar uzaklaşan piksel renklidir.
@@ -86,7 +103,16 @@ def measure_scan(
     coarse = _coarse_paper(detail)
     gray = channel_mean(coarse)
     edges = _scanner_edges(detail, gray.shape)
-    picture = _pictures(coarse, _paper_surface(gray), edges)
+    surface = _paper_surface(gray)
+
+    # Eski veya fotoğraflanmış kâğıdın içinde kalan gölge resim değildir;
+    # gürültüsüz baskıda ise yumuşak ton tasarımın parçasıdır.
+    if _paper_noise(pixels, dpi, float(np.median(gray))) > _MIN_WORN_NOISE:
+        surface = np.where(_inner_shadows(coarse, surface), gray, surface)
+
+    picture = _pictures(
+        coarse, surface, edges, _mostly_dark(detail, surface)
+    )
     paper = _fill_paper(coarse, np.maximum(picture, edges))
 
     size = detail.shape[1::-1]
@@ -106,6 +132,7 @@ def measure_scan(
     paper_level = float(np.median(levels))
     low, high = np.percentile(levels, (3, 97))
     paper_color = np.median(paper.reshape(-1, paper.shape[2]), axis=0)
+    paper_peak = float(paper_color.max())
 
     summary = ScanPageAnalysis(
         is_bilevel=is_bilevel,
@@ -113,7 +140,8 @@ def measure_scan(
         paper_level=paper_level,
         ink_level=ink * paper_level,
         unevenness=float(high - low),
-        paper_tint=float(paper_color.max() - paper_color.min()),
+        paper_peak=paper_peak,
+        paper_tint=paper_peak - float(paper_color.min()),
         noise=_paper_noise(pixels, dpi, paper_level),
         picture_ratio=float((picture > 0.5).mean()),
         skew_correction=_skew_correction(ink_mask),
@@ -217,6 +245,17 @@ def _paper_surface(gray: np.ndarray) -> np.ndarray:
     return surface
 
 
+def _mostly_dark(detail: np.ndarray, surface: np.ndarray) -> np.ndarray:
+    """Çoğu koyu olan yerler. Kapama, üzerinde açık harfler bulunan koyu
+    bandı kâğıt sanar; metin satırlarının ise çoğu kâğıttır."""
+    limit = _resize(surface, detail.shape[1::-1]) * (1 - _PICTURE_DARKNESS)
+    dark = (channel_mean(detail) < limit).astype(np.float32)
+    share = _resize(dark, surface.shape[::-1])
+    side = round(_TEXT_CLOSING_MM / MM_PER_INCH * _PAPER_DPI) | 1
+
+    return cv2.blur(share, (side, side)) > 0.5
+
+
 def _scanner_edges(
     detail: np.ndarray,
     size: tuple[int, int],
@@ -243,6 +282,7 @@ def _scanner_edges(
     found = np.zeros_like(dark)
     _, labels, stats, _ = cv2.connectedComponentsWithStats(opened)
 
+    gray = channel_mean(detail)
     in_band = np.ones(dark.shape, bool)
     in_band[band_y:-band_y, band_x:-band_x] = False
     border = np.concatenate(
@@ -254,9 +294,13 @@ def _scanner_edges(
         inside = np.count_nonzero(region & in_band)
 
         # Bandın içine sığmayan koyu alan, kenara taşan resimdir.
-        if inside >= 0.9 * stats[
-            label, cv2.CC_STAT_AREA
-        ] and not _has_drawing(region):
+        if (
+            inside >= 0.9 * stats[label, cv2.CC_STAT_AREA]
+            and not _is_tinted(soft[region])
+            and _borders_paper(region, soft, brightest, paper)
+            and not _has_drawing(region)
+            and not _has_writing(region, gray)
+        ):
             found[region] = 1
 
     if not found.any():
@@ -284,14 +328,113 @@ def _has_drawing(region: np.ndarray) -> bool:
     )
 
 
+def _is_tinted(pixels: np.ndarray) -> bool:
+    """Koyu bant baskı rengi mi? Kapağın gölgesi renksizdir."""
+    color = np.median(pixels, axis=0)
+    spread = float(color.max() - color.min())
+
+    return spread > max(
+        _MIN_BAND_TINT, float(color.max()) * _MAX_BAND_SATURATION
+    )
+
+
+def _borders_paper(
+    region: np.ndarray,
+    soft: np.ndarray,
+    brightest: np.ndarray,
+    paper: float,
+) -> bool:
+    """Bandın sayfaya bakan çevresi kâğıt mı, yoksa resim veya renkli
+    zemin mi?"""
+    reach = round(_EDGE_NEIGHBOR_MM / MM_PER_INCH * _INK_DPI)
+    ring = _grow(region, reach) & ~_grow(region, reach // 2)
+    light = ring & (brightest > paper * _MIN_EDGE_NEIGHBOR)
+
+    if np.count_nonzero(light) <= _MIN_PAPER_NEIGHBORS * np.count_nonzero(
+        ring
+    ):
+        return False
+
+    page = _tone(soft[brightest > paper * _MIN_EDGE_NEIGHBOR])
+    distance = np.abs(_tone(soft[light]) - page).max()
+
+    return float(distance) < _EDGE_COLOR_DISTANCE
+
+
+def _has_writing(region: np.ndarray, gray: np.ndarray) -> bool:
+    """Bandın içinde, kendi gürültüsünden belirgin ayrılan yazı var mı?"""
+    dots_per_mm = _INK_DPI / MM_PER_INCH
+    # Bandın kâğıda yumuşak geçişi yazı sayılmaz.
+    margin = round(dots_per_mm)
+    inside = (
+        cv2.erode(
+            region.astype(np.uint8), np.ones((2 * margin + 1,) * 2, np.uint8)
+        )
+        > 0
+    )
+
+    if not inside.any():
+        return False
+
+    band = np.where(inside, gray, np.median(gray[inside]))
+    strokes = cv2.GaussianBlur(band, (0, 0), 1.2) - cv2.GaussianBlur(
+        band, (0, 0), 6.0
+    )
+    values = strokes[inside]
+    center = float(np.median(values))
+    noise = max(
+        _MIN_BAND_NOISE, 1.4826 * float(np.median(np.abs(values - center)))
+    )
+    writing = inside & (strokes - center > _WRITING_SIGNAL * noise)
+    joined = cv2.morphologyEx(
+        writing.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8)
+    )
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(joined)
+    sides = stats[:, [cv2.CC_STAT_WIDTH, cv2.CC_STAT_HEIGHT]] / dots_per_mm
+    is_writing = (
+        (sides.max(axis=1) >= _MIN_WRITING_MM)
+        & (sides.min(axis=1) >= _MIN_WRITING_HEIGHT_MM)
+        & (stats[:, cv2.CC_STAT_AREA] >= _MIN_WRITING_MM2 * dots_per_mm**2)
+    )
+    is_writing[0] = False
+    is_writing[_border_streaks(labels, 3 * margin)] = False
+
+    return bool(is_writing.any())
+
+
+def _border_streaks(labels: np.ndarray, depth: int) -> np.ndarray:
+    """Görüntünün kenarı boyunca uzanan açık şeridin parçaları: yazı
+    değil, kapağın kenarından sızan ışıktır."""
+    streaks = [
+        np.unique(strip)
+        for strip, axis in (
+            (labels[:depth], 0),
+            (labels[-depth:], 0),
+            (labels[:, :depth], 1),
+            (labels[:, -depth:], 1),
+        )
+        if strip.any(axis=axis).mean() > _MIN_STREAK_RATIO
+    ]
+
+    return np.concatenate([np.zeros(1, np.int64), *streaks])
+
+
+def _grow(region: np.ndarray, reach: int) -> np.ndarray:
+    kernel = np.ones((2 * reach + 1,) * 2, np.uint8)
+
+    return cv2.dilate(region.astype(np.uint8), kernel) > 0
+
+
 def _pictures(
     coarse: np.ndarray,
     surface: np.ndarray,
     edges: np.ndarray,
+    mostly_dark: np.ndarray,
     is_nested: bool = False,
 ) -> np.ndarray:
     gray = channel_mean(coarse)
-    dark = (gray < surface * (1 - _PICTURE_DARKNESS)) & (edges < 0.5)
+    solid = (gray < surface * (1 - _PICTURE_DARKNESS)) & (edges < 0.5)
+    dark = solid | (mostly_dark & (edges < 0.5))
     count, labels, stats, _ = cv2.connectedComponentsWithStats(
         dark.astype(np.uint8)
     )
@@ -305,6 +448,11 @@ def _pictures(
             continue
 
         region = labels == label
+
+        # Yalnızca çoğu koyu olan alan kalın el yazısı da olabilir.
+        if np.count_nonzero(region & solid) < smallest**2 / 2:
+            continue
+
         # Resmin açık bölgeleri de (gökyüzü) resme dahildir.
         whole = _hull(region)
 
@@ -314,6 +462,7 @@ def _pictures(
                 coarse,
                 _paper_surface(np.where(whole, gray, 0)),
                 np.where(whole, edges, 1),
+                np.zeros_like(mostly_dark),
                 is_nested=True,
             )
             picture |= inner > 0.5
@@ -353,7 +502,39 @@ def _is_shadow(
         for side in (region[0], region[-1], region[:, 0], region[:, -1])
     )
 
-    if longest_side < _MIN_SHADOW_RATIO or whole.all():
+    # Sayfanın gölgesi kenardan başlar.
+    return longest_side >= _MIN_SHADOW_RATIO and _looks_like_paper(
+        coarse, whole
+    )
+
+
+def _inner_shadows(coarse: np.ndarray, surface: np.ndarray) -> np.ndarray:
+    """Kâğıtla aynı renkte ve dokusuz, sınırı yumuşak ya da kâğıdın
+    kenarını kuşatan koyu yerler."""
+    gray = channel_mean(coarse)
+    dark = (gray < surface * (1 - _PICTURE_DARKNESS)).astype(np.uint8)
+    count, labels = cv2.connectedComponents(dark)
+    kernel = np.ones((3, 3), np.uint8)
+    wide = np.ones((5, 5), np.uint8)
+    brightest = cv2.dilate(gray, wide)
+    step = (brightest - cv2.erode(gray, wide)) / np.maximum(brightest, 1e-3)
+    shadows = np.zeros(gray.shape, bool)
+
+    for label in range(1, count):
+        region = (labels == label).astype(np.uint8)
+        border = cv2.dilate(region, kernel) > cv2.erode(region, kernel)
+        whole = _hull(region > 0)
+        is_soft = float(np.median(step[border])) < _MAX_SHADOW_STEP
+        is_hollow = np.count_nonzero(region) < _MIN_SOLIDITY * whole.sum()
+
+        if (is_soft or is_hollow) and _looks_like_paper(coarse, whole):
+            shadows |= whole
+
+    return shadows
+
+
+def _looks_like_paper(coarse: np.ndarray, whole: np.ndarray) -> bool:
+    if whole.all():
         return False
 
     distance = _tone(coarse[whole]) - _tone(coarse[~whole])
