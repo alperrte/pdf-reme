@@ -1,0 +1,942 @@
+"""Tarama iyileştirme motoru: sentetik taramalarla, uçtan uca."""
+
+import hashlib
+import tempfile
+from types import SimpleNamespace
+
+import cv2
+import numpy as np
+import pikepdf
+import pytest
+from pikepdf import Array, Dictionary, Name
+from pypdf import PdfReader
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from pdf_reme.application.compression.cancellation import (
+    CancellationToken,
+    CompressionCancelled,
+)
+from pdf_reme.application.compression.errors import (
+    CompressionError,
+    CompressionErrorReason,
+)
+from pdf_reme.application.enhancement.errors import (
+    EnhancementError,
+    EnhancementErrorReason,
+)
+from pdf_reme.application.enhancement.options import (
+    ColorMode,
+    DeskewMode,
+    EdgeMode,
+    EnhancementProfile,
+    ImageAdjustments,
+    ScanEnhancementOptions,
+    ThresholdMode,
+)
+from pdf_reme.application.enhancement.presets import PROFILE_ADJUSTMENTS
+from pdf_reme.application.enhancement.result import (
+    PageTreatment,
+    SkipReason,
+)
+from pdf_reme.application.use_cases.enhance_pdf import EnhancePdfUseCase
+from pdf_reme.infrastructure.database.base import Base
+from pdf_reme.infrastructure.database.repositories.document_repository import (
+    SQLAlchemyDocumentRepository,
+)
+from pdf_reme.infrastructure.pdf.enhancement import page_enhancer, pipeline
+from pdf_reme.infrastructure.pdf.enhancement.page_canvas import render_page
+from pdf_reme.infrastructure.pdf.enhancement.pipeline import (
+    PdfEnhancementPipeline,
+)
+from pdf_reme.infrastructure.pdf.enhancement.preview import (
+    PdfEnhancementPreview,
+)
+from pdf_reme.infrastructure.pdf.pdf_page_renderer import open_document
+
+PAGE = 612, 792
+DPI = 150
+SCALE = DPI / 72
+# Taramadaki kare işaret, üzerindeki bağlantı ve OCR sözcüğü (punto,
+# sol alttan).
+MARK = 430, 640
+MARK_SIDE = 24
+AUTO = ScanEnhancementOptions()
+
+
+@pytest.fixture(autouse=True)
+def temp_root(tmp_path, monkeypatch, qapp):
+    """Hiçbir işlem geçici dosya bırakmaz."""
+    root = tmp_path / "temp"
+    root.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(root))
+
+    yield root
+
+    assert list(root.iterdir()) == []
+
+
+def profile(name, **values):
+    return ScanEnhancementOptions(
+        profile=name, adjustments=PROFILE_ADJUSTMENTS[name], **values
+    )
+
+
+def custom(**adjustments):
+    return ScanEnhancementOptions(
+        profile=EnhancementProfile.CUSTOM,
+        adjustments=ImageAdjustments(**adjustments),
+    )
+
+
+# ----------------------------------------------------------------------
+# Taramalar
+# ----------------------------------------------------------------------
+
+
+def text_page(ink=20):
+    """Beyaz kâğıtta satırlar ve sağ üstte dolu bir kare."""
+    pixels = np.full(
+        (round(PAGE[1] * SCALE), round(PAGE[0] * SCALE), 3), 255, np.uint8
+    )
+
+    for row in range(22):
+        cv2.putText(
+            pixels,
+            f"Satir {row} teslim edilen evrak",
+            (150, 420 + row * 45),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.8,
+            (ink,) * 3,
+            2,
+            cv2.LINE_AA,
+        )
+
+    left, bottom = MARK
+    cv2.rectangle(
+        pixels,
+        (round(left * SCALE), round((PAGE[1] - bottom - MARK_SIDE) * SCALE)),
+        (round((left + MARK_SIDE) * SCALE), round((PAGE[1] - bottom) * SCALE)),
+        (ink,) * 3,
+        -1,
+    )
+
+    return pixels
+
+
+def yellowed(pixels):
+    return (pixels / 255 * (225, 205, 160)).astype(np.uint8)
+
+
+def skewed(pixels, angle):
+    height, width = pixels.shape[:2]
+    turn = cv2.getRotationMatrix2D((width / 2, height / 2), angle, 1)
+
+    return cv2.warpAffine(
+        pixels, turn, (width, height), borderValue=(255,) * 3
+    )
+
+
+def scan_stream(pdf, pixels, quality=92):
+    data = cv2.imencode(
+        ".jpg",
+        cv2.cvtColor(pixels, cv2.COLOR_RGB2BGR),
+        [cv2.IMWRITE_JPEG_QUALITY, quality],
+    )[1].tobytes()
+
+    return pdf.make_indirect(
+        pdf.make_stream(
+            data,
+            Type=Name.XObject,
+            Subtype=Name.Image,
+            Width=pixels.shape[1],
+            Height=pixels.shape[0],
+            ColorSpace=Name.DeviceRGB,
+            BitsPerComponent=8,
+            Filter=Name.DCTDecode,
+        )
+    )
+
+
+def bilevel_stream(pdf, pixels):
+    ink = pixels[..., 0] > 127
+
+    return pdf.make_indirect(
+        pdf.make_stream(
+            np.packbits(ink, axis=1).tobytes(),
+            Type=Name.XObject,
+            Subtype=Name.Image,
+            Width=ink.shape[1],
+            Height=ink.shape[0],
+            ColorSpace=Name.DeviceGray,
+            BitsPerComponent=1,
+        )
+    )
+
+
+def add_page(pdf, scan=None, text=b"", hidden=True):
+    page = pdf.add_blank_page(page_size=PAGE)
+    page.obj.Resources = Dictionary(
+        Font=Dictionary(
+            F1=Dictionary(
+                Type=Name.Font, Subtype=Name.Type1, BaseFont=Name.Helvetica
+            )
+        )
+    )
+    content = b""
+
+    if scan is not None:
+        page.obj.Resources.XObject = Dictionary(Scan=scan)
+        content = b"q %d 0 0 %d 0 0 cm /Scan Do Q\n" % PAGE
+
+    if text:
+        content += b"BT %d Tr /F1 12 Tf %d %d Td (%s) Tj ET" % (
+            3 if hidden else 0,
+            *MARK,
+            text,
+        )
+
+    page.obj.Contents = pdf.make_stream(content)
+
+    return page
+
+
+def write(path, *scans):
+    """Her görüntü için OCR sözcüklü bir sayfa."""
+    with pikepdf.new() as pdf:
+        for index, pixels in enumerate(scans):
+            add_page(pdf, scan_stream(pdf, pixels), b"kelime%d" % index)
+
+        pdf.save(path)
+
+    return path
+
+
+def enhance(source, options=AUTO, name="out.pdf", **values):
+    output = source.with_name(name)
+
+    return PdfEnhancementPipeline().enhance(source, output, options, **values)
+
+
+def draw(path, index=0):
+    with open_document(path) as document:
+        points = document.pagePointSize(index)
+
+        return render_page(
+            document,
+            index,
+            (round(points.width() * SCALE), round(points.height() * SCALE)),
+        )
+
+
+def scan_image(pdf):
+    return next(iter(pdf.pages[0].Resources.XObject.values()))
+
+
+def paper_and_ink(pixels):
+    gray = cv2.cvtColor(pixels, cv2.COLOR_RGB2GRAY)
+
+    return float(np.median(gray)), float(np.percentile(gray, 1))
+
+
+def sha256(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+# ----------------------------------------------------------------------
+# Geometri
+# ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("angle", [-3.0, 1.2, 4.5])
+def test_deskew_keeps_ocr_and_links_on_the_scan(tmp_path, angle):
+    """Eğik taramada işaretin, OCR sözcüğünün ve bağlantının yeri aynıdır;
+    düzeltmeden sonra da birbirinin üstünde kalırlar."""
+    source = tmp_path / "in.pdf"
+    turn = cv2.getRotationMatrix2D(
+        (PAGE[0] / 2, PAGE[1] / 2), -angle, 1
+    )
+    # Punto uzayında y yukarı olduğundan aynı dönüş ters işaretlidir.
+    half = MARK_SIDE / 2
+    x, y = map(float, turn @ (MARK[0] + half, MARK[1] + half, 1))
+
+    with pikepdf.new() as pdf:
+        page = add_page(pdf, scan_stream(pdf, skewed(text_page(), angle)))
+        page.obj.Contents = pdf.make_stream(
+            page.obj.Contents.read_bytes()
+            + b"BT 3 Tr /F1 12 Tf %.3f %.3f Td (isaret) Tj ET" % (x, y)
+        )
+        page.obj.Annots = Array(
+            [
+                Dictionary(
+                    Type=Name.Annot,
+                    Subtype=Name.Link,
+                    Rect=[x - half, y - half, x + half, y + half],
+                )
+            ]
+        )
+        pdf.save(source)
+
+    result = enhance(source).pages[0]
+
+    assert result.angle == pytest.approx(-angle, abs=0.15)
+
+    gray = cv2.cvtColor(draw(tmp_path / "out.pdf"), cv2.COLOR_RGB2GRAY)
+    _, _, stats, centers = cv2.connectedComponentsWithStats(
+        (gray < 100).astype(np.uint8)
+    )
+    largest = 1 + stats[1:, cv2.CC_STAT_AREA].argmax()
+    column, row = centers[largest]
+    square = column / SCALE, PAGE[1] - row / SCALE
+    places = []
+    page = PdfReader(tmp_path / "out.pdf").pages[0]
+
+    def visit(text, cm, tm, font, size):
+        if "isaret" in text:
+            places.append(
+                (
+                    tm[4] * cm[0] + tm[5] * cm[2] + cm[4],
+                    tm[4] * cm[1] + tm[5] * cm[3] + cm[5],
+                )
+            )
+
+    page.extract_text(visitor_text=visit)
+    rect = [float(value) for value in page["/Annots"][0]["/Rect"]]
+
+    assert places[0] == pytest.approx(square, abs=1.5)
+    assert (
+        (rect[0] + rect[2]) / 2,
+        (rect[1] + rect[3]) / 2,
+    ) == pytest.approx(square, abs=1.5)
+    # Kare, eksenlere paralel duruma geldi.
+    assert stats[largest, cv2.CC_STAT_WIDTH] / SCALE == pytest.approx(
+        MARK_SIDE, abs=1.5
+    )
+
+
+def test_straight_page_is_not_turned_and_deskew_can_be_disabled(tmp_path):
+    straight = write(tmp_path / "straight.pdf", text_page())
+    tilted = write(tmp_path / "tilted.pdf", skewed(text_page(), 3))
+    disabled = ScanEnhancementOptions(deskew=DeskewMode.OFF)
+    manual = ScanEnhancementOptions(deskew=DeskewMode.MANUAL, angle=-3)
+
+    assert enhance(straight, name="a.pdf").pages[0].angle == 0
+    assert enhance(tilted, disabled, name="b.pdf").pages[0].angle == 0
+    assert enhance(tilted, manual, name="c.pdf").pages[0].angle == -3
+
+
+def test_crop_keeps_content_and_dark_edges_are_cleaned(tmp_path):
+    pixels = text_page()
+    # Tarayıcı kapağının sol ve alttaki gölgesi.
+    pixels[:, :45] = 15
+    pixels[-40:] = 15
+    source = write(tmp_path / "in.pdf", pixels)
+
+    cleaned = enhance(source, name="clean.pdf").pages[0]
+    cropped = enhance(
+        source, ScanEnhancementOptions(edges=EdgeMode.CROP), name="crop.pdf"
+    ).pages[0]
+    kept = enhance(
+        source, ScanEnhancementOptions(edges=EdgeMode.KEEP), name="keep.pdf"
+    ).pages[0]
+
+    assert (cleaned.cropped, cropped.cropped, kept.cropped) == (
+        False,
+        True,
+        False,
+    )
+    assert draw(tmp_path / "keep.pdf")[:, :40].mean() < 60
+    assert draw(tmp_path / "clean.pdf")[:, :40].mean() > 240
+    crop = draw(tmp_path / "crop.pdf")
+    assert crop.shape[0] * crop.shape[1] < pixels[..., 0].size * 0.97
+
+    def ink(path):
+        return int((draw(path) < 100).all(axis=2).sum())
+
+    # Yazının tamamı kırpılan sayfanın içinde kaldı.
+    assert ink(tmp_path / "crop.pdf") == pytest.approx(
+        ink(tmp_path / "clean.pdf"), rel=0.02
+    )
+
+
+def test_rotated_page_keeps_its_direction(tmp_path):
+    source = tmp_path / "in.pdf"
+
+    with pikepdf.new() as pdf:
+        turned = np.rot90(text_page()).copy()
+        page = pdf.add_blank_page(page_size=PAGE[::-1])
+        page.obj.Resources = Dictionary(
+            XObject=Dictionary(Scan=scan_stream(pdf, turned))
+        )
+        page.obj.Contents = pdf.make_stream(
+            b"q 792 0 0 612 0 0 cm /Scan Do Q"
+        )
+        page.obj.Rotate = 90
+        pdf.save(source)
+
+    before = draw(source)
+    assert enhance(source).pages[0].enhanced
+    after = draw(tmp_path / "out.pdf")
+
+    assert before.shape == after.shape
+    assert np.abs(before.astype(int) - after).mean() < 4
+
+
+# ----------------------------------------------------------------------
+# Profiller ve görüntü ayarları
+# ----------------------------------------------------------------------
+
+
+def test_auto_repairs_a_yellowed_faded_page(tmp_path):
+    source = write(tmp_path / "in.pdf", yellowed(text_page(ink=150)))
+    paper, ink = paper_and_ink(draw(source))
+    enhance(source)
+    new_paper, new_ink = paper_and_ink(draw(tmp_path / "out.pdf"))
+
+    assert paper < 215
+    assert new_paper > 240
+    assert new_paper - new_ink > (paper - ink) * 1.8
+
+
+def test_auto_leaves_a_clean_page_alone(tmp_path):
+    source = write(tmp_path / "in.pdf", text_page())
+    enhance(source)
+    difference = np.abs(
+        draw(source).astype(int) - draw(tmp_path / "out.pdf")
+    )
+
+    assert difference.mean() < 2
+
+
+@pytest.mark.parametrize(
+    "name", [EnhancementProfile.AUTO, EnhancementProfile.COLOR]
+)
+def test_thin_color_lines_and_photo_survive(tmp_path, name):
+    """İnce yeşil sınır, haritanın bilgisidir; griye çevrilmez."""
+    pixels = text_page()
+    cv2.line(pixels, (150, 1420), (1100, 1450), (30, 150, 60), 2, cv2.LINE_AA)
+    photo = np.tile(np.linspace(40, 210, 400, dtype=np.uint8), (250, 1))
+    pixels[80:330, 150:550] = np.dstack([photo, photo // 2 + 60, 230 - photo])
+    source = write(tmp_path / "in.pdf", pixels)
+    options = AUTO if name == EnhancementProfile.AUTO else profile(name)
+    enhance(source, options)
+    before, after = draw(source), draw(tmp_path / "out.pdf")
+
+    line = after[1405:1465, 150:1100].astype(int)
+    assert (line[..., 1] - line[..., 0]).max() > 60
+    area = slice(100, 310), slice(170, 530)
+    assert np.abs(before[area].astype(int) - after[area]).mean() < 14
+
+
+def test_only_map_lines_are_enough_to_keep_color(tmp_path):
+    pixels = text_page()
+    cv2.line(pixels, (150, 1420), (1100, 1450), (60, 140, 90), 2, cv2.LINE_AA)
+    result = enhance(write(tmp_path / "in.pdf", pixels)).pages[0]
+    plain = enhance(
+        write(tmp_path / "plain.pdf", yellowed(text_page())), name="p.pdf"
+    ).pages[0]
+
+    assert result.adjustments.color_mode == ColorMode.ORIGINAL
+    assert plain.adjustments.color_mode == ColorMode.GRAYSCALE
+
+
+def test_black_white_reads_text_in_shadow(tmp_path):
+    pixels = text_page()
+    shade = np.linspace(0.45, 1, pixels.shape[1])[None, :, None]
+    source = write(tmp_path / "in.pdf", (pixels * shade).astype(np.uint8))
+    enhance(source, profile(EnhancementProfile.BLACK_WHITE))
+
+    with pikepdf.open(tmp_path / "out.pdf") as pdf:
+        image = scan_image(pdf)
+        assert image.BitsPerComponent == 1
+
+    clean = cv2.cvtColor(pixels, cv2.COLOR_RGB2GRAY) < 128
+    result = cv2.cvtColor(draw(tmp_path / "out.pdf"), cv2.COLOR_RGB2GRAY) < 128
+
+    # Gölgeli yarıda leke yok, yazı yerinde.
+    assert (clean ^ result).mean() < 0.01
+    assert (clean & result).sum() > clean.sum() * 0.9
+
+
+def test_manual_threshold_ignores_tone_sliders(tmp_path):
+    """Arayüzde siyah-beyazda ton ayarları kapalıdır; sonucu değiştirmez."""
+    source = write(tmp_path / "in.pdf", text_page(ink=120))
+    options = {
+        "color_mode": ColorMode.BLACK_WHITE,
+        "threshold_mode": ThresholdMode.MANUAL,
+    }
+    enhance(source, custom(threshold=100, **options), name="low.pdf")
+    enhance(source, custom(threshold=160, **options), name="high.pdf")
+    enhance(
+        source,
+        custom(threshold=160, brightness=80, contrast=-60, **options),
+        name="tone.pdf",
+    )
+    low, high, tone = (
+        (draw(tmp_path / f"{name}.pdf") < 128).mean()
+        for name in ("low", "high", "tone")
+    )
+
+    assert low < 0.001 < high
+    assert tone == high
+
+
+def test_brightness_and_contrast_change_the_page(tmp_path):
+    gray = (text_page(ink=90) * 0.7).astype(np.uint8)
+    source = write(tmp_path / "in.pdf", gray)
+    base = paper_and_ink(gray)
+
+    enhance(source, custom(brightness=60), name="bright.pdf")
+    enhance(source, custom(contrast=70), name="contrast.pdf")
+    bright = paper_and_ink(draw(tmp_path / "bright.pdf"))
+    contrast = paper_and_ink(draw(tmp_path / "contrast.pdf"))
+
+    assert bright[0] > base[0] + 15
+    assert contrast[0] - contrast[1] > base[0] - base[1] + 15
+
+
+def test_denoise_removes_specks_but_not_dots_of_letters(tmp_path):
+    pixels = text_page()
+    empty = slice(1430, 1600), slice(150, 1100)
+    random = np.random.default_rng(3)
+    speckled = pixels.copy()
+
+    for row, column in zip(
+        random.integers(1435, 1595, 60), random.integers(155, 1095, 60)
+    ):
+        speckled[row : row + 2, column : column + 2] = 30
+
+    source = write(tmp_path / "in.pdf", speckled)
+    enhance(source, custom(denoise=60))
+    after = draw(tmp_path / "out.pdf")
+
+    assert (draw(source)[empty] < 128).any()
+    assert not (after[empty] < 128).any()
+    text = slice(380, 1380), slice(150, 1100)
+    assert (after[text] < 128).sum() > (pixels[text] < 128).sum() * 0.9
+
+
+def test_low_resolution_warning_only_for_black_white(tmp_path):
+    small = cv2.resize(text_page(), None, fx=0.6, fy=0.6)
+    source = write(tmp_path / "in.pdf", small)
+    black_white = profile(EnhancementProfile.BLACK_WHITE)
+
+    assert enhance(source, black_white, name="a.pdf").pages[0].is_coarse
+    assert not enhance(source, name="b.pdf").pages[0].is_coarse
+
+    normal = write(tmp_path / "normal.pdf", text_page())
+    assert not enhance(normal, black_white, name="c.pdf").pages[0].is_coarse
+
+
+def test_bilevel_scan_stays_bilevel(tmp_path):
+    source = tmp_path / "in.pdf"
+
+    with pikepdf.new() as pdf:
+        add_page(pdf, bilevel_stream(pdf, skewed(text_page(), 2)))
+        pdf.save(source)
+
+    result = enhance(source).pages[0]
+    assert result.angle == pytest.approx(-2, abs=0.15)
+
+    with pikepdf.open(tmp_path / "out.pdf") as pdf:
+        image = scan_image(pdf)
+        assert image.BitsPerComponent == 1
+        assert int(image.Width) == round(PAGE[0] * SCALE)
+
+
+@pytest.mark.parametrize(
+    ("space", "bits"),
+    [
+        (Array([Name.CalGray, Dictionary(WhitePoint=[0.95, 1, 1.09])]), 1),
+        (Array([Name.Indexed, Name.DeviceRGB, 1, b"\0\0\0\xff\xff\xff"]), 1),
+        # Kırmızı mürekkep siyah-beyaza dönmez.
+        (Array([Name.Indexed, Name.DeviceRGB, 1, b"\xc8\0\0\xff\xff\xff"]), 8),
+    ],
+)
+def test_one_bit_color_spaces(tmp_path, space, bits):
+    source = tmp_path / "in.pdf"
+
+    with pikepdf.new() as pdf:
+        scan = bilevel_stream(pdf, text_page())
+        scan.ColorSpace = space
+        add_page(pdf, scan)
+        pdf.save(source)
+
+    enhance(source)
+
+    with pikepdf.open(tmp_path / "out.pdf") as pdf:
+        assert scan_image(pdf).BitsPerComponent == bits
+
+    has_color = np.ptp(draw(tmp_path / "out.pdf"), axis=2).max() > 100
+    assert has_color == (bits == 8)
+
+
+def test_low_quality_scan_does_not_grow(tmp_path):
+    """Kaynağın JPEG bozulmaları yüksek kaliteyle saklanmaz."""
+    source = tmp_path / "in.pdf"
+    noise = np.random.default_rng(1).normal(0, 6, text_page().shape)
+    pixels = np.clip(text_page() + noise, 0, 255).astype(np.uint8)
+
+    with pikepdf.new() as pdf:
+        add_page(pdf, scan_stream(pdf, pixels, quality=40))
+        pdf.save(source)
+
+    enhance(source)
+    assert (tmp_path / "out.pdf").stat().st_size < (
+        source.stat().st_size * 1.3
+    )
+
+
+# ----------------------------------------------------------------------
+# Belgenin korunması
+# ----------------------------------------------------------------------
+
+
+def test_unselected_page_sharing_the_scan_is_untouched(tmp_path):
+    source = tmp_path / "in.pdf"
+
+    with pikepdf.new() as pdf:
+        shared = scan_stream(pdf, yellowed(text_page()))
+
+        for index in range(3):
+            add_page(pdf, shared, b"kelime%d" % index)
+
+        pdf.save(source)
+
+    digest = sha256(source)
+    outcome = enhance(source, ScanEnhancementOptions(pages=(2,)))
+    output = tmp_path / "out.pdf"
+
+    assert [page.page_number for page in outcome.pages] == [2]
+    assert sha256(source) == digest
+
+    for index in (0, 2):
+        assert (draw(source, index) == draw(output, index)).all()
+
+    assert draw(output, 1).mean() > draw(source, 1).mean() + 20
+    assert [
+        page.extract_text().strip() for page in PdfReader(output).pages
+    ] == ["kelime0", "kelime1", "kelime2"]
+
+
+def test_document_structure_survives(tmp_path):
+    source = tmp_path / "in.pdf"
+
+    with pikepdf.new() as pdf:
+        page = add_page(pdf, scan_stream(pdf, yellowed(text_page())), b"ocr")
+        add_page(pdf, text=b"dijital sayfa", hidden=False)
+        field = pdf.make_indirect(
+            Dictionary(
+                Type=Name.Annot,
+                Subtype=Name.Widget,
+                FT=Name.Tx,
+                T="ad",
+                V="deger",
+                Rect=[100, 100, 200, 120],
+            )
+        )
+        page.obj.Annots = Array([field])
+        pdf.Root.AcroForm = Dictionary(Fields=Array([field]))
+        pdf.docinfo["/Title"] = "Tutanak"
+
+        with pdf.open_outline() as outline:
+            outline.root.append(pikepdf.OutlineItem("Bölüm", 1))
+
+        pdf.save(source)
+
+    outcome = enhance(source)
+
+    assert [page.treatment for page in outcome.pages] == [
+        PageTreatment.IMAGE,
+        PageTreatment.SKIPPED,
+    ]
+    assert outcome.pages[1].skip_reason == SkipReason.NO_SCAN
+
+    reader = PdfReader(tmp_path / "out.pdf")
+    assert reader.get_form_text_fields() == {"ad": "deger"}
+    assert reader.outline[0].title == "Bölüm"
+    assert reader.metadata.title == "Tutanak"
+    assert reader.pages[1].extract_text().strip() == "dijital sayfa"
+
+
+def test_digital_page_needs_permission_to_become_an_image(tmp_path):
+    source = tmp_path / "in.pdf"
+
+    with pikepdf.new() as pdf:
+        add_page(pdf, text=b"dijital sayfa", hidden=False)
+        pdf.save(source)
+
+    with pytest.raises(EnhancementError) as error:
+        enhance(source)
+
+    assert error.value.reason == EnhancementErrorReason.NOTHING_TO_ENHANCE
+    assert not (tmp_path / "out.pdf").exists()
+
+    outcome = enhance(source, ScanEnhancementOptions(allow_page_raster=True))
+
+    assert outcome.rasterized_count == 1
+    # Görüntüye dönen metin yine seçilebilir.
+    page = PdfReader(tmp_path / "out.pdf").pages[0]
+    assert page.extract_text().strip() == "dijital sayfa"
+
+
+def test_stamp_over_the_scan_stays_vector(tmp_path):
+    source = tmp_path / "in.pdf"
+
+    with pikepdf.new() as pdf:
+        add_page(
+            pdf,
+            scan_stream(pdf, yellowed(text_page())),
+            b"DAMGA",
+            hidden=False,
+        )
+        pdf.save(source)
+
+    assert enhance(source).pages[0].treatment == PageTreatment.IMAGE
+
+    with pikepdf.open(tmp_path / "out.pdf") as pdf:
+        content = pdf.pages[0].Contents.read_bytes()
+
+    # Metin, görüntünün üstünde ve görünür: 3 Tr eklenmedi.
+    assert content.index(b"PdfRemeScan") < content.index(b"DAMGA")
+    assert b" Tr" not in content
+
+
+# ----------------------------------------------------------------------
+# Güvenlik
+# ----------------------------------------------------------------------
+
+
+def test_existing_output_is_never_overwritten(tmp_path):
+    source = write(tmp_path / "in.pdf", text_page())
+    output = tmp_path / "out.pdf"
+    output.write_bytes(b"baskasinin dosyasi")
+
+    with pytest.raises(FileExistsError):
+        enhance(source)
+
+    assert output.read_bytes() == b"baskasinin dosyasi"
+
+
+def _encrypted(path):
+    with pikepdf.new() as pdf:
+        add_page(pdf, scan_stream(pdf, text_page()))
+        pdf.save(path, encryption=pikepdf.Encryption(owner="a", user="b"))
+
+
+def _signed(path):
+    with pikepdf.new() as pdf:
+        page = add_page(pdf, scan_stream(pdf, text_page()))
+        field = pdf.make_indirect(
+            Dictionary(
+                Type=Name.Annot,
+                Subtype=Name.Widget,
+                FT=Name.Sig,
+                T="imza",
+                Rect=[0, 0, 0, 0],
+                V=Dictionary(
+                    Type=Name.Sig,
+                    ByteRange=[0, 10, 20, 10],
+                    Contents=b"imza",
+                ),
+            )
+        )
+        page.obj.Annots = Array([field])
+        pdf.Root.AcroForm = Dictionary(Fields=Array([field]), SigFlags=3)
+        pdf.save(path)
+
+
+@pytest.mark.parametrize(
+    ("create", "reason"),
+    [
+        (_encrypted, CompressionErrorReason.SOURCE_ENCRYPTED),
+        (_signed, CompressionErrorReason.SOURCE_SIGNED),
+        (
+            lambda path: path.write_bytes(b"%PDF-1.7 bozuk"),
+            CompressionErrorReason.SOURCE_CORRUPT,
+        ),
+    ],
+    ids=["encrypted", "signed", "corrupt"],
+)
+def test_protected_and_corrupt_sources_are_refused(tmp_path, create, reason):
+    source = tmp_path / "in.pdf"
+    create(source)
+
+    with pytest.raises(CompressionError) as error:
+        enhance(source)
+
+    assert error.value.reason == reason
+    assert not (tmp_path / "out.pdf").exists()
+
+    with pytest.raises(CompressionError):
+        PdfEnhancementPreview(source)
+
+
+def test_broken_scan_is_kept_and_other_pages_continue(tmp_path):
+    source = tmp_path / "in.pdf"
+
+    with pikepdf.new() as pdf:
+        broken = scan_stream(pdf, text_page())
+        broken.write(b"\xff\xd8 bozuk", filter=Name.DCTDecode)
+        huge = scan_stream(pdf, text_page())
+        huge.Width, huge.Height = 90_000, 90_000
+        add_page(pdf, broken)
+        add_page(pdf, huge)
+        add_page(pdf, scan_stream(pdf, yellowed(text_page())))
+        pdf.save(source)
+
+    outcome = enhance(source)
+
+    assert [page.skip_reason for page in outcome.pages] == [
+        SkipReason.UNREADABLE,
+        SkipReason.TOO_LARGE,
+        None,
+    ]
+
+
+def test_cancelling_leaves_nothing(tmp_path):
+    source = write(tmp_path / "in.pdf", *[text_page()] * 3)
+    token = CancellationToken()
+    seen = []
+
+    def progress(stage, ratio, page):
+        seen.append(page)
+
+        if page == 2:
+            token.cancel()
+
+    with pytest.raises(CompressionCancelled):
+        enhance(source, progress=progress, cancellation=token)
+
+    assert max(seen) == 2
+    assert sorted(path.name for path in tmp_path.iterdir()) == [
+        "in.pdf",
+        "temp",
+    ]
+
+
+def test_wrong_picture_is_not_published(tmp_path, monkeypatch):
+    """Çıktı, hesaplanan görüntüden farklı görünüyorsa yayınlanmaz."""
+    source = write(tmp_path / "in.pdf", text_page())
+    encode = page_enhancer.encode_image
+    monkeypatch.setattr(
+        page_enhancer,
+        "encode_image",
+        lambda pdf, image, quality: encode(
+            pdf,
+            page_enhancer.FilteredImage(
+                np.full_like(image.pixels, 255), image.is_bilevel
+            ),
+            quality,
+        ),
+    )
+
+    with pytest.raises(EnhancementError) as error:
+        enhance(source)
+
+    assert error.value.reason == EnhancementErrorReason.OUTPUT_INVALID
+    assert not (tmp_path / "out.pdf").exists()
+
+
+def test_large_document_is_written_in_parts(tmp_path, monkeypatch):
+    scans = [yellowed(text_page(ink)) for ink in (10, 60, 110)]
+    source = write(tmp_path / "in.pdf", *scans)
+    enhance(source, name="whole.pdf")
+    monkeypatch.setattr(pipeline, "_MAX_PENDING_BYTES", 1)
+    enhance(source, name="parts.pdf")
+
+    for index in range(3):
+        assert (
+            draw(tmp_path / "whole.pdf", index)
+            == draw(tmp_path / "parts.pdf", index)
+        ).all()
+
+
+# ----------------------------------------------------------------------
+# Önizleme ve kütüphane
+# ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        AUTO,
+        profile(EnhancementProfile.BLACK_WHITE),
+        ScanEnhancementOptions(edges=EdgeMode.CROP),
+    ],
+    ids=["auto", "black_white", "crop"],
+)
+def test_preview_matches_the_output(tmp_path, options):
+    source = write(tmp_path / "in.pdf", yellowed(skewed(text_page(), 2)))
+    enhance(source, options)
+    preview = PdfEnhancementPreview(source)
+
+    try:
+        # İkinci çizim, saklanan ölçümü kullanır.
+        for _ in range(2):
+            shown = preview.render(1, options)
+    finally:
+        preview.close()
+
+    image = shown.after
+    pixels = np.frombuffer(image.data, np.uint8).reshape(
+        image.height, image.width, 3
+    )
+
+    with open_document(tmp_path / "out.pdf") as document:
+        real = render_page(document, 0, (image.width, image.height))
+
+    soft = [
+        cv2.GaussianBlur(item, (0, 0), 3).astype(int)
+        for item in (pixels, real)
+    ]
+    assert np.abs(soft[0] - soft[1]).mean() < 1.5
+    assert shown.result.angle == pytest.approx(-2, abs=0.15)
+
+
+@pytest.fixture
+def library(tmp_path):
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(bind=engine)
+    session = sessionmaker(bind=engine)()
+    repository = SQLAlchemyDocumentRepository(session)
+    paths = SimpleNamespace(generated_dir=tmp_path / "library")
+
+    yield SimpleNamespace(
+        repository=repository,
+        folder=paths.generated_dir,
+        use_case=EnhancePdfUseCase(
+            repository, PdfEnhancementPipeline(), paths
+        ),
+    )
+
+    session.close()
+    engine.dispose()
+
+
+def test_result_is_added_to_the_library(tmp_path, library):
+    source = write(tmp_path / "in.pdf", text_page(), text_page())
+    first = library.use_case.execute(source, "Tutanak", AUTO).document
+    second = library.use_case.execute(source, "Tutanak", AUTO).document
+
+    assert first.display_name == "Tutanak.pdf"
+    assert second.display_name != first.display_name
+    assert first.generation_type == "pdf_enhance_auto"
+    assert first.page_count == 2
+    assert first.file_size == (library.folder / "Tutanak.pdf").stat().st_size
+    assert first.sha256 == sha256(library.folder / "Tutanak.pdf")
+    assert len(library.repository.get_all()) == 2
+
+
+def test_failed_record_removes_the_file(tmp_path, library, monkeypatch):
+    source = write(tmp_path / "in.pdf", text_page())
+
+    def fail(document):
+        raise RuntimeError("veritabanı kapalı")
+
+    monkeypatch.setattr(library.repository, "add", fail)
+
+    with pytest.raises(RuntimeError):
+        library.use_case.execute(source, "Tutanak", AUTO)
+
+    assert list(library.folder.iterdir()) == []

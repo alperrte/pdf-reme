@@ -64,7 +64,9 @@ from pdf_reme.infrastructure.pdf.pdf_raster_compressor import (
 )
 from pdf_reme.infrastructure.pdf.pdf_source import (
     check_source_file,
+    ensure_source_unchanged,
     open_compressible_source,
+    source_fingerprint,
     source_rejected,
 )
 from pdf_reme.infrastructure.pdf.pdf_stream_optimizer import FlateCache
@@ -123,7 +125,7 @@ class PdfCompressionPipeline:
         self._validate_paths(source, output)
         token.raise_if_cancelled()
 
-        fingerprint = self._fingerprint(source)
+        fingerprint = source_fingerprint(source)
         original_size = fingerprint[0]
 
         # Koruma denetimi: hiçbir yol bu adımı atlayarak yayınlayamaz.
@@ -197,14 +199,14 @@ class PdfCompressionPipeline:
                         else OriginalPreservedReason.NO_VALID_CANDIDATE
                     )
 
-            self._ensure_unchanged(source, fingerprint)
+            ensure_source_unchanged(source, fingerprint)
 
             if selected is None:
                 # Kaynak değil, denetlenmiş kopyası yayınlanır: sonradan
                 # değişen kaynak çıktıya yansımaz.
                 chosen = workspace / "original.pdf"
                 shutil.copyfile(source, chosen)
-                self._ensure_unchanged(source, fingerprint)
+                ensure_source_unchanged(source, fingerprint)
                 output_size = original_size
             else:
                 chosen = selected.path
@@ -329,7 +331,7 @@ class PdfCompressionPipeline:
         def attempt(
             attempt_options: PdfCompressionOptions,
         ) -> CompressionCandidate | None:
-            self._ensure_unchanged(source, fingerprint)
+            ensure_source_unchanged(source, fingerprint)
             number = next(numbers)
             result = self._create_structure_candidate(
                 source,
@@ -416,7 +418,7 @@ class PdfCompressionPipeline:
             if options.target_size_bytes is None
             else options_at(options, 1.0)
         )
-        self._ensure_unchanged(source, fingerprint)
+        ensure_source_unchanged(source, fingerprint)
         tracker.report(CompressionStage.RASTERIZING, tracker.ratio)
 
         try:
@@ -442,7 +444,7 @@ class PdfCompressionPipeline:
         def attempt(
             attempt_options: PdfCompressionOptions,
         ) -> CompressionCandidate | None:
-            self._ensure_unchanged(source, fingerprint)
+            ensure_source_unchanged(source, fingerprint)
             number = next(numbers)
             candidate = workspace / f"raster-{number}.pdf"
             step = self._attempt_step(
@@ -539,27 +541,3 @@ class PdfCompressionPipeline:
 
             logger.warning("Sıkıştırma adayı reddedildi: %s", error)
             return None
-
-    def _fingerprint(
-        self,
-        source: Path,
-    ) -> tuple[int, int]:
-        status = source.stat()
-
-        return status.st_size, status.st_mtime_ns
-
-    def _ensure_unchanged(
-        self,
-        source: Path,
-        fingerprint: tuple[int, int],
-    ) -> None:
-        try:
-            unchanged = self._fingerprint(source) == fingerprint
-        except FileNotFoundError:
-            unchanged = False
-
-        if not unchanged:
-            raise CompressionError(
-                CompressionErrorReason.SOURCE_CHANGED,
-                "Kaynak PDF işlem sırasında değişti. Yeniden deneyin.",
-            )
