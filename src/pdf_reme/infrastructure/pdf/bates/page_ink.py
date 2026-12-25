@@ -184,7 +184,7 @@ def _add_fields(
     frame: PageFrame,
 ) -> None:
     """Boş form alanı görünmese de dolu sayılır."""
-    to_page = scaling(1 / frame.width, 1 / frame.height) @ frame.to_display
+    to_page = frame.to_display @ scaling(1 / frame.width, 1 / frame.height)
 
     for annotation in page.obj.get("/Annots", []):
         if (

@@ -374,7 +374,8 @@ class PageRecolorer:
         depth: int,
     ) -> tuple[object, bool]:
         """Form veya döşeme deseni. Kendi kaynağı olmayan, çizildiği
-        yerinkini kullanır; sonucu oraya bağlıdır."""
+        yerinkini kullanır; sonucu oraya bağlıdır. Sayfada kalan kaynaklar
+        eksilebildiği için ona, rengi değişmese de kendi kaynakları yazılır."""
         own = form.get("/Resources")
         resources = parent if own is None else own
         context = None if own is not None else resources.unparse()
@@ -389,7 +390,7 @@ class PageRecolorer:
                 form.read_bytes(), resources, mode, inherits, depth
             )
 
-            if not drawing.is_changed:
+            if own is not None and not drawing.is_changed:
                 return form, False
 
             new = self._content_stream(drawing.data)
@@ -404,7 +405,7 @@ class PageRecolorer:
             if group is not None:
                 new["/Group"] = group
 
-            return new, True
+            return new, drawing.is_changed
 
         return self._once(form, mode, convert, context)
 
@@ -434,14 +435,14 @@ class PageRecolorer:
             for category in drawing.resources:
                 _merge(merged, category, drawing.resources[category])
 
-        if not is_changed:
+        if "/Resources" in font and not is_changed:
             return font, False
 
         new = Dictionary(font)
         new["/CharProcs"] = glyphs
         new["/Resources"] = merged
 
-        return self._pdf.make_indirect(new), True
+        return self._pdf.make_indirect(new), is_changed
 
     def _shading(self, shading, mode: ColorMode) -> tuple[object, bool]:
         entries = gray_shading(self._pdf, shading, self._probe, mode)

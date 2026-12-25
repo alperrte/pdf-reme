@@ -4,6 +4,8 @@ Pikseller Pillow'un verdiğiyle aynıdır: ikisi de libjpeg-turbo ve OpenJPEG
 kullanır.
 """
 
+from threading import BoundedSemaphore
+
 import cv2
 import numpy as np
 from PIL import Image
@@ -14,14 +16,17 @@ _SAMPLING_FACTORS = (
     cv2.IMWRITE_JPEG_SAMPLING_FACTOR_422,
     cv2.IMWRITE_JPEG_SAMPLING_FACTOR_420,
 )
+# OpenJPEG açarken piksellerin birkaç katı bellek tutar (14 MP → 200 MB).
+_JPX_DECODERS = BoundedSemaphore(2)
 
 
 def decode_jpx(data: bytes, header: Image.Image) -> Image.Image | None:
     """`header`, aynı verinin henüz açılmamış L veya RGB görselidir.
     OpenCV açamıyorsa None döner."""
-    pixels = cv2.imdecode(
-        np.frombuffer(data, np.uint8), cv2.IMREAD_UNCHANGED
-    )
+    with _JPX_DECODERS:
+        pixels = cv2.imdecode(
+            np.frombuffer(data, np.uint8), cv2.IMREAD_UNCHANGED
+        )
 
     if (
         pixels is None

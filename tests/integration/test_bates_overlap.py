@@ -135,8 +135,19 @@ def test_form_fields_count_as_content(tmp_path, entries, expected):
         ),
     ],
 )
-def test_overlap_follows_the_displayed_page(tmp_path, entries, position):
-    path = _save(tmp_path / "s.pdf", [(_FOOTER, entries)])
+@pytest.mark.parametrize("is_field", [False, True])
+def test_overlap_follows_the_displayed_page(
+    tmp_path,
+    entries,
+    position,
+    is_field,
+):
+    page = (
+        (b"", {**entries, "Annots": _annotation([500, 28, 560, 40])})
+        if is_field
+        else (_FOOTER, entries)
+    )
+    path = _save(tmp_path / "s.pdf", [page])
     overlapping = {
         item
         for item in BatesPosition

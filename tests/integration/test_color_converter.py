@@ -585,6 +585,48 @@ def test_shared_form_is_written_once(document):
         assert first.objgen == second.objgen
 
 
+def test_colorless_parts_keep_the_resources_they_borrow_from_the_page(document):
+    """Eski dosyalarda çizim nesnesi, sayfanın kaynaklarını kullanabilir."""
+    text = b"BT /F1 40 Tf 20 20 Td (Metin) Tj ET"
+
+    def borrow(pdf):
+        fonts = pdf.pages[0].Resources.Font
+        fonts.F3 = pdf.make_indirect(
+            Dictionary(
+                Type=Name.Font,
+                Subtype=Name.Type3,
+                FontBBox=Array([0, 0, 200, 200]),
+                FontMatrix=Array([0.01, 0, 0, 0.01, 0, 0]),
+                CharProcs=Dictionary(
+                    a=pdf.make_stream(b"200 0 d0 " + text)
+                ),
+                Encoding=Dictionary(
+                    Type=Name.Encoding, Differences=Array([97, Name.a])
+                ),
+                FirstChar=97,
+                LastChar=97,
+                Widths=Array([200]),
+            )
+        )
+
+    source = document(
+        b"1 0 0 rg 0 150 200 50 re f 0 g /Fm Do "
+        b"BT /F3 50 Tf 10 90 Td (a) Tj ET",
+        edit=borrow,
+        XObject={"Fm": form(text)},
+    )
+    target, summary = convert(source, GRAY)
+
+    assert summary.original_color_pages == 0
+    assert is_colorless(pixels(target))
+
+    with pikepdf.open(target) as pdf:
+        resources = pdf.pages[0].Resources
+
+        for user in (resources.XObject.Fm, resources.Font.F3):
+            assert user.Resources.Font.F1.BaseFont == Name.Helvetica
+
+
 def test_private_editor_data_of_a_form_is_dropped(document):
     source = document(
         b"/Fm Do",
