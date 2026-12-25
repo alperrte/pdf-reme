@@ -1,6 +1,14 @@
 from collections.abc import Callable
 
-from PySide6.QtCore import QEventLoop, QObject, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import (
+    QEventLoop,
+    QObject,
+    Qt,
+    QThread,
+    QThreadPool,
+    QTimer,
+    Signal,
+)
 from PySide6.QtGui import QGuiApplication
 
 from pdf_reme.application.compression.cancellation import (
@@ -58,6 +66,10 @@ _abandoned: list[QThread] = []
 
 
 def wait_for_abandoned_tasks() -> None:
+    # Sırada bekleyen küçük resimler okunmaz, okunmakta olan biter.
+    QThreadPool.globalInstance().clear()
+    QThreadPool.globalInstance().waitForDone()
+
     while _abandoned:
         _abandoned.pop().wait()
 

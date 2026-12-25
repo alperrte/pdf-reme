@@ -1,6 +1,7 @@
 from collections.abc import Callable, Sequence
 from datetime import datetime
 from pathlib import Path
+from unicodedata import normalize
 
 from pdf_reme.infrastructure.database.models.document import Document
 from pdf_reme.presentation.backend_gateway import PdfInfo
@@ -33,6 +34,17 @@ def file_version(path: str) -> tuple[int, int] | None:
         return None
 
     return status.st_mtime_ns, status.st_size
+
+
+def search_key(text: str) -> str:
+    """Aramada karşılaştırılacak biçim: büyük/küçük harf ve i/ı ayrımı yok.
+
+    `İ` küçültülünce `i` ve birleşen nokta olur, `I` ise `i`; ikisi de kendi
+    küçük harfiyle eşleşsin diye dört harf de `i` sayılır.
+    """
+    folded = normalize("NFC", text).casefold()
+
+    return folded.replace("i\u0307", "i").replace("ı", "i")
 
 
 def format_file_size(

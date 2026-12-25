@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from PySide6.QtCore import QSettings
 
 from pdf_reme.presentation.i18n import DEFAULT_LANGUAGE, SUPPORTED_LANGUAGES
@@ -11,6 +13,7 @@ _KEY_LANGUAGE_ANIMATION = "appearance/language_animation"
 _KEY_COMPRESS_LEVEL = "defaults/compress_level"
 _KEY_SPLIT_KEEP_REST = "defaults/split_keep_rest"
 _KEY_AUTO_UPDATE_CHECK = "updates/auto_check"
+_KEY_TRASH_RETENTION_START = "trash/retention_start"
 
 # Kalıcı başlangıç varsayılanları: mevcut anahtar adları (geriye uyumluluk
 # için) `LanguageManager`/`ThemeManager`'ın eskiden okuyup yazdığı anahtarlarla
@@ -86,6 +89,22 @@ def auto_update_check() -> bool:
 
 def set_auto_update_check(enabled: bool) -> None:
     _settings().setValue(_KEY_AUTO_UPDATE_CHECK, bool(enabled))
+
+
+def trash_retention_start(now: datetime) -> datetime:
+    """Çöpü kendiliğinden boşaltmanın bu bilgisayarda başladığı an.
+
+    1.4.0 öncesi sürümler süresi dolan belgeleri silmiyordu; güncelleyen
+    kullanıcının birikmiş çöpü ilk açılışta silinmesin diye tutulur.
+    """
+    value = _settings().value(_KEY_TRASH_RETENTION_START)
+
+    try:
+        return datetime.fromisoformat(str(value))
+
+    except ValueError:
+        _settings().setValue(_KEY_TRASH_RETENTION_START, now.isoformat())
+        return now
 
 
 def startup_language() -> str:

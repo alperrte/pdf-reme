@@ -518,7 +518,7 @@ QPushButton[navButton="true"]:pressed {
     border: 1px solid #E5EAF1;
     border-radius: 10px;
 
-    padding: 8px 12px 8px 34px;
+    padding: 8px 12px 8px 6px;
 
     color: #172033;
 
@@ -537,7 +537,7 @@ QPushButton[navButton="true"]:pressed {
     background-color: #FFFFFF;
 
     border: 1px solid #E5EAF1;
-    border-radius: 16px;
+    border-radius: 14px;
 
     padding: 6px 14px;
 

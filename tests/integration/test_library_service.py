@@ -431,3 +431,42 @@ def test_mark_as_opened_raises_error_when_document_not_found():
 
     session.close()
     engine.dispose()
+
+
+def test_recent_documents_stop_reading_disk_once_the_list_is_full(
+    tmp_path, monkeypatch
+):
+    engine, session, repository, service = create_test_environment()
+    now = local_now()
+
+    for index in range(30):
+        repository.add(
+            create_document(
+                tmp_path,
+                f"{index:02}.pdf",
+                last_opened_at=now - timedelta(minutes=index),
+                # En yeni iki belgenin dosyası uygulama dışından silinmiş.
+                create_file=index >= 2,
+            )
+        )
+
+    session.commit()
+
+    checked = []
+    is_file = Path.is_file
+
+    def counting_is_file(path):
+        checked.append(path.name)
+        return is_file(path)
+
+    monkeypatch.setattr(Path, "is_file", counting_is_file)
+
+    documents = service.get_recent_documents(limit=5)
+
+    assert [document.display_name for document in documents] == [
+        "02.pdf", "03.pdf", "04.pdf", "05.pdf", "06.pdf",
+    ]
+    assert len(checked) == 7
+
+    session.close()
+    engine.dispose()

@@ -377,7 +377,7 @@
     "split.pages_label": "Page range",
     "split.pages_placeholder": "Example: 1-3, 5",
     "split.pages_hint": "{count} of {total} pages selected.",
-    "split.keep_rest": "Also make the unselected pages a separate PDF",
+    "split.keep_rest": "Also save the unselected pages as a PDF",
     "split.rest_hint_two": "{count} pages → PDF 1  •  remaining {rest} pages → PDF 2",
     "split.rest_hint_one": "{count} pages are gathered into a single PDF.",
     "split.parts_label": "Number of parts",

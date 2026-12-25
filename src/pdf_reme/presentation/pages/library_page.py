@@ -123,10 +123,7 @@ class LibraryPage(DocumentListPage):
         documents: list[Document],
     ) -> bool:
         if key == "favorite":
-            for document in documents:
-                if not document.is_favorite:
-                    backend_gateway.set_favorite(document.id, True)
-
+            self._add_to_favorites(documents)
             return True
 
         if key == "trash":

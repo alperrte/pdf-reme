@@ -1,3 +1,4 @@
+import contextlib
 import os
 import shutil
 import time
@@ -162,6 +163,10 @@ def _safe_move(source: Path, target: Path) -> None:
     try:
         shutil.copy2(str(source), str(target))
     except OSError as error:
+        # Disk dolduysa hedefte yarım kopya kalır; kaynak yerinde duruyor.
+        with contextlib.suppress(OSError):
+            target.unlink(missing_ok=True)
+
         raise TrashIOError(
             f"Dosya kopyalanamadı: {source} -> {target}"
         ) from error

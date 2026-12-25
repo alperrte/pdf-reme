@@ -1,9 +1,12 @@
+import logging
 from datetime import datetime, timedelta
 
 from pdf_reme.domain.repositories.document_repository import DocumentRepository
 from pdf_reme.infrastructure.database.models.document import Document
 from pdf_reme.infrastructure.filesystem.trash_file_manager import TrashFileManager
 from pdf_reme.shared.clock import local_now
+
+logger = logging.getLogger(__name__)
 
 
 class TrashService:
@@ -106,15 +109,7 @@ class TrashService:
         return documents
 
     def clear_trash(self) -> int:
-        trashed_documents = self.get_trashed_documents()
-
-        deleted_count = 0
-
-        for document in trashed_documents:
-            self.permanently_delete(document.id)
-            deleted_count += 1
-
-        return deleted_count
+        return self._delete_each(self.get_trashed_documents())
 
     def cleanup_expired(
         self,
@@ -126,17 +121,29 @@ class TrashService:
             days=self.TRASH_RETENTION_DAYS
         )
 
-        expired_documents = [
-            document
-            for document in self.get_trashed_documents()
-            if document.deleted_at is not None
-            and document.deleted_at <= cutoff
-        ]
+        return self._delete_each(
+            [
+                document
+                for document in self.get_trashed_documents()
+                if document.deleted_at is not None
+                and document.deleted_at <= cutoff
+            ]
+        )
 
+    def _delete_each(self, documents: list[Document]) -> int:
+        """Silinen belge sayısı; silinemeyen belge çöpte kalır, gerisi sürer."""
         deleted_count = 0
 
-        for document in expired_documents:
-            self.permanently_delete(document.id)
+        for document in documents:
+            try:
+                self.permanently_delete(document.id)
+
+            # OSError: dosya kilitli. ValueError: kayıt çöp klasörü dışını
+            # gösteriyor; o dosyaya dokunulmaz.
+            except (OSError, ValueError):
+                logger.exception("Çöpteki belge silinemedi")
+                continue
+
             deleted_count += 1
 
         return deleted_count

@@ -20,9 +20,11 @@ from pdf_reme.presentation.document_format import (
 )
 from pdf_reme.presentation.i18n import get_language_manager
 from pdf_reme.presentation.theme import get_theme_manager
-from pdf_reme.presentation.thumbnails import image_thumbnail
+from pdf_reme.presentation.thumbnails import show_image_thumbnail
 
 _RECENT_PANEL_LIMIT = 5
+_RECENT_THUMBNAIL_SIZE = 40
+_RECENT_THUMBNAIL_RADIUS = 8
 # Altı kart tek satırda en küçük pencereye sığmaz.
 _CARD_COLUMNS = 3
 
@@ -294,11 +296,7 @@ class RecentDocumentRow(QFrame):
 
         self._theme_manager = get_theme_manager()
 
-        self._thumbnail = (
-            image_thumbnail(image_path, 40, 8, self.devicePixelRatioF())
-            if image_path
-            else None
-        )
+        self._image_path = image_path
 
         self._icon_name = icon_name
 
@@ -402,9 +400,12 @@ class RecentDocumentRow(QFrame):
     def apply_theme(
         self,
     ) -> None:
-        if self._thumbnail is not None:
-            self._icon_label.setPixmap(self._thumbnail)
-
+        if self._image_path and show_image_thumbnail(
+            self._icon_label,
+            self._image_path,
+            _RECENT_THUMBNAIL_SIZE,
+            _RECENT_THUMBNAIL_RADIUS,
+        ):
             return
 
         self._icon_label.setPixmap(

@@ -10,6 +10,7 @@ import traceback
 from collections.abc import Callable, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
+from datetime import timedelta
 from pathlib import Path
 from uuid import uuid4
 
@@ -141,8 +142,10 @@ from pdf_reme.infrastructure.pdf.pdf_signatures import (
     has_signed_field,
 )
 from pdf_reme.infrastructure.pdf.pdf_split_service import PdfSplitService
+from pdf_reme.presentation import app_settings
 from pdf_reme.presentation.i18n import get_language_manager
 from pdf_reme.presentation.runtime_paths import bundled_libreoffice_dir
+from pdf_reme.shared.clock import local_now
 from pdf_reme.shared.paths.app_paths import AppPaths
 
 logger = logging.getLogger(__name__)
@@ -185,7 +188,7 @@ def _sort_by_created_at_desc(
     documents: list[Document],
 ) -> list[Document]:
     # Belgeleri en son eklenen en üstte olacak şekilde sıralar.
-    # LibraryService'in filtre metotları (get_uploaded_documents vb.)
+    # LibraryService'in filtre metotları
     # kendi çıktısını sıralamıyor; repository.get_all() SQL tarafında
     # created_at DESC ile sıralasa da, eşit created_at değerlerinde
     # (toplu içe aktarımdan gelen belgeler gibi) veritabanı motoru
@@ -203,14 +206,9 @@ def _sort_by_created_at_desc(
 
 def fetch_library_documents() -> list[Document]:
     with _scope() as session:
-        service = _library_service(session)
-
-        documents = (
-            service.get_uploaded_documents()
-            + service.get_generated_documents()
+        return _sort_by_created_at_desc(
+            _library_service(session).get_active_documents()
         )
-
-        return _sort_by_created_at_desc(documents)
 
 
 def find_active_document_by_path(path: str) -> Document | None:
@@ -398,9 +396,24 @@ def permanently_delete(
         raise _operation_error_from(error) from error
 
 
-def clear_trash() -> int:
+def clear_trash() -> tuple[int, int]:
+    """(silinen, silinemeyip çöpte kalan) belge sayısı."""
     with _scope() as session:
-        return _trash_service(session).clear_trash()
+        service = _trash_service(session)
+
+        return service.clear_trash(), len(service.get_trashed_documents())
+
+
+def delete_expired_trash() -> int:
+    """Çöp kutusunda saklama süresi dolan belgeleri kalıcı olarak siler."""
+    now = local_now()
+    retention = timedelta(days=TrashService.TRASH_RETENTION_DAYS)
+
+    if now - app_settings.trash_retention_start(now) < retention:
+        return 0
+
+    with _scope() as session:
+        return _trash_service(session).cleanup_expired(now)
 
 
 @dataclass(frozen=True)

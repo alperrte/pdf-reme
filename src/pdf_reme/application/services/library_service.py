@@ -1,3 +1,5 @@
+from collections.abc import Callable
+from itertools import islice
 from pathlib import Path
 
 from pdf_reme.domain.repositories.document_repository import (
@@ -27,30 +29,30 @@ class LibraryService:
     def __init__(self, repository: DocumentRepository) -> None:
         self.repository = repository
 
+    def get_active_documents(self) -> list[Document]:
+        return self._active_documents(lambda document: True)
+
     def get_uploaded_documents(self) -> list[Document]:
-        return [
-            document
-            for document in self.repository.get_all()
-            if document.library_section == "imported"
-            and document.status == "active"
-            and _stored_file_exists(document)
-        ]
+        return self._active_documents(
+            lambda document: document.library_section == "imported"
+        )
 
     def get_generated_documents(self) -> list[Document]:
-        return [
-            document
-            for document in self.repository.get_all()
-            if document.library_section == "generated"
-            and document.status == "active"
-            and _stored_file_exists(document)
-        ]
+        return self._active_documents(
+            lambda document: document.library_section == "generated"
+        )
 
     def get_favorites(self) -> list[Document]:
+        return self._active_documents(lambda document: document.is_favorite)
+
+    def _active_documents(
+        self, matches: Callable[[Document], bool]
+    ) -> list[Document]:
         return [
             document
             for document in self.repository.get_all()
-            if document.is_favorite
-            and document.status == "active"
+            if document.status == "active"
+            and matches(document)
             and _stored_file_exists(document)
         ]
 
@@ -58,20 +60,19 @@ class LibraryService:
         self,
         limit: int = 10,
     ) -> list[Document]:
-        documents = [
-            document
-            for document in self.repository.get_all()
-            if document.last_opened_at is not None
-            and document.status == "active"
-            and _stored_file_exists(document)
-        ]
-
-        documents.sort(
+        documents = sorted(
+            (
+                document
+                for document in self.repository.get_all()
+                if document.status == "active"
+                and document.last_opened_at is not None
+            ),
             key=lambda document: document.last_opened_at,
             reverse=True,
         )
 
-        return documents[:limit]
+        # Diske yalnızca liste dolana kadar bakılır.
+        return list(islice(filter(_stored_file_exists, documents), limit))
 
     def toggle_favorite(self, document_id: str) -> Document:
         document = self.repository.get_by_id(document_id)

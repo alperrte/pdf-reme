@@ -1,3 +1,4 @@
+import logging
 import os
 import sys
 from pathlib import Path
@@ -14,12 +15,18 @@ from pdf_reme.presentation.widgets.task_runner import (
 )
 from pdf_reme.presentation.windows.splash_screen import SplashScreen
 
+logger = logging.getLogger(__name__)
+
 BASE_DIR = Path(__file__).resolve().parent
 
 # Qt'nin varsayılan DirectWrite yazı tipi listesi ilk metinde ~0,5 sn, Latin
 # dışı ilk karakterde 1-2 sn arayüzü dondurur. GDI listesi aynı görünümü
 # yüzlerce kat hızlı verir.
 _WINDOWS_QT_PLATFORM = "windows:fontengine=gdi"
+
+# Plus Jakarta Sans'ın boşluğu gövde metninde 2 piksele yuvarlanır ve
+# kelimeler bitişik görünür.
+_EXTRA_WORD_SPACING = 1
 
 
 def get_app_icon() -> QIcon:
@@ -138,12 +145,23 @@ def load_fonts() -> None:
                 f"UYARI: Font bulunamadı: {font_path}"
             )
 
+    app_font = QApplication.font()
+    app_font.setWordSpacing(_EXTRA_WORD_SPACING)
+    QApplication.setFont(app_font)
+
 
 def load_backend() -> None:
     """Ağır modülleri (veritabanı, PDF kütüphaneleri) yükler ve veritabanını açar."""
     from pdf_reme.presentation import backend_gateway
 
     backend_gateway.initialize()
+
+    try:
+        backend_gateway.delete_expired_trash()
+
+    # Çöp temizliği aksarsa bir sonraki açılışta denenir; uygulama açılır.
+    except Exception:
+        logger.exception("Süresi dolan çöp belgeleri silinemedi")
 
 
 class Startup(QObject):

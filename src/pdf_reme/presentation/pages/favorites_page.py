@@ -59,9 +59,12 @@ class FavoritesPage(DocumentListPage):
             if not self._confirm_unfavorite(documents):
                 return False
 
-            for document in documents:
-                backend_gateway.set_favorite(document.id, False)
-
+            self._run_for_each(
+                lambda document_id: backend_gateway.set_favorite(
+                    document_id, False
+                ),
+                documents,
+            )
             return True
 
         if key == "trash":

@@ -13,7 +13,6 @@ from pdf_reme.infrastructure.database.models.document import Document
 from pdf_reme.presentation import backend_gateway
 from pdf_reme.presentation.pages.document_list_page import DocumentListPage
 from pdf_reme.presentation.widgets.selection_bar import BulkAction
-from pdf_reme.presentation.widgets.task_runner import call_in_background
 
 
 class TrashPage(DocumentListPage):
@@ -163,8 +162,20 @@ class TrashPage(DocumentListPage):
         if not confirmed:
             return
 
-        call_in_background(backend_gateway.clear_trash)
+        self._delete_forever(self._all_documents)
         self.refresh()
+
+    def _delete_forever(self, documents: list[Document]) -> None:
+        failed = self._run_for_each(
+            backend_gateway.permanently_delete, documents
+        )
+
+        if failed:
+            self._show_bulk_action_error(
+                "trash.delete_forever_bulk_failed_body",
+                failed=failed,
+                total=len(documents),
+            )
 
     # ------------------------------------------------------------------
     # Toplu eylemler
@@ -179,14 +190,9 @@ class TrashPage(DocumentListPage):
             if not self._confirm_restore(documents):
                 return False
 
-            failed = 0
-
-            for document in documents:
-                try:
-                    backend_gateway.restore_from_trash(document.id)
-
-                except backend_gateway.OperationError:
-                    failed += 1
+            failed = self._run_for_each(
+                backend_gateway.restore_from_trash, documents
+            )
 
             if failed:
                 self._show_bulk_action_error(
@@ -201,21 +207,7 @@ class TrashPage(DocumentListPage):
             if not self._confirm_delete_forever(documents):
                 return False
 
-            failed = 0
-
-            for document in documents:
-                try:
-                    backend_gateway.permanently_delete(document.id)
-
-                except backend_gateway.OperationError:
-                    failed += 1
-
-            if failed:
-                self._show_bulk_action_error(
-                    "trash.delete_forever_bulk_failed_body",
-                    failed=failed,
-                    total=len(documents),
-                )
+            self._delete_forever(documents)
 
             return True
 

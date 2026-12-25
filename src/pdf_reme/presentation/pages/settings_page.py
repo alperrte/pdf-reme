@@ -504,7 +504,7 @@ class SettingsPage(QWidget):
             return
 
         try:
-            count = call_in_background(backend_gateway.clear_trash)
+            deleted, failed = call_in_background(backend_gateway.clear_trash)
 
         except Exception:
             logger.exception("Çöp kutusu boşaltılamadı")
@@ -512,7 +512,11 @@ class SettingsPage(QWidget):
             return
 
         self._show_storage_status(
-            tr("settings.clear_trash_done").format(count=count)
+            tr("trash.delete_forever_bulk_failed_body").format(
+                failed=failed, total=deleted + failed
+            )
+            if failed
+            else tr("settings.clear_trash_done").format(count=deleted)
         )
         self.refresh()
 

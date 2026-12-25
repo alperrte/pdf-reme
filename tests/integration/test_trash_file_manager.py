@@ -149,6 +149,9 @@ def test_safe_move_raises_trash_io_error_when_copy_fails(
         raise PermissionError("dosya kilitli")
 
     def flaky_copy2(src, dst):
+        # Disk dolmadan önce yazılan parça hedefte kalır.
+        dst_path = Path(dst)
+        dst_path.write_bytes(Path(src).read_bytes()[:4])
         raise OSError("disk dolu")
 
     monkeypatch.setattr(os, "replace", flaky_replace)

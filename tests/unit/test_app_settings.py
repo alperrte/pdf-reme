@@ -1,5 +1,7 @@
 """Uygulama ayarları — QSettings gerçek kayıt defteri yerine tmp'ye yönlendirilir."""
 
+from datetime import datetime, timedelta
+
 import pytest
 from PySide6.QtCore import QCoreApplication, QSettings
 
@@ -138,3 +140,19 @@ def test_corrupt_stored_startup_language_and_theme_fall_back_to_defaults():
 
     assert app_settings.startup_language() == "tr"
     assert app_settings.startup_theme() == "light"
+
+
+def test_trash_retention_starts_once():
+    first_start = datetime.fromisoformat("2026-12-01T10:00:00")
+    later = datetime.fromisoformat("2027-02-01T10:00:00")
+
+    assert app_settings.trash_retention_start(first_start) == first_start
+    assert app_settings.trash_retention_start(later) == first_start
+
+
+def test_unreadable_trash_retention_start_begins_again():
+    now = datetime.fromisoformat("2026-12-01T10:00:00")
+    QSettings().setValue("trash/retention_start", "bozuk")
+
+    assert app_settings.trash_retention_start(now) == now
+    assert app_settings.trash_retention_start(now + timedelta(days=1)) == now
