@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-v1.1.0-2563EB" alt="Sürüm 1.1.0" />
+  <img src="https://img.shields.io/badge/Version-v1.2.0-2563EB" alt="Sürüm 1.2.0" />
   <img src="https://img.shields.io/badge/Platform-Windows%20x64-0078D4?logo=windows11&amp;logoColor=white" alt="Windows x64" />
   <img src="https://img.shields.io/badge/Document%20Processing-Local-059669" alt="Yerel belge işleme" />
   <img src="https://img.shields.io/badge/Python-3776AB?logo=python&amp;logoColor=white" alt="Python" />
@@ -86,7 +86,7 @@ Sıkıştırma sınırları:
 
 Ölçümler: [V1.1 sıkıştırma raporu](docs/benchmarks/v1.1.md). Sürüm değişiklikleri: [CHANGELOG.md](CHANGELOG.md).
 
-### Tarama ve görüntü iyileştirme (V1.2, henüz yayınlanmadı)
+### Tarama ve görüntü iyileştirme (V1.2)
 
 - Otomatik, Metin Belgesi, Siyah-Beyaz, Eski/Soluk Belge, Renkli Belge ve Özel profilleri
 - Eğiklik düzeltme, arka plan ve gölge temizleme, gürültü azaltma, kontrast, parlaklık ve keskinlik
@@ -188,7 +188,7 @@ Belge görüntüleme ve işleme akışları yerel makinede çalışır; belgeler
   <img src="src/pdf_reme/resources/images/git_images/yol-haritasi.png" alt="PDF-REME yol haritası" width="100%" />
 </p>
 
-V1.1 gelişmiş PDF sıkıştırmayı getirdi; geliştirmesi tamamlanan V1.2 tarama ve görüntü iyileştirmeyi ekler. Geliştirme planı; V2’de içerik düzeyinde düzenleme ve PDF → Office, V3’te çeviri ve dijital imza, V4’te ise yerel yapay zekâ özellikleriyle devam eder. Bu yetenekler V1’in parçası değildir.
+V1.1 gelişmiş PDF sıkıştırmayı, V1.2 tarama ve görüntü iyileştirmeyi getirdi. Sırada Bates numaralandırma (V1.3) var. Geliştirme planı; V2’de içerik düzeyinde düzenleme ve PDF → Office, V3’te çeviri ve dijital imza, V4’te ise yerel yapay zekâ özellikleriyle devam eder. Bu yetenekler V1’in parçası değildir.
 
 ## 💻 Sistem gereksinimleri
 

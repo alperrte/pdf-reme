@@ -3,7 +3,7 @@
 Biçim [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/) düzenini izler; sürümler
 [Semantic Versioning](https://semver.org/lang/tr/) kuralına uyar.
 
-## [1.2.0] - Yayınlanmadı
+## [1.2.0] - 2026-12-25
 
 ### Eklendi
 
@@ -25,7 +25,8 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/) düzenini izler;
 
 - İyileştirme kaynak dosyayı değiştirmez, var olan dosyanın üzerine yazmaz ve iptal edildiğinde
   dosya bırakmaz. Parola korumalı ve dijital imzalı PDF'ler işlenmez.
-- Metin veya vektör içeren taranmamış sayfalar görüntüye çevrilmez, olduğu gibi kalır.
+- Metin veya vektör içeren taranmamış sayfalar görüntüye çevrilmez, olduğu gibi kalır. Taramanın
+  üzerindeki çizim, metin ve damgalar güvenle ayrılamıyorsa sayfa işlenmez.
 
 Bilinen sınırlamalar ve ölçümler: [docs/benchmarks/v1.2.md](docs/benchmarks/v1.2.md).
 

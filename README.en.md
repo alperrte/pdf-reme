@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-v1.1.0-2563EB" alt="Version 1.1.0" />
+  <img src="https://img.shields.io/badge/Version-v1.2.0-2563EB" alt="Version 1.2.0" />
   <img src="https://img.shields.io/badge/Platform-Windows%20x64-0078D4?logo=windows11&amp;logoColor=white" alt="Windows x64" />
   <img src="https://img.shields.io/badge/Document%20Processing-Local-059669" alt="Local document processing" />
   <img src="https://img.shields.io/badge/Python-3776AB?logo=python&amp;logoColor=white" alt="Python" />
@@ -86,7 +86,7 @@ Compression limits:
 
 Measurements: [V1.1 compression report (Turkish)](docs/benchmarks/v1.1.md). Release changes: [CHANGELOG.md (Turkish)](CHANGELOG.md).
 
-### Scan and image enhancement (V1.2, not released yet)
+### Scan and image enhancement (V1.2)
 
 - Automatic, Text Document, Black and White, Faded Document, Color Document, and Custom profiles
 - Deskew, background and shadow cleanup, noise reduction, contrast, brightness, and sharpness
@@ -188,7 +188,7 @@ Document viewing and processing workflows run on the local machine; files are no
   <img src="src/pdf_reme/resources/images/git_images/yol-haritasi.png" alt="PDF-REME roadmap" width="100%" />
 </p>
 
-V1.1 brought advanced PDF compression; V1.2, whose development is complete, adds scan and image enhancement. The development plan continues with content-level editing and PDF → Office conversion in V2, translation and digital signatures in V3, and local AI features in V4. These capabilities are not part of V1.
+V1.1 brought advanced PDF compression and V1.2 added scan and image enhancement. Bates numbering (V1.3) is next. The development plan continues with content-level editing and PDF → Office conversion in V2, translation and digital signatures in V3, and local AI features in V4. These capabilities are not part of V1.
 
 ## 💻 System requirements
 
