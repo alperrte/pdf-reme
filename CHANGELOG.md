@@ -3,6 +3,32 @@
 Biçim [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/) düzenini izler; sürümler
 [Semantic Versioning](https://semver.org/lang/tr/) kuralına uyar.
 
+## [1.2.0] - Yayınlanmadı
+
+### Eklendi
+
+- **Tarama ve Görüntü İyileştirme** aracı: eğiklik düzeltme, arka plan ve gölge temizleme, gürültü
+  azaltma, kontrast, parlaklık, keskinlik, siyah-beyaz ve gri renk modları, tarayıcı kenarlarını
+  temizleme veya kırpma.
+- Otomatik, Metin Belgesi, Siyah-Beyaz, Eski/Soluk Belge, Renkli Belge ve Özel profilleri. Otomatik,
+  her sayfayı ölçer ve yalnızca bulduğu kusur kadar düzeltir.
+- Sürüklenebilir çizgiyle önce/sonra önizlemesi, yakınlaştırma ve sayfa gezinme.
+- Tüm veya seçili sayfalar, sayfa bazında ilerleme ve İptal.
+- Üçüncü taraf bileşenlerin listesi: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
+### Değişti
+
+- Yeni çalışma zamanı bağımlılıkları: NumPy ve OpenCV (`opencv-python-headless`). Video eklentisi
+  pakete girmez.
+
+### Güvenlik
+
+- İyileştirme kaynak dosyayı değiştirmez, var olan dosyanın üzerine yazmaz ve iptal edildiğinde
+  dosya bırakmaz. Parola korumalı ve dijital imzalı PDF'ler işlenmez.
+- Metin veya vektör içeren taranmamış sayfalar görüntüye çevrilmez, olduğu gibi kalır.
+
+Bilinen sınırlamalar ve ölçümler: [docs/benchmarks/v1.2.md](docs/benchmarks/v1.2.md).
+
 ## [1.1.0] - 2026-12-25
 
 ### Eklendi
