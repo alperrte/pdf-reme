@@ -78,6 +78,32 @@ def test_faint_label_in_a_dark_band_is_kept():
     assert not measured.edges.any()
 
 
+def bilevel_with_dark_left():
+    pixels = np.where(page() > 127, 255, 0).astype(np.uint8)
+    pixels[:, :60] = 0
+
+    return pixels
+
+
+def test_specks_in_a_black_white_border_are_not_writing():
+    pixels = bilevel_with_dark_left()
+    # Kıvrık köşede tek tük beyaz benek kalır.
+    for row, column in np.random.default_rng(1).integers(4, 56, (60, 2)):
+        pixels[row * 2 : row * 2 + 2, column : column + 2] = 255
+
+    measured = measure_scan(pixels, DPI, True)
+
+    assert share(measured.edges, 150, HEIGHT, 0, 50) > 0.95
+
+
+def test_white_label_in_a_black_white_band_is_kept():
+    pixels = np.where(page() > 127, 255, 0).astype(np.uint8)
+    pixels[-BAND:] = 0
+    write_light(pixels, "Letter from General", (500, HEIGHT - 60), (255,) * 3)
+
+    assert not measure_scan(pixels, DPI, True).edges.any()
+
+
 def test_light_leaking_beside_the_lid_is_not_writing():
     pixels = page()
     pixels[:, -60:] = 8

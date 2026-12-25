@@ -22,6 +22,7 @@ from pdf_reme.application.enhancement.result import (
     PageTreatment,
 )
 from pdf_reme.infrastructure.pdf.enhancement.image_encoder import (
+    COARSE_JPEG_QUALITY,
     SourceCoding,
     encode_image,
 )
@@ -248,8 +249,7 @@ def enhance_page(
     coding = layout.source_coding
 
     if not measured.summary.detail:
-        # Kaba taramada her piksel harfin parçasıdır; dosyası zaten küçüktür.
-        coding = SourceCoding(jpx_bits=coding.jpx_bits)
+        coding = SourceCoding(COARSE_JPEG_QUALITY, coding.jpx_bits)
 
     stream = encode_image(pdf, image, coding)
     size_bytes = len(stream.read_raw_bytes())

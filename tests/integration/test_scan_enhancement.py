@@ -1,6 +1,7 @@
 """Tarama iyileştirme motoru: sentetik taramalarla, uçtan uca."""
 
 import hashlib
+import io
 import tempfile
 from types import SimpleNamespace
 
@@ -9,6 +10,7 @@ import numpy as np
 import pikepdf
 import pytest
 from pikepdf import Array, Dictionary, Name
+from PIL import Image
 from pypdf import PdfReader
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -622,6 +624,31 @@ def test_low_quality_scan_does_not_grow(tmp_path):
     assert (tmp_path / "out.pdf").stat().st_size < (
         source.stat().st_size * 1.3
     )
+
+
+def test_coarse_scan_is_not_stored_at_the_low_quality_of_its_source(tmp_path):
+    """Kaba taramada düşük kalite ince harf çizgilerini bozar."""
+    pixels = text_page()
+    coarseness = []
+
+    for name, scale in (("normal", 2), ("coarse", 1)):
+        source = tmp_path / f"{name}.pdf"
+        scan = cv2.resize(pixels, None, fx=scale, fy=scale)
+
+        with pikepdf.new() as pdf:
+            add_page(pdf, scan_stream(pdf, scan, quality=40))
+            pdf.save(source)
+
+        enhance(source, name=f"{name}-out.pdf")
+
+        with pikepdf.open(tmp_path / f"{name}-out.pdf") as pdf:
+            data = scan_image(pdf).read_raw_bytes()
+
+        tables = Image.open(io.BytesIO(data)).quantization
+        coarseness.append(sum(tables[0]))
+
+    normal, coarse = coarseness
+    assert coarse < normal * 0.8
 
 
 @pytest.mark.parametrize("has_color", [False, True])

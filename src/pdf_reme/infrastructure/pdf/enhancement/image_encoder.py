@@ -13,9 +13,12 @@ from pdf_reme.infrastructure.pdf.enhancement.image_filters import (
     FilteredImage,
 )
 
-JPEG_QUALITY = 85
+JPEG_QUALITY = 82
 # Keskinleşen harf kenarlarının bozulmadığı en düşük kalite.
-_MIN_JPEG_QUALITY = 65
+_MIN_JPEG_QUALITY = 60
+# Kaba taramada her piksel harfin parçasıdır; kaynağın düşük kalitesine
+# inilmez.
+COARSE_JPEG_QUALITY = 75
 # JPEG 2000 taramanın keskinleşen kenarlarına ayrılan ek yer.
 _JPX_GROWTH = 1.6
 # Boşa yakın sayfanın birkaç satır yazısına yetecek, piksel başına bit.

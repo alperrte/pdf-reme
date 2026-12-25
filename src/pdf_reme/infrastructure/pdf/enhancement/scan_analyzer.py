@@ -102,7 +102,7 @@ def measure_scan(
     detail = _shrink(color, dpi, _INK_DPI)
     coarse = _coarse_paper(detail)
     gray = channel_mean(coarse)
-    edges = _scanner_edges(detail, gray.shape)
+    edges = _scanner_edges(detail, gray.shape, is_bilevel)
     surface = _paper_surface(gray)
 
     # Eski veya fotoğraflanmış kâğıdın içinde kalan gölge resim değildir;
@@ -259,6 +259,7 @@ def _mostly_dark(detail: np.ndarray, surface: np.ndarray) -> np.ndarray:
 def _scanner_edges(
     detail: np.ndarray,
     size: tuple[int, int],
+    is_bilevel: bool,
 ) -> np.ndarray:
     """Kapağın veya kâğıdın dışının bıraktığı koyu, renksiz ve boş bant."""
     height, width = detail.shape[:2]
@@ -299,7 +300,8 @@ def _scanner_edges(
             and not _is_tinted(soft[region])
             and _borders_paper(region, soft, brightest, paper)
             and not _has_drawing(region)
-            and not _has_writing(region, gray)
+            # Siyah-beyaz taramada soluk yazı olmaz, yalnızca beyaz benek olur.
+            and (is_bilevel or not _has_writing(region, gray))
         ):
             found[region] = 1
 
