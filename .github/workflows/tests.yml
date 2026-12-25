@@ -29,8 +29,7 @@ jobs:
           cache: pip
           cache-dependency-path: requirements.txt
       - run: python -m pip install -r requirements.txt
-      # Uygulanmış migration dosyaları değiştirilmediği için listede yoktur.
-      - run: python -m ruff check src scripts tests start_app.py alembic/env.py
+      - run: python -m ruff check .
       - run: python -m pytest
 
   # Uygulama Windows içindir. Linux yalnızca dosya yayınlama ve sıkıştırma

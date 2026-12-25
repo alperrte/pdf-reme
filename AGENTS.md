@@ -1,13 +1,14 @@
 # PDF-REME geliştirme kuralları
 
-Bu dosya repoda çalışan herkes ve her ajan için geçerlidir. V1.3'ün durumu ve sıradaki iş
-[docs/roadmap/v1.3.md](docs/roadmap/v1.3.md) dosyasındadır; çalışmaya oradan başla.
+Bu dosya repoda çalışan herkes ve her ajan için geçerlidir. V1'in son sürümü olan V1.4'ün
+durumu, kararları ve açık kalan işi [docs/roadmap/v1.4.md](docs/roadmap/v1.4.md) dosyasındadır;
+çalışmaya oradan başla.
 
 ## Ortam
 
 - Python 3.10 desteklenir; 3.11+ sözdizimi veya API kullanılmaz.
 - Test: `python -m pytest` (Windows'ta `venv/Scripts/python.exe -m pytest`).
-- Statik analiz: `python -m ruff check <değişen dosyalar>`.
+- Statik analiz: `python -m ruff check .`.
 - Uygulama: `python start_app.py`.
 
 ## Katmanlar
@@ -33,7 +34,8 @@ Bir adım, aşağıdakilerin tamamı sağlanmadan kapanmaz:
 1. Kapsam ve kabul kriterleri doğrulanır.
 2. Kod ile unit ve integration testleri birlikte yazılır.
 3. Tüm test paketi geçer. Test geçirmek için test silinmez, atlanmaz, gevşetilmez.
-4. Yeni ve değişen dosyalarda Ruff bulgusu kalmaz. Kural kapatılmaz, gerekçesiz `noqa` eklenmez.
+4. Repo genelinde Ruff bulgusu kalmaz. Kural kapatılmaz, gerekçesiz `noqa` eklenmez. Tek istisna,
+   uygulanmış iki migration dosyasının `ruff.toml` içindeki biçim kurallarıdır; genişletilmez.
 5. Diff, yazandan bağımsız olarak incelenir; bulunan sorunlar aynı adımda düzeltilir.
 6. İlgili GitHub issue'ları güncellenir. Issue ancak bütün kabul kriterleri kanıtlanınca kapatılır.
 7. Yol haritası dokümanı güncellenir: durum, commit, test sonucu, sonraki işlem.
