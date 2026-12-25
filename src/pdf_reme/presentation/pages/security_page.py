@@ -349,7 +349,7 @@ class SecurityPage(PdfToolPage):
         self._dec_button.setText(tr("security.decrypt_action"))
 
         for _edit, action in self._eye_actions:
-            action.setToolTip(self._eye_tooltip(action))
+            action.setText(self._eye_tooltip(action))
 
         self._enc_owner.setPlaceholderText(tr("security.owner_placeholder"))
 
@@ -372,7 +372,7 @@ class SecurityPage(PdfToolPage):
                     color=color,
                 )
             )
-            action.setToolTip(self._eye_tooltip(action))
+            action.setText(self._eye_tooltip(action))
 
     def _apply_content_theme(self) -> None:
         self._apply_eye_icons()

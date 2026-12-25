@@ -16,6 +16,7 @@ from pdf_reme.presentation.document_format import type_icon
 from pdf_reme.presentation.i18n import get_language_manager
 from pdf_reme.presentation.theme import get_theme_manager
 from pdf_reme.presentation.thumbnails import image_thumbnail
+from pdf_reme.presentation.widgets.icon_button import describe_button
 from pdf_reme.presentation.widgets.selection_check import SelectionCheck
 
 CARD_SHADOW_BLUR_REST = 20
@@ -83,6 +84,7 @@ class DocumentCard(QFrame):
         self._selection_check = SelectionCheck()
 
         self._selection_check.setVisible(False)
+        self._selection_check.setAccessibleName(self._display_name)
 
         self._selection_check.clicked.connect(
             lambda: self._set_selected_from_user(
@@ -234,20 +236,25 @@ class DocumentCard(QFrame):
         self._update_cursor()
 
     def retranslate_ui(self) -> None:
-        self._reveal_button.setToolTip(
+        self._describe(
+            self._reveal_button,
             self._language_manager.tr("document.action.reveal")
         )
 
         if self._variant == "trash":
-            self._restore_button.setText(
-                self._language_manager.tr("document.action.restore")
+            restore = self._language_manager.tr("document.action.restore")
+            self._restore_button.setText(restore)
+            self._restore_button.setAccessibleName(
+                f"{restore}: {self._display_name}"
             )
 
-            self._delete_forever_button.setToolTip(
+            self._describe(
+                self._delete_forever_button,
                 self._language_manager.tr("document.action.delete_forever")
             )
         else:
-            self._favorite_button.setToolTip(
+            self._describe(
+                self._favorite_button,
                 self._language_manager.tr(
                     "document.action.unfavorite"
                     if self._is_favorite
@@ -255,9 +262,13 @@ class DocumentCard(QFrame):
                 )
             )
 
-            self._trash_button.setToolTip(
+            self._describe(
+                self._trash_button,
                 self._language_manager.tr("document.action.trash")
             )
+
+    def _describe(self, button: QPushButton, text: str) -> None:
+        describe_button(button, text, subject=self._display_name)
 
     def apply_theme(self) -> None:
         self._selection_check.apply_theme()

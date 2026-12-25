@@ -470,21 +470,21 @@ class DashboardPage(QWidget):
             0
         )
 
-        scroll_area = QScrollArea()
+        self._scroll_area = QScrollArea()
 
-        scroll_area.setObjectName(
+        self._scroll_area.setObjectName(
             "dashboardScrollArea"
         )
 
-        scroll_area.setWidgetResizable(
+        self._scroll_area.setWidgetResizable(
             True
         )
 
-        scroll_area.setFrameShape(
+        self._scroll_area.setFrameShape(
             QFrame.Shape.NoFrame
         )
 
-        scroll_area.setHorizontalScrollBarPolicy(
+        self._scroll_area.setHorizontalScrollBarPolicy(
             Qt.ScrollBarPolicy.ScrollBarAlwaysOff
         )
 
@@ -872,12 +872,12 @@ class DashboardPage(QWidget):
 
         content_layout.addStretch()
 
-        scroll_area.setWidget(
+        self._scroll_area.setWidget(
             content
         )
 
         root_layout.addWidget(
-            scroll_area
+            self._scroll_area
         )
 
     def retranslate_ui(
@@ -887,6 +887,9 @@ class DashboardPage(QWidget):
             self._language_manager.tr(
                 "dashboard.title"
             )
+        )
+        self._scroll_area.setAccessibleName(
+            self._title_label.text()
         )
 
         self._subtitle_label.setText(

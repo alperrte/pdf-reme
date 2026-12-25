@@ -16,6 +16,7 @@ from pdf_reme.presentation.encrypted_pdf_resolver import EncryptedPdfResolver
 from pdf_reme.presentation.i18n import get_language_manager
 from pdf_reme.presentation.theme import get_theme_manager
 from pdf_reme.presentation.widgets.app_dialog import AppDialog
+from pdf_reme.presentation.widgets.icon_button import describe_button
 
 _ZOOM_STEP = 0.15
 _ZOOM_MIN = 0.25
@@ -179,6 +180,15 @@ class ViewerPage(QWidget):
 
         self._empty_open_library_button.setText(
             self._language_manager.tr("viewer.open_library_button")
+        )
+        describe_button(
+            self._zoom_out_button, self._language_manager.tr("preview.zoom_out")
+        )
+        describe_button(
+            self._zoom_in_button, self._language_manager.tr("preview.zoom_in")
+        )
+        self._pdf_view.setAccessibleName(
+            self._language_manager.tr("viewer.page_view")
         )
 
     def apply_theme(self) -> None:

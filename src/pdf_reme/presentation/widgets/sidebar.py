@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 from pdf_reme.presentation.app_info import APP_VERSION
 from pdf_reme.presentation.i18n import get_language_manager
 from pdf_reme.presentation.theme import get_theme_manager
+from pdf_reme.presentation.widgets.icon_button import describe_button
 
 FLAGS_DIR = (
     Path(__file__).resolve().parents[2]
@@ -187,21 +188,21 @@ class Sidebar(QFrame):
         # SCROLLABLE NAVIGATION
         # =====================================================
 
-        scroll_area = QScrollArea()
+        self._scroll_area = QScrollArea()
 
-        scroll_area.setObjectName(
+        self._scroll_area.setObjectName(
             "sidebarScrollArea"
         )
 
-        scroll_area.setWidgetResizable(
+        self._scroll_area.setWidgetResizable(
             True
         )
 
-        scroll_area.setHorizontalScrollBarPolicy(
+        self._scroll_area.setHorizontalScrollBarPolicy(
             Qt.ScrollBarPolicy.ScrollBarAlwaysOff
         )
 
-        scroll_area.setFrameShape(
+        self._scroll_area.setFrameShape(
             QFrame.Shape.NoFrame
         )
 
@@ -333,12 +334,12 @@ class Sidebar(QFrame):
 
         navigation_layout.addStretch()
 
-        scroll_area.setWidget(
+        self._scroll_area.setWidget(
             navigation_widget
         )
 
         root_layout.addWidget(
-            scroll_area,
+            self._scroll_area,
             1,
         )
 
@@ -606,6 +607,19 @@ class Sidebar(QFrame):
                 )
             )
 
+        self._scroll_area.setAccessibleName(
+            self._language_manager.tr(
+                "sidebar.accessible"
+            )
+        )
+
+        # Dil, Ayarlar ekranından da değişebilir.
+        self._flag_buttons[
+            self._language_manager.current_language
+        ].setChecked(
+            True
+        )
+
         self._footer.setText(
             self._language_manager.tr(
                 "sidebar.footer"
@@ -661,8 +675,9 @@ class Sidebar(QFrame):
             Qt.CursorShape.PointingHandCursor
         )
 
-        button.setToolTip(
-            tooltip
+        describe_button(
+            button,
+            tooltip,
         )
 
         pixmap = QPixmap(
@@ -708,11 +723,6 @@ class Sidebar(QFrame):
             button
         )
 
-        if language == self._language_manager.current_language:
-            button.setChecked(
-                True
-            )
-
     @property
     def theme_button(
         self,
@@ -743,10 +753,11 @@ class Sidebar(QFrame):
             )
         )
 
-        self._theme_button.setToolTip(
+        describe_button(
+            self._theme_button,
             self._language_manager.tr(
                 "topbar.theme_tooltip"
-            )
+            ),
         )
 
     def _apply_shadow(

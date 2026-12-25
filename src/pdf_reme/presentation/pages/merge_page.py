@@ -75,17 +75,17 @@ class MergePage(PdfToolPage):
 
         card_layout.addLayout(header)
 
-        scroll = QScrollArea()
-        scroll.setObjectName("dashboardScrollArea")
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        self._files_scroll = QScrollArea()
+        self._files_scroll.setObjectName("dashboardScrollArea")
+        self._files_scroll.setWidgetResizable(True)
+        self._files_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
 
         self._file_list = ReorderableRowList()
         self._file_list.reordered.connect(self._reorder_file)
 
-        scroll.setWidget(self._file_list)
+        self._files_scroll.setWidget(self._file_list)
 
-        card_layout.addWidget(scroll, 1)
+        card_layout.addWidget(self._files_scroll, 1)
 
         self._hint_label = QLabel()
         self._hint_label.setObjectName("opHint")
@@ -189,6 +189,7 @@ class MergePage(PdfToolPage):
     def _retranslate_content(self) -> None:
         tr = self._language_manager.tr
 
+        self._files_scroll.setAccessibleName(tr("tool.file_list"))
         self._add_button.setText(tr("tool.add_file"))
         self._library_button.setText(tr("tool.add_library"))
         self._clear_button.setText(tr("tool.clear"))

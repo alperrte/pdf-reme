@@ -83,11 +83,11 @@ class SettingsPage(QWidget):
         layout.addWidget(self._description_label)
         layout.addSpacing(14)
 
-        scroll = QScrollArea()
-        scroll.setObjectName("dashboardScrollArea")
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(
+        self._scroll = QScrollArea()
+        self._scroll.setObjectName("dashboardScrollArea")
+        self._scroll.setWidgetResizable(True)
+        self._scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self._scroll.setHorizontalScrollBarPolicy(
             Qt.ScrollBarPolicy.ScrollBarAlwaysOff
         )
 
@@ -113,9 +113,9 @@ class SettingsPage(QWidget):
         outer.addWidget(column_holder, 1)
         outer.addStretch(0)
 
-        scroll.setWidget(content)
+        self._scroll.setWidget(content)
 
-        layout.addWidget(scroll, 1)
+        layout.addWidget(self._scroll, 1)
 
     def _card(self, title_attr: str) -> tuple[QFrame, QVBoxLayout]:
         card = QFrame()
@@ -645,6 +645,7 @@ class SettingsPage(QWidget):
         tr = self._language_manager.tr
 
         self._title_label.setText(tr("sidebar.nav.settings"))
+        self._scroll.setAccessibleName(tr("sidebar.nav.settings"))
         self._description_label.setText(tr("settings.description"))
 
         self._appearance_title.setText(tr("settings.section.appearance"))

@@ -1,25 +1,23 @@
 """Numaralandırma önizlemesi: belgeler arasında gezinme başlığıyla."""
 
-from collections.abc import Callable
-
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QHBoxLayout, QWidget
 
 from pdf_reme.presentation.components.before_after_view import ViewMode
 from pdf_reme.presentation.components.preview_panel import PreviewPanel
 from pdf_reme.presentation.widgets.elided_label import ElidedLabel
+from pdf_reme.presentation.widgets.icon_button import (
+    describe_button,
+    icon_button,
+)
 
 
 class BatesPreviewPanel(PreviewPanel):
     # Belgenin listedeki sırası.
     document_selected = Signal(int)
 
-    def __init__(
-        self,
-        icon_button: Callable,
-        parent: QWidget | None = None,
-    ) -> None:
-        super().__init__(icon_button, parent)
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
 
         self.document_index = 0
         self.view.set_mode(ViewMode.AFTER)
@@ -62,8 +60,7 @@ class BatesPreviewPanel(PreviewPanel):
             (self.previous_document_button, "bates.previous_document"),
             (self.next_document_button, "bates.next_document"),
         ):
-            button.setToolTip(tr(key))
-            button.setAccessibleName(tr(key))
+            describe_button(button, tr(key))
 
         self.view.setAccessibleName(tr("bates.preview"))
         self.view.setAccessibleDescription(tr("bates.preview_keys"))

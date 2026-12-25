@@ -132,9 +132,9 @@ class BatesSettingsPanel(QWidget):
         self.digits_row = SliderRow(MIN_DIGITS, MAX_DIGITS)
         self.format_error = hint_label("opWarning")
 
-        prefix_field, self.prefix_caption = self._captioned(self.prefix_input)
-        suffix_field, self.suffix_caption = self._captioned(self.suffix_input)
-        start_field, self.start_caption = self._captioned(self.start_input)
+        prefix_field, self.prefix_caption = self._make_field(self.prefix_input)
+        suffix_field, self.suffix_caption = self._make_field(self.suffix_input)
+        start_field, self.start_caption = self._make_field(self.start_input)
 
         affixes = QHBoxLayout()
         affixes.setSpacing(10)
@@ -209,7 +209,7 @@ class BatesSettingsPanel(QWidget):
         column.setSpacing(12)
 
         self.step_input = self._make_number_input(MAX_STEP)
-        step_field, self.step_caption = self._captioned(self.step_input)
+        step_field, self.step_caption = self._make_field(self.step_input)
         self.step_error = hint_label("opWarning")
 
         font_field, self.font_caption, self.font_buttons = self._make_segment(
@@ -253,7 +253,7 @@ class BatesSettingsPanel(QWidget):
 
         self.restart_check = OptionCheckBox()
         self.name_input = self._make_line_edit()
-        self.name_field, self.name_caption = self._captioned(self.name_input)
+        self.name_field, self.name_caption = self._make_field(self.name_input)
         self.output_hint = hint_label()
 
         layout.addWidget(self.restart_check)
@@ -261,12 +261,6 @@ class BatesSettingsPanel(QWidget):
         layout.addWidget(self.output_hint)
 
         return card
-
-    def _captioned(self, editor: QWidget) -> tuple[QWidget, QLabel]:
-        field, caption = self._make_field(editor)
-        caption.setBuddy(editor)
-
-        return field, caption
 
     def _make_number_input(self, maximum: int) -> QLineEdit:
         editor = self._make_line_edit()

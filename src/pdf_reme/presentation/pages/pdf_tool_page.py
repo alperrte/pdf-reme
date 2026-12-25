@@ -33,6 +33,7 @@ from pdf_reme.presentation.widgets.app_dialog import AppDialog, DialogItem
 from pdf_reme.presentation.widgets.busy_overlay import BusyOverlay
 from pdf_reme.presentation.widgets.elided_label import ElidedLabel
 from pdf_reme.presentation.widgets.file_drop_area import DropOverlay
+from pdf_reme.presentation.widgets.icon_button import icon_button
 from pdf_reme.presentation.widgets.pdf_picker_dialog import PdfPickerDialog
 from pdf_reme.presentation.widgets.reorderable_list import move_item
 from pdf_reme.presentation.widgets.selection_check import SelectionCheck
@@ -252,6 +253,8 @@ class PdfToolPage(QWidget):
         caption = QLabel()
         caption.setObjectName("opFieldLabel")
 
+        caption.setBuddy(editor)
+
         column.addWidget(caption)
         column.addWidget(editor)
 
@@ -307,23 +310,6 @@ class PdfToolPage(QWidget):
 
         return container, caption, buttons
 
-    def _icon_button(
-        self,
-        icon_name: str,
-        callback,
-        *,
-        enabled: bool = True,
-    ) -> QPushButton:
-        button = QPushButton()
-        button.setObjectName("opIconButton")
-        button.setFixedSize(30, 30)
-        button.setCursor(Qt.CursorShape.PointingHandCursor)
-        button.setIcon(self._theme_manager.control_icon(icon_name))
-        button.setEnabled(enabled)
-        button.clicked.connect(callback)
-
-        return button
-
     def _repolish(self, widget: QWidget) -> None:
         widget.style().unpolish(widget)
         widget.style().polish(widget)
@@ -356,6 +342,8 @@ class PdfToolPage(QWidget):
         selectable: bool = False,
         on_remove=None,
     ) -> QWidget:
+        tr = self._language_manager.tr
+        file_name = Path(path).name
         icon_name, accent = type_icon("pdf")
 
         row = QFrame()
@@ -371,6 +359,7 @@ class PdfToolPage(QWidget):
 
         if selectable:
             check = SelectionCheck()
+            check.setAccessibleName(file_name)
             check.setChecked(path in self._selected_paths)
             check.toggled.connect(
                 lambda checked, p=path: self._toggle_selection(p, checked)
@@ -385,7 +374,7 @@ class PdfToolPage(QWidget):
             ).pixmap(22, 22)
         )
 
-        name_label = ElidedLabel(Path(path).name)
+        name_label = ElidedLabel(file_name)
         name_label.setObjectName("opFileName")
 
         detail = self._info_text(path)
@@ -408,24 +397,30 @@ class PdfToolPage(QWidget):
 
         if movable:
             row_layout.addWidget(
-                self._icon_button(
+                icon_button(
                     "fa5s.chevron-up",
                     lambda: self._move_file(index, -1),
+                    text=tr("tool.move_up"),
+                    subject=file_name,
                     enabled=index > 0,
                 )
             )
             row_layout.addWidget(
-                self._icon_button(
+                icon_button(
                     "fa5s.chevron-down",
                     lambda: self._move_file(index, 1),
+                    text=tr("tool.move_down"),
+                    subject=file_name,
                     enabled=index < count - 1,
                 )
             )
 
         row_layout.addWidget(
-            self._icon_button(
+            icon_button(
                 "fa5s.times",
                 on_remove or (lambda: self._remove_file(index)),
+                text=tr("tool.remove_file"),
+                subject=file_name,
             )
         )
 

@@ -402,6 +402,7 @@ class SplitPage(PdfToolPage):
     def _retranslate_content(self) -> None:
         tr = self._language_manager.tr
 
+        self._thumbs.setAccessibleName(tr("edit.page_list"))
         self._mode_caption.setText(tr("split.mode"))
 
         for key, button in self._mode_buttons.items():

@@ -38,6 +38,7 @@ from pdf_reme.presentation.theme import get_theme_manager
 from pdf_reme.presentation.widgets.app_dialog import AppDialog, DialogItem
 from pdf_reme.presentation.widgets.busy_overlay import BusyOverlay
 from pdf_reme.presentation.widgets.file_drop_area import DropOverlay
+from pdf_reme.presentation.widgets.icon_button import icon_button
 from pdf_reme.presentation.widgets.pdf_picker_dialog import PdfPickerDialog
 from pdf_reme.presentation.widgets.reorderable_list import (
     ReorderableRowList,
@@ -444,6 +445,8 @@ class ConvertPage(QWidget):
         caption = QLabel()
         caption.setObjectName("opFieldLabel")
 
+        caption.setBuddy(editor)
+
         setattr(self, caption_attribute, caption)
 
         column.addWidget(caption)
@@ -471,6 +474,7 @@ class ConvertPage(QWidget):
         self._clear_button.setText(tr("convert.clear"))
         self._convert_button.setText(tr("convert.run"))
 
+        self._files_scroll.setAccessibleName(tr("tool.file_list"))
         self._name_caption.setText(tr("convert.field.name"))
         self._range_caption.setText(tr("convert.field.range"))
         self._dpi_caption.setText(tr("convert.field.dpi"))
@@ -702,6 +706,7 @@ class ConvertPage(QWidget):
         path: str,
         reorderable: bool,
     ) -> QWidget:
+        tr = self._language_manager.tr
         file_path = Path(path)
 
         icon_name, accent = type_icon(
@@ -750,14 +755,18 @@ class ConvertPage(QWidget):
         row_layout.addLayout(text_column, 1)
 
         if reorderable:
-            up_button = self._icon_button(
+            up_button = icon_button(
                 "fa5s.chevron-up",
                 lambda: self._move_file(index, -1),
+                text=tr("tool.move_up"),
+                subject=file_path.name,
                 enabled=index > 0,
             )
-            down_button = self._icon_button(
+            down_button = icon_button(
                 "fa5s.chevron-down",
                 lambda: self._move_file(index, 1),
+                text=tr("tool.move_down"),
+                subject=file_path.name,
                 enabled=index < len(self._paths) - 1,
             )
 
@@ -765,32 +774,15 @@ class ConvertPage(QWidget):
             row_layout.addWidget(down_button)
 
         row_layout.addWidget(
-            self._icon_button(
+            icon_button(
                 "fa5s.times",
                 lambda: self._remove_file(index),
+                text=tr("tool.remove_file"),
+                subject=file_path.name,
             )
         )
 
         return row
-
-    def _icon_button(
-        self,
-        icon_name: str,
-        callback,
-        *,
-        enabled: bool = True,
-    ) -> QPushButton:
-        button = QPushButton()
-        button.setObjectName("opIconButton")
-        button.setFixedSize(30, 30)
-        button.setCursor(Qt.CursorShape.PointingHandCursor)
-        button.setIcon(
-            qta.icon(icon_name, color=self._theme_manager.icon_color())
-        )
-        button.setEnabled(enabled)
-        button.clicked.connect(callback)
-
-        return button
 
     def _repolish(self, widget: QWidget) -> None:
         widget.style().unpolish(widget)

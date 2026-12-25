@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -59,9 +60,16 @@ class SearchInput(QLineEdit):
         self.retranslate_ui()
 
     def retranslate_ui(self) -> None:
-        self.setPlaceholderText(
-            self._language_manager.tr("common.search_placeholder")
-        )
+        tr = self._language_manager.tr
+
+        self.setPlaceholderText(tr("common.search_placeholder"))
+        self.setAccessibleName(tr("common.search"))
+        self._search_action.setText(tr("common.search"))
+
+        # Qt'nin kendi temizleme düğmesi ada sahip değildir.
+        for button in self.findChildren(QToolButton):
+            if self._search_action not in button.actions():
+                button.setAccessibleName(tr("common.search_clear"))
 
     def apply_theme(self) -> None:
         self._search_action.setIcon(
@@ -201,9 +209,11 @@ class SortOrderCombo(QPushButton):
         return self._KEYS[self._index] == "asc"
 
     def retranslate_ui(self) -> None:
-        self._text_label.setText(
-            self._language_manager.tr(self._LABEL_KEYS[self._index])
-        )
+        tr = self._language_manager.tr
+        order = tr(self._LABEL_KEYS[self._index])
+
+        self._text_label.setText(order)
+        self.setAccessibleName(f"{tr('sort.title')}: {order}")
 
     def apply_theme(self) -> None:
         muted = self._theme_manager.icon_color()

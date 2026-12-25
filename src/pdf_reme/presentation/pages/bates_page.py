@@ -32,6 +32,10 @@ from pdf_reme.presentation.components.preview_split import PreviewSplit
 from pdf_reme.presentation.pages.preview_tool_page import PreviewToolPage
 from pdf_reme.presentation.widgets.app_dialog import AppDialog, DialogItem
 from pdf_reme.presentation.widgets.elided_label import ElidedLabel
+from pdf_reme.presentation.widgets.icon_button import (
+    describe_button,
+    icon_button,
+)
 from pdf_reme.presentation.widgets.reorderable_list import ReorderableRowList
 
 # Satır yüksekliği ve satır arası boşluk.
@@ -95,7 +99,7 @@ class BatesPage(PreviewToolPage):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(12)
 
-        self._preview = BatesPreviewPanel(self._icon_button)
+        self._preview = BatesPreviewPanel()
         self._settings = BatesSettingsPanel(
             self._make_segment, self._make_field, self._make_line_edit
         )
@@ -128,10 +132,10 @@ class BatesPage(PreviewToolPage):
         self._add_button.setObjectName("opSecondaryButton")
         self._add_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self._add_button.clicked.connect(self._on_pick_file)
-        self._add_library_button = self._icon_button(
+        self._add_library_button = icon_button(
             "fa5s.book", self._on_pick_library
         )
-        self._clear_button = self._icon_button(
+        self._clear_button = icon_button(
             "fa5s.trash-alt", self._on_clear
         )
 
@@ -170,7 +174,6 @@ class BatesPage(PreviewToolPage):
                 path, index=index, count=count, movable=count > 1
             )
             row.setProperty("selected", count > 1 and path == self._current)
-            self._label_row_buttons(row)
             rows.append(row)
 
         self._list.set_reorderable(count > 1)
@@ -191,16 +194,6 @@ class BatesPage(PreviewToolPage):
         super().resizeEvent(event)
         self._fit_list()
 
-    def _label_row_buttons(self, row: QWidget) -> None:
-        buttons = row.findChildren(QPushButton)
-        # Tek belgede yalnız kaldır düğmesi vardır.
-        keys = ("move_up", "move_down", "remove_file")[-len(buttons) :]
-
-        for button, key in zip(buttons, keys):
-            text = self._language_manager.tr(f"bates.{key}")
-            button.setToolTip(text)
-            button.setAccessibleName(text)
-
     def _retranslate_content(self) -> None:
         tr = self._language_manager.tr
 
@@ -211,8 +204,7 @@ class BatesPage(PreviewToolPage):
             (self._add_library_button, "tool.add_library"),
             (self._clear_button, "tool.clear"),
         ):
-            button.setToolTip(tr(key))
-            button.setAccessibleName(tr(key))
+            describe_button(button, tr(key))
 
         self._refresh_default_name()
         super()._retranslate_content()

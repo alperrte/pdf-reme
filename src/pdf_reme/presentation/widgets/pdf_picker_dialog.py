@@ -225,6 +225,7 @@ class PdfPickerDialog(QDialog):
 
         if self._multi:
             check = SelectionCheck()
+            check.setAccessibleName(document.display_name)
             check.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
             row_layout.addWidget(check)
             self._row_checks[document.stored_path] = check

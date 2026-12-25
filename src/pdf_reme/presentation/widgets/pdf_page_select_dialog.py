@@ -164,6 +164,7 @@ class PdfPageSelectDialog(QDialog):
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QScrollArea.Shape.NoFrame)
         scroll.setFixedHeight(_GRID_HEIGHT)
+        scroll.setAccessibleName(tr("edit.page_list"))
 
         self._scroll = scroll
 

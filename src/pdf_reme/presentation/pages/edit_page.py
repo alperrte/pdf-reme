@@ -45,6 +45,7 @@ from pdf_reme.presentation.theme import get_theme_manager
 from pdf_reme.presentation.widgets.app_dialog import AppDialog, DialogItem
 from pdf_reme.presentation.widgets.busy_overlay import BusyOverlay
 from pdf_reme.presentation.widgets.file_drop_area import DropOverlay
+from pdf_reme.presentation.widgets.icon_button import describe_button
 from pdf_reme.presentation.widgets.page_scroll_view import PageScrollView
 from pdf_reme.presentation.widgets.page_thumbnail_grid import (
     THUMB_HEIGHT,
@@ -482,6 +483,9 @@ class EditPage(QWidget):
 
         self._save_button.setText(tr("edit.save"))
         self._name_input.setPlaceholderText(tr("edit.name_placeholder"))
+        self._name_input.setAccessibleName(tr("edit.name_placeholder"))
+        self._grid_scroll.setAccessibleName(tr("edit.page_list"))
+        self._view.setAccessibleName(tr("edit.page_view"))
 
         if hasattr(self, "_drop_overlay"):
             self._drop_overlay.retranslate_ui()
@@ -498,10 +502,10 @@ class EditPage(QWidget):
     ) -> None:
         text = self._language_manager.tr(key)
 
-        # Yazısı olan düğmede tooltip aynı metni tekrarlar; yalnızca
-        # metinsiz (ikon) düğmelerde gösterilir.
-        button.setToolTip(text if icon_only else "")
-        button.setText("" if icon_only else text)
+        if icon_only:
+            describe_button(button, text)
+        else:
+            button.setText(text)
 
     def apply_theme(self) -> None:
         accent = self._theme_manager.accent_hex("blue")

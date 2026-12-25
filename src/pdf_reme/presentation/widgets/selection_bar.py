@@ -117,9 +117,9 @@ class SelectionBar(QFrame):
             button.setEnabled(selected > 0)
 
     def retranslate_ui(self) -> None:
-        self._select_all_label.setText(
-            self._language_manager.tr("selection.select_all")
-        )
+        select_all = self._language_manager.tr("selection.select_all")
+        self._select_all_label.setText(select_all)
+        self._select_all_check.setAccessibleName(select_all)
 
         for action in self._actions:
             self._action_buttons[action.key].setText(

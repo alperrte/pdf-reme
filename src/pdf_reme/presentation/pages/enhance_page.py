@@ -76,9 +76,7 @@ class EnhancePage(PreviewToolPage):
         self._file_holder.setContentsMargins(0, 0, 0, 0)
         self._file_row: QWidget | None = None
 
-        self._preview = EnhancePreviewPanel(
-            self._make_segment, self._icon_button
-        )
+        self._preview = EnhancePreviewPanel(self._make_segment)
         self._settings = EnhanceSettingsPanel(
             self._make_segment, self._make_field, self._make_line_edit
         )
@@ -110,17 +108,9 @@ class EnhancePage(PreviewToolPage):
         if self._paths:
             self._file_row = self._build_file_row(self._paths[0])
             self._file_holder.addWidget(self._file_row)
-            self._label_remove_button()
             self._apply_tab_order()
 
         self._update_view()
-
-    def _label_remove_button(self) -> None:
-        label = self._language_manager.tr("enhance.remove_file")
-
-        for button in self._file_row.findChildren(QPushButton):
-            button.setAccessibleName(label)
-            button.setToolTip(label)
 
     def _apply_tab_order(self) -> None:
         """Sonradan kurulan dosya satırı odak sırasında başa gelir."""

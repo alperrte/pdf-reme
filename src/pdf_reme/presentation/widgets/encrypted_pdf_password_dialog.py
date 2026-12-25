@@ -105,6 +105,9 @@ class EncryptedPdfPasswordDialog(QDialog):
         self._password.setPlaceholderText(
             tr("tool.encrypted_dialog.placeholder")
         )
+        self._password.setAccessibleName(
+            tr("tool.encrypted_dialog.placeholder")
+        )
         self._password.textEdited.connect(self._on_text_edited)
         self._password.returnPressed.connect(self._on_confirm)
 

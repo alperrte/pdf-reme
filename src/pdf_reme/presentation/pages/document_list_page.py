@@ -205,6 +205,7 @@ class DocumentListPage(QWidget):
         self._title_label.setText(
             self._language_manager.tr(self.title_key)
         )
+        self._scroll_area.setAccessibleName(self._title_label.text())
 
         self._description_label.setText(self._description_text())
 
