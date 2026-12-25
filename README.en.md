@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-v1.3.0-2563EB" alt="Version 1.3.0" />
+  <img src="https://img.shields.io/badge/Version-v1.4.0-2563EB" alt="Version 1.4.0" />
   <img src="https://img.shields.io/badge/Platform-Windows%20x64-0078D4?logo=windows11&amp;logoColor=white" alt="Windows x64" />
   <img src="https://img.shields.io/badge/Document%20Processing-Local-059669" alt="Local document processing" />
   <img src="https://img.shields.io/badge/Python-3776AB?logo=python&amp;logoColor=white" alt="Python" />
@@ -66,6 +66,7 @@ Office → PDF conversion runs locally through the LibreOffice Runtime included 
 
 - Light, Balanced, Strong, and Custom PDF compression profiles
 - Optional target size, estimated result, and cancellable compression
+- Color mode: original colors, grayscale, or black and white
 - Compression that preserves text, links, bookmarks, and forms; pages are converted to images only with your permission
 - Protect a PDF with a user password
 - Create an unlocked copy of a protected PDF when the password is known
@@ -84,7 +85,7 @@ Compression limits:
 - Digitally signed and password-protected PDFs are not compressed.
 - Not every document can reach a target size; in that case you get the smallest result and see how far over it is.
 
-Measurements: [V1.1 compression report (Turkish)](docs/benchmarks/v1.1.md). Release changes: [CHANGELOG.md (Turkish)](CHANGELOG.md).
+Measurements (Turkish): [V1.4 report](docs/benchmarks/v1.4.md), [V1.1 compression report](docs/benchmarks/v1.1.md). Release changes: [CHANGELOG.md (Turkish)](CHANGELOG.md).
 
 ### Scan and image enhancement (V1.2)
 
@@ -99,11 +100,12 @@ Enhancement is not text recognition (OCR) and does not invent missing detail. Li
 ### Bates numbering (V1.3)
 
 - Add sequential numbers such as `ZETA-000001` or `CASE-000001-2026` to one or more PDFs
-- Prefix, suffix, starting number, number of digits, and increment
+- Prefix, suffix, starting number, number of digits, and increment; Latin, Arabic, Chinese, and other scripts
 - Continue across documents or restart in each one; the list shows every document's number range
 - Nine positions, margins, font, size, color, background, and opacity
 - All, odd, even, or selected pages
 - Live preview on the real page
+- A warning and a better position when the number covers existing content
 
 The numbers are selectable text. Each document is saved as a new PDF and the source files are not changed. Limits and measurements: [V1.3 Bates report (Turkish)](docs/benchmarks/v1.3.md).
 
@@ -111,7 +113,7 @@ The numbers are selectable text. Each document is saved as a new PDF and the sou
 
 - Local library for imported and generated documents
 - Favorites and recent files
-- Move to trash, restore, and permanently delete
+- Move to trash, restore, and permanently delete; documents in the trash are deleted after 30 days
 - Generate new outputs without modifying source files
 
 ### User experience
@@ -203,7 +205,7 @@ Document viewing and processing workflows run on the local machine; files are no
   <img src="src/pdf_reme/resources/images/git_images/yol-haritasi.png" alt="PDF-REME roadmap" width="100%" />
 </p>
 
-V1.1.0 brought advanced PDF compression, V1.2.0 added scan and image enhancement, and V1.3.0 added Bates numbering. This completes the V1.1 column in the image ([item-by-item review, Turkish](docs/roadmap/v1.3.md#ilk-yol-haritası-sütununun-kapanış-denetimi)). The development plan continues with content-level editing and PDF → Office conversion in V2, translation and digital signatures in V3, and local AI features in V4. These capabilities are not part of V1.
+V1.1.0 brought advanced PDF compression, V1.2.0 added scan and image enhancement, and V1.3.0 added Bates numbering. V1.4.0 added the missing color mode and completed the V1 column in the image ([item-by-item test, Turkish](docs/roadmap/v1.4.md#v1-sütununun-işlevsel-denemesi)). The development plan continues with content-level editing and PDF → Office conversion in V2, translation and digital signatures in V3, and local AI features in V4. These capabilities are not part of V1.
 
 ## 💻 System requirements
 

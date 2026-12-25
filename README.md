@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-v1.3.0-2563EB" alt="Sürüm 1.3.0" />
+  <img src="https://img.shields.io/badge/Version-v1.4.0-2563EB" alt="Sürüm 1.4.0" />
   <img src="https://img.shields.io/badge/Platform-Windows%20x64-0078D4?logo=windows11&amp;logoColor=white" alt="Windows x64" />
   <img src="https://img.shields.io/badge/Document%20Processing-Local-059669" alt="Yerel belge işleme" />
   <img src="https://img.shields.io/badge/Python-3776AB?logo=python&amp;logoColor=white" alt="Python" />
@@ -66,6 +66,7 @@ Office → PDF işlemleri, dağıtım paketine dahil edilen LibreOffice Runtime 
 
 - Hafif, Dengeli, Güçlü ve Özel PDF sıkıştırma profilleri
 - İsteğe bağlı hedef boyut, tahmini sonuç ve iptal edilebilir sıkıştırma
+- Renk modu: orijinal renkler, gri tonlama veya siyah-beyaz
 - Metni, bağlantıları, yer imlerini ve formları koruyan sıkıştırma; sayfalar yalnızca izninizle görüntüye çevrilir
 - PDF’i kullanıcı parolasıyla koruma
 - Parola biliniyorsa korumalı PDF’in kilidini kaldırarak yeni bir kopya oluşturma
@@ -84,7 +85,7 @@ Sıkıştırma sınırları:
 - Dijital imzalı ve parola korumalı PDF’ler sıkıştırılmaz.
 - Hedef boyuta her belgede ulaşılamaz; bu durumda en küçük sonuç ve aşım miktarı gösterilir.
 
-Ölçümler: [V1.1 sıkıştırma raporu](docs/benchmarks/v1.1.md). Sürüm değişiklikleri: [CHANGELOG.md](CHANGELOG.md).
+Ölçümler: [V1.4 raporu](docs/benchmarks/v1.4.md), [V1.1 sıkıştırma raporu](docs/benchmarks/v1.1.md). Sürüm değişiklikleri: [CHANGELOG.md](CHANGELOG.md).
 
 ### Tarama ve görüntü iyileştirme (V1.2)
 
@@ -99,11 +100,12 @@ Sıkıştırma sınırları:
 ### Bates numaralandırma (V1.3)
 
 - Bir veya birden çok PDF'e `ZETA-000001` ya da `DOSYA-000001-2026` biçiminde sıra numarası ekleme
-- Ön ek, son ek, başlangıç numarası, basamak sayısı ve artış miktarı
+- Ön ek, son ek, başlangıç numarası, basamak sayısı ve artış miktarı; Türkçe, Arapça, Çince ve başka alfabeler
 - Belgeler arasında kesintisiz devam veya her belgede baştan başlama; her belgenin numara aralığı listede görünür
 - Dokuz konum, kenar boşluğu, yazı tipi, boyut, renk, zemin ve opaklık
 - Tüm, tek, çift veya seçili sayfalar
 - Gerçek sayfa üzerinde canlı önizleme
+- Numara içeriğin üstüne geliyorsa uyarı ve daha uygun konum önerisi
 
 Numaralar seçilebilir metindir. Her belge yeni bir PDF olarak kaydedilir, kaynak dosyalar değişmez. Sınırlar ve ölçümler: [V1.3 Bates raporu](docs/benchmarks/v1.3.md).
 
@@ -111,7 +113,7 @@ Numaralar seçilebilir metindir. Her belge yeni bir PDF olarak kaydedilir, kayna
 
 - İçe aktarılan ve oluşturulan belgeler için yerel kütüphane
 - Favoriler ve son kullanılanlar
-- Çöp kutusuna taşıma, geri yükleme ve kalıcı silme
+- Çöp kutusuna taşıma, geri yükleme ve kalıcı silme; çöpteki belgeler 30 gün sonra silinir
 - Kaynak dosyayı değiştirmeden yeni çıktı oluşturma
 
 ### Kullanıcı deneyimi
@@ -203,7 +205,7 @@ Belge görüntüleme ve işleme akışları yerel makinede çalışır; belgeler
   <img src="src/pdf_reme/resources/images/git_images/yol-haritasi.png" alt="PDF-REME yol haritası" width="100%" />
 </p>
 
-V1.1.0 gelişmiş PDF sıkıştırmayı, V1.2.0 tarama ve görüntü iyileştirmeyi, V1.3.0 Bates numaralandırmayı getirdi; görseldeki V1.1 sütunu böylece tamamlandı ([madde madde denetim](docs/roadmap/v1.3.md#ilk-yol-haritası-sütununun-kapanış-denetimi)). Geliştirme planı; V2’de içerik düzeyinde düzenleme ve PDF → Office, V3’te çeviri ve dijital imza, V4’te ise yerel yapay zekâ özellikleriyle devam eder. Bu yetenekler V1’in parçası değildir.
+V1.1.0 gelişmiş PDF sıkıştırmayı, V1.2.0 tarama ve görüntü iyileştirmeyi, V1.3.0 Bates numaralandırmayı getirdi; V1.4.0 eksik kalan renk modunu ekleyip V1 sütununu tamamladı ([madde madde deneme](docs/roadmap/v1.4.md#v1-sütununun-işlevsel-denemesi)). Geliştirme planı; V2’de içerik düzeyinde düzenleme ve PDF → Office, V3’te çeviri ve dijital imza, V4’te ise yerel yapay zekâ özellikleriyle devam eder. Bu yetenekler V1’in parçası değildir.
 
 ## 💻 Sistem gereksinimleri
 
