@@ -171,7 +171,7 @@ def _open_image(
     target: tuple[int, int],
 ) -> Image.Image | None:
     """Görsel, motorun okuyucusuyla açılır; okunamıyorsa None."""
-    from pdf_reme.infrastructure.pdf.pdf_image_optimizer import _decode
+    from pdf_reme.infrastructure.pdf.pdf_image_optimizer import decode_image
     from pdf_reme.infrastructure.pdf.pdf_image_support import (
         inspect_image,
         read_image_source,
@@ -182,7 +182,7 @@ def _open_image(
     if support.unsupported_reason is not None:
         return None
 
-    return _decode(read_image_source(raw_image, support), target)[0]
+    return decode_image(read_image_source(raw_image, support), target)[0]
 
 
 def _image_pairs(

@@ -32,31 +32,43 @@ _Digests = dict[ObjectId, bytes]
 def deduplicate_streams(
     pdf: pikepdf.Pdf,
     token: CancellationToken,
-) -> None:
+) -> dict[ObjectId, ObjectId]:
     """Kopyalara giden başvurular ilk örneğe çevrilir. Başvurusuz kalan
-    kopyalar kayıtta kendiliğinden düşer."""
+    kopyalar kayıtta kendiliğinden düşer. Her kopyanın kimliğine karşılık
+    yerine geçen akışın kimliğini döndürür."""
     streams = _shareable_streams(pdf)
     digests: _Digests = {}
+    merged: dict[ObjectId, ObjectId] = {}
 
     for _ in range(_MAX_ROUNDS):
-        duplicates = find_duplicates(streams, token, digests)
+        duplicates = _find_duplicates(streams, token, digests)
 
         if not duplicates:
-            return
+            break
 
         _redirect(pdf, duplicates, token)
+        # Önceki turda kalan akış da şimdi birleşmiş olabilir.
+        survivors = {
+            object_id: stream.objgen
+            for object_id, stream in duplicates.items()
+        }
+        merged = {
+            object_id: survivors.get(survivor, survivor)
+            for object_id, survivor in merged.items()
+        } | survivors
         streams = [
             stream for stream in streams if stream.objgen not in duplicates
         ]
 
+    return merged
 
-def find_duplicates(
+
+def _find_duplicates(
     streams: list,
     token: CancellationToken,
-    digests: _Digests | None = None,
+    digests: _Digests,
 ) -> dict[ObjectId, Stream]:
     """Kopyanın kimliğine karşılık korunacak ilk örnek."""
-    digests = {} if digests is None else digests
     by_length: dict[int, list] = defaultdict(list)
 
     for stream in streams:
@@ -103,11 +115,11 @@ def _shareable_streams(pdf: pikepdf.Pdf) -> list:
     return [
         item
         for item in pdf.objects
-        if is_shareable(item) and item.objgen not in contents
+        if _is_shareable(item) and item.objgen not in contents
     ]
 
 
-def is_shareable(item) -> bool:
+def _is_shareable(item) -> bool:
     """Sayfa ve form içeriği sayfaya özgü kabul edilir, birleştirilmez."""
     try:
         return (

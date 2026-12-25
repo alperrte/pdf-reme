@@ -23,6 +23,7 @@ from pdf_reme.application.compression.presets import (
 )
 from pdf_reme.application.pdf_analysis import (
     ImageEncoding,
+    ImageSample,
     PdfAnalysisResult,
     PdfImageAnalysis,
     UnsupportedImageReason,
@@ -298,27 +299,31 @@ def test_maximum_never_exceeds_original():
 
 
 @pytest.mark.parametrize(
-    ("unreferenced_bytes", "expected_maximum"),
+    ("expected_output", "expected_maximum"),
     [
         # %1'in altında kazançta kaynak yayınlanır; tavan da odur.
-        (99_000, 10_000_000),
-        (101_000, 9_899_000),
+        (9_901_000, 10_000_000),
+        (9_899_000, 9_899_000),
     ],
 )
 def test_maximum_is_original_below_gain_threshold(
-    unreferenced_bytes,
+    expected_output,
     expected_maximum,
 ):
+    _, upper = PdfCompressionEstimator._OTHER_SPREAD
     analysis = replace(
         _analysis(),
-        unreferenced_bytes=unreferenced_bytes,
+        other_bytes=round(
+            (expected_output - PdfCompressionEstimator._OTHER_SLACK_BYTES)
+            / upper
+        ),
     )
 
     estimate = _estimate(analysis, _options())
 
     assert estimate.estimated_max_size_bytes == pytest.approx(
         expected_maximum,
-        abs=PdfCompressionEstimator._CONTAINER_OVERHEAD_BYTES,
+        abs=1,
     )
 
 
@@ -341,23 +346,93 @@ def test_dense_image_has_a_lower_minimum():
     )
 
 
-@pytest.mark.parametrize(
-    ("field", "keeps_bytes"),
-    [
-        ("structure_bytes", True),
-        ("compressible_bytes", True),
-        ("unreferenced_bytes", False),
-    ],
-)
-def test_non_image_savings_are_estimated(field, keeps_bytes):
-    analysis = replace(_analysis(), **{field: 4_000_000})
+def test_measured_size_of_the_rest_replaces_the_file_size():
+    analysis = replace(_analysis(), other_bytes=6_000_000)
 
     estimate = _estimate(analysis, _options())
 
-    assert estimate.estimated_max_size_bytes < 10_000_000
     assert (
-        estimate.estimated_min_size_bytes > 6_000_000
-    ) is keeps_bytes
+        5_800_000
+        < estimate.estimated_min_size_bytes
+        < 6_000_000
+        < estimate.estimated_max_size_bytes
+        < 6_200_000
+    )
+
+
+# 1/4 ve tam ölçekte, 50 ve 90 kalitede piksel başına bit.
+SAMPLE = ImageSample(
+    scales=(0.25, 0.5, 1.0),
+    qualities=(50, 72, 90),
+    bits_per_pixel=((1.0, 1.5, 3.0), (0.8, 1.2, 2.4), (0.6, 0.9, 1.8)),
+)
+
+
+def _planned(image, *, other_images=()):
+    """Görsel yarı ölçeğe, 72 kaliteye iner."""
+    analysis = replace(
+        _analysis(image), images=(image, *other_images), other_bytes=0
+    )
+
+    return _estimate(analysis, _options(max_dpi=200, quality=72))
+
+
+def test_sampled_image_uses_the_measured_density():
+    estimate = _planned(replace(_image(), sample=SAMPLE))
+    measured = 1000 * 500 * 1.2 / 8
+
+    assert (
+        measured * 0.8
+        < estimate.estimated_min_size_bytes
+        < measured
+        < estimate.estimated_max_size_bytes
+        < measured * 1.2
+    )
+
+
+def test_other_images_are_corrected_by_the_sampled_ones():
+    sampled = replace(_image(), sample=SAMPLE)
+    # Aynı görsel, örneksiz: model tek başına çok farklı bir sonuç verir.
+    other = replace(_image(), object_id="11 0 R")
+    alone = _planned(other)
+    single = _planned(sampled)
+    both = _planned(sampled, other_images=(other,))
+
+    assert alone.estimated_min_size_bytes > single.estimated_max_size_bytes
+    assert (
+        both.estimated_min_size_bytes
+        < 2 * 1000 * 500 * 1.2 / 8
+        < both.estimated_max_size_bytes
+        < 3 * single.estimated_max_size_bytes
+    )
+
+
+def test_result_the_optimizer_would_reject_keeps_the_source():
+    """Ölçülen yoğunluk kaynaktan büyük sonuç veriyorsa görsel korunur."""
+    image = replace(_image(stream_size=60_000), sample=SAMPLE)
+
+    estimate = _planned(image)
+
+    _assert_exact_size(estimate, 60_000)
+
+
+def _assert_exact_size(estimate, size):
+    """Aralıkta görsel dışındaki sabit pay dışında belirsizlik yok."""
+    slack = PdfCompressionEstimator._OTHER_SLACK_BYTES
+
+    assert estimate.estimated_min_size_bytes == size - slack
+    assert estimate.estimated_max_size_bytes == size + slack
+
+
+def test_unchanged_image_takes_its_packed_size():
+    image = replace(
+        _image(unsupported_reason=UnsupportedImageReason.UNREADABLE),
+        kept_size_bytes=1_000_000,
+    )
+
+    estimate = _planned(image)
+
+    _assert_exact_size(estimate, 1_000_000)
 
 
 def _photo_jpeg(seed, size=(1200, 800)):
@@ -472,7 +547,7 @@ def test_flate_saving_lowers_both_bounds():
         images=(),
         text_page_count=1,
         vector_page_count=0,
-        compressible_bytes=200_000,
+        other_bytes=800_000,
     )
     options = _options()
 
@@ -482,5 +557,5 @@ def test_flate_saving_lowers_both_bounds():
         options,
     )
 
-    assert plain.estimated_min_size_bytes - saving.estimated_min_size_bytes == 200_000
-    assert plain.estimated_max_size_bytes - saving.estimated_max_size_bytes == 50_000
+    assert plain.estimated_min_size_bytes - saving.estimated_min_size_bytes == 130_000
+    assert plain.estimated_max_size_bytes - saving.estimated_max_size_bytes == 70_000

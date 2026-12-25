@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from io import BytesIO
 
 import pikepdf
-from pikepdf import Dictionary, Name, Stream
+from pikepdf import Array, Dictionary, Name, Stream
 from PIL import Image
 
 from pdf_reme.application.compression.cancellation import (
@@ -25,7 +25,7 @@ logger = logging.getLogger(__name__)
 # Girdi güvenilmezdir: daha büyük açılan akışa (bomba dahil) dokunulmaz.
 MAX_DECODED_BYTES = 128 * 1024 * 1024
 _MAX_WORKERS = 4
-_FLATE_LEVEL = 9
+MAX_FLATE_LEVEL = 9
 # /DecodeParms sözlüğünün dosyada kapladığı yaklaşık yer.
 _PREDICTOR_DICTIONARY_BYTES = 80
 # 10 ve üzeri her değer "her satır kendi PNG filtresini belirtir" demektir.
@@ -35,9 +35,10 @@ _PNG_MODES = {1: "L", 3: "RGB", 4: "RGBA"}
 _PNG_SIGNATURE_BYTES = 8
 # Pillow kodlayıcısı satır genişliğiyle orantılı tampon ayırır.
 _MAX_PNG_COLUMNS = 1 << 16
-# Tahmin örneği akışın ortasından alınır; başı çoğunlukla boş kenardır.
+# Tahmin örneği akışın içinden alınır; başı çoğunlukla boş kenardır.
 _SAMPLE_BYTES = 64 * 1024
-_SAMPLE_BUDGET_BYTES = 1024 * 1024
+_SAMPLE_COUNT = 48
+_SAMPLE_BUDGET_BYTES = 4 * 1024 * 1024
 _SAMPLE_LEAD_BYTES = 4096
 _SKIP_CHUNK_BYTES = 1024 * 1024
 _DEFLATE_WINDOW_BYTES = 32 * 1024
@@ -78,6 +79,10 @@ def recompress_streams(
         for item in pdf.objects
         if is_recompressible(item) and item.objgen not in skipped
     ]
+
+    for stream in streams:
+        _unwrap_filter(stream)
+
     workers = worker_count()
     executor = ThreadPoolExecutor(workers)
     # (akış, açık boyut, ham boyut, hesap)
@@ -144,8 +149,9 @@ def estimate_saving(
     streams: list,
     token: CancellationToken,
 ) -> int:
-    """Küçük örneklerden beklenen kayıpsız kazanç (bayt). Bütçeye
-    sığmayan akışlar örneklenenlerin oranıyla hesaplanır."""
+    """Örneklerden beklenen kayıpsız kazanç (bayt). Bütçeye sığmayan
+    akışlar örneklenenlerin oranıyla hesaplanır."""
+    total = sum(_length(stream) for stream in streams)
     budget = _SAMPLE_BUDGET_BYTES
     skip_budget = MAX_DECODED_BYTES
     sampled = saved = unsampled = 0.0
@@ -157,9 +163,12 @@ def estimate_saving(
             unsampled += _length(stream)
             continue
 
+        # Büyük akış, payıyla orantılı sayıda yerinden örneklenir.
+        count = max(1, round(_SAMPLE_COUNT * _length(stream) / max(1, total)))
+
         try:
             raw = stream.read_raw_bytes()
-            ratio, used, skipped = _sample(stream, raw, skip_budget)
+            ratio, used, skipped = _sample(stream, raw, count, skip_budget)
         except _STREAM_ERRORS as error:
             logger.warning("Akış örneklenemedi: %s", type(error).__name__)
             continue
@@ -184,6 +193,7 @@ def _length(stream) -> int:
 def _sample(
     stream,
     raw: bytes,
+    count: int,
     skip_budget: int,
 ) -> tuple[float, int, int]:
     """(kazanç oranı, örneklenen ve atlanan açık bayt)."""
@@ -191,32 +201,45 @@ def _sample(
     if raw.endswith((b"\r", b"\n")):
         return 0.0, 0, 0
 
-    start = max(0, len(raw) // 2 - _SAMPLE_LEAD_BYTES)
     inflater = zlib.decompressobj()
-    lead, skipped, history = raw[:start], 0, b""
+    position = consumed = packed = used = skipped = 0
+    history = b""
 
-    while lead and skipped < skip_budget:
-        chunk = inflater.decompress(lead, _SKIP_CHUNK_BYTES)
-        lead = inflater.unconsumed_tail
-        skipped += len(chunk)
-        history = (history + chunk[-_DEFLATE_WINDOW_BYTES:])[
-            -_DEFLATE_WINDOW_BYTES:
-        ]
+    for index in range(count):
+        # Akışın eşit aralıklı noktaları, ortadan başlayarak.
+        start = int(len(raw) * (index + 0.5) / count) - _SAMPLE_LEAD_BYTES
 
-    if lead:
-        return 0.0, 0, skipped
+        while position < start:
+            if skipped >= skip_budget:
+                return 0.0, used, skipped
 
-    rest = raw[start:]
-    data = inflater.decompress(rest, _SAMPLE_BYTES)
-    # Aynı bölümün kaynakta ve burada kapladığı yer karşılaştırılır.
-    consumed = len(rest) - len(inflater.unconsumed_tail)
+            chunk = raw[position : min(start, position + _SKIP_CHUNK_BYTES)]
+            data = inflater.decompress(chunk, _SKIP_CHUNK_BYTES)
+            position += len(chunk) - len(inflater.unconsumed_tail)
+            skipped += len(data)
+            history = (history + data)[-_DEFLATE_WINDOW_BYTES:]
 
-    if not data or consumed <= 0:
-        return 0.0, len(data), skipped
+            if inflater.eof:
+                break
 
-    ratio = max(0.0, 1 - _sample_size(stream, data, history) / consumed)
+        chunk = raw[position : position + _SAMPLE_BYTES]
+        data = inflater.decompress(chunk, _SAMPLE_BYTES)
+        # Aynı bölümün kaynakta ve burada kapladığı yer karşılaştırılır.
+        size = len(chunk) - len(inflater.unconsumed_tail)
 
-    return ratio, len(data), skipped
+        if not data or size <= 0:
+            break
+
+        packed += _sample_size(stream, data, history)
+        consumed += size
+        used += len(data)
+        position += size
+        history = (history + data)[-_DEFLATE_WINDOW_BYTES:]
+
+    if not consumed:
+        return 0.0, used, skipped
+
+    return max(0.0, 1 - packed / consumed), used, skipped
 
 
 def _sample_size(
@@ -237,9 +260,9 @@ def _sample_size(
 
     # Sözlük, akışın örnekten önceki kısmının yerini tutar.
     compressor = (
-        zlib.compressobj(_FLATE_LEVEL, zdict=history)
+        zlib.compressobj(MAX_FLATE_LEVEL, zdict=history)
         if history
-        else zlib.compressobj(_FLATE_LEVEL)
+        else zlib.compressobj(MAX_FLATE_LEVEL)
     )
 
     return len(compressor.compress(data) + compressor.flush())
@@ -269,6 +292,21 @@ def is_recompressible(item) -> bool:
         )
     except _STREAM_ERRORS:
         return False
+
+
+def _unwrap_filter(stream) -> None:
+    """qpdf, filtresi dizi içinde duran akışı kayıtta kendi düşük
+    seviyesiyle yeniden sıkıştırıp büyütebilir."""
+    if not isinstance(stream.Filter, Array):
+        return
+
+    parameters = single_item(stream.get("/DecodeParms"))
+    stream.Filter = Name.FlateDecode
+
+    if parameters is not None:
+        stream.DecodeParms = parameters
+    elif "/DecodeParms" in stream:
+        del stream.DecodeParms
 
 
 def _inflate(raw: bytes, limit: int) -> bytes | None:
@@ -342,7 +380,7 @@ def _encode(
     data: bytes,
     layout: tuple[int, int] | None,
 ) -> FlateEncoding:
-    encoding = FlateEncoding(zlib.compress(data, _FLATE_LEVEL))
+    encoding = FlateEncoding(zlib.compress(data, MAX_FLATE_LEVEL))
 
     if layout is None:
         return encoding
@@ -356,13 +394,14 @@ def png_predictor_data(
     data: bytes,
     components: int,
     width: int,
+    level: int = MAX_FLATE_LEVEL,
 ) -> bytes:
     """PNG'nin IDAT verisi, PDF'in PNG predictor'lı Flate akışıyla aynıdır."""
     size = (width, len(data) // (width * components))
     buffer = BytesIO()
 
     with Image.frombytes(_PNG_MODES[components], size, data) as image:
-        image.save(buffer, "PNG", compress_level=_FLATE_LEVEL)
+        image.save(buffer, "PNG", compress_level=level)
 
     png = buffer.getbuffer()
     offset = _PNG_SIGNATURE_BYTES

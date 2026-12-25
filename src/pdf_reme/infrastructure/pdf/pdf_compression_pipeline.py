@@ -318,7 +318,13 @@ class PdfCompressionPipeline:
     ) -> tuple[TargetSearchResult, StructureCompressionResult | None]:
         """Kaynağı bir kez analiz eder; hedef yoksa tek, varsa aramanın
         istediği kadar deneme yapar."""
-        analysis = self._analyze(source, token, tracker.step(_ANALYSIS_END))
+        analysis = self._analyze(
+            source,
+            token,
+            tracker.step(_ANALYSIS_END),
+            # Tahmini yalnızca hedef boyut araması kullanır.
+            measure_sizes=options.target_size_bytes is not None,
+        )
         may_retry = (
             options.target_size_bytes is not None
             or options.allow_raster_fallback
@@ -503,9 +509,12 @@ class PdfCompressionPipeline:
         source: Path,
         token: CancellationToken,
         progress: StepCallback | None = None,
+        measure_sizes: bool = True,
     ) -> PdfAnalysisResult:
         try:
-            return self._analysis_service.analyze(source, token, progress)
+            return self._analysis_service.analyze(
+                source, token, progress, measure_sizes
+            )
         except pikepdf.PdfError as error:
             raise source_rejected(
                 CompressionErrorReason.SOURCE_CORRUPT

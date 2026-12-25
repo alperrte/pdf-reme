@@ -26,6 +26,7 @@ from pdf_reme.infrastructure.pdf.pdf_image_support import (
     IMAGE_MODES,
 )
 from pdf_reme.infrastructure.pdf.pdf_stream_optimizer import (
+    MAX_FLATE_LEVEL,
     png_predictor_data,
 )
 
@@ -50,17 +51,16 @@ _DRAWING_FLATNESS = 0.5
 _LOSSLESS_FLATNESS = 0.2
 # Kayıpsız veri bu kadar büyükse bile JPEG'e yeğlenir.
 _LOSSLESS_TOLERANCE = 1.15
-# Büyük görselde kayıpsız kodlama yavaştır: eşit aralıklı satır şeritleri
-# JPEG'in bu katını aşıyorsa tamamı denenmez.
+# En iyi kayıpsız kodlama yavaştır: hızlı düzeyde sıkıştırılan eşit aralıklı
+# satır şeritleri JPEG'in bu katını aşıyorsa denenmez. Hızlı düzeyin çıktısı
+# en iyiden en çok üçte bir büyüktür.
 _LOSSLESS_BANDS = 8
 _LOSSLESS_BAND_ROWS = 64
-_HOPELESS_LOSSLESS_RATIO = 2
-# Boyut tahmini için kodlanan orta bölüm ve kalite.
-_SAMPLE_SIDE = 512
-SAMPLE_QUALITY = 75
+_LOSSLESS_TRIAL_LEVEL = 3
+_HOPELESS_LOSSLESS_RATIO = 2.3
 # Kalite kaybına değmeyecek kazançta kaynak korunur.
-_MAX_RESIZED_RATIO = 0.95
-_MAX_RECOMPRESSED_RATIO = 0.90
+MAX_RESIZED_RATIO = 0.95
+MAX_RECOMPRESSED_RATIO = 0.90
 
 
 class PdfImageOptimizer:
@@ -85,7 +85,7 @@ class PdfImageOptimizer:
         if not (0 < target[0] <= size[0] and 0 < target[1] <= size[1]):
             raise ValueError("Hedef görsel boyutu geçersiz.")
 
-        image, sampling = _decode(source, target)
+        image, sampling = decode_image(source, target)
         # Sınıra sığması için hedeften küçük açılan görsel büyütülmez.
         target = (min(target[0], image.width), min(target[1], image.height))
 
@@ -95,8 +95,8 @@ class PdfImageOptimizer:
         # Kaynağın profili ve yorumu çıktıya kopyalanmaz.
         image.info = {}
         resized = target != size
-        encoding, data = _encode(image, plan.target_quality, sampling)
-        limit = _MAX_RESIZED_RATIO if resized else _MAX_RECOMPRESSED_RATIO
+        encoding, data = encode_image(image, plan.target_quality, sampling)
+        limit = MAX_RESIZED_RATIO if resized else MAX_RECOMPRESSED_RATIO
 
         # Aynı boyutta kayıpsız sıkıştırmayı akış optimizer'ı yapar.
         if len(data) > source.stream_size_bytes * limit or (
@@ -130,27 +130,6 @@ def decoded_pixels(
         scale = _jpeg_scale(size, _jpeg_target(size, target))
 
     return _scaled_area(size, scale)
-
-
-def sample_bits_per_pixel(source: ImageSource) -> float:
-    """Ham görsel SAMPLE_QUALITY ile kodlansa piksel başına düşecek bit."""
-    size = (source.width_px, source.height_px)
-
-    if size[0] * size[1] > MAX_DECODED_PIXELS:
-        raise ValueError("Görsel bellekte açılamayacak kadar büyük.")
-
-    left, top = (max(0, (side - _SAMPLE_SIDE) // 2) for side in size)
-    image = _from_samples(source, size).crop(
-        (
-            left,
-            top,
-            min(size[0], left + _SAMPLE_SIDE),
-            min(size[1], top + _SAMPLE_SIDE),
-        )
-    )
-    _, data = _encode(image, SAMPLE_QUALITY, _FULL_CHROMA)
-
-    return len(data) * 8 / (image.width * image.height)
 
 
 def _scaled_area(size: tuple[int, int], scale: int) -> int:
@@ -192,7 +171,7 @@ def _jpx_reduction(
     return min(_MAX_JPX_REDUCTION, ratio.bit_length() - 1)
 
 
-def _decode(
+def decode_image(
     source: ImageSource,
     target: tuple[int, int],
 ) -> tuple[Image.Image, int]:
@@ -284,7 +263,7 @@ def _without_tile_part_counts(data: bytes) -> bytes:
     return bytes(fixed)
 
 
-def _encode(
+def encode_image(
     image: Image.Image,
     quality: int | None,
     sampling: int,
@@ -293,17 +272,55 @@ def _encode(
         return ImageEncoding.SAMPLES, _lossless(image)
 
     flatness = _flatness(image)
-    output = BytesIO()
+    jpeg = _jpeg(image, quality, sampling, flatness)
 
+    if flatness > _LOSSLESS_FLATNESS and _lossless_may_win(image, len(jpeg)):
+        lossless = _lossless(image)
+
+        if _prefers_lossless(len(lossless), len(jpeg)):
+            return ImageEncoding.SAMPLES, lossless
+
+    return ImageEncoding.JPEG, jpeg
+
+
+def encoded_sizes(
+    image: Image.Image,
+    qualities: tuple[int, ...],
+    sampling: int,
+) -> tuple[int, ...]:
+    """`encode_image`in her kalitede vereceği boyut. Kaliteden bağımsız
+    olan kayıpsız deneme bir kez yapılır."""
+    flatness = _flatness(image)
+    sizes = tuple(
+        len(_jpeg(image, quality, sampling, flatness)) for quality in qualities
+    )
+
+    if flatness <= _LOSSLESS_FLATNESS or not _lossless_may_win(
+        image, max(sizes)
+    ):
+        return sizes
+
+    lossless = len(_lossless(image))
+
+    return tuple(
+        lossless if _prefers_lossless(lossless, size) else size
+        for size in sizes
+    )
+
+
+def _jpeg(
+    image: Image.Image,
+    quality: int,
+    sampling: int,
+    flatness: float,
+) -> bytes:
     if image.mode == "CMYK":
-        jpeg_image, sampling = ImageChops.invert(image), _FULL_CHROMA
-    else:
-        jpeg_image = image
+        image, sampling = ImageChops.invert(image), _FULL_CHROMA
+    elif flatness <= _DRAWING_FLATNESS:
+        sampling = _HALF_CHROMA
 
-        if flatness <= _DRAWING_FLATNESS:
-            sampling = _HALF_CHROMA
-
-    jpeg_image.save(
+    output = BytesIO()
+    image.save(
         output,
         "JPEG",
         quality=quality,
@@ -311,20 +328,17 @@ def _encode(
         optimize=True,
         progressive=True,
     )
-    jpeg = output.getvalue()
 
-    if flatness > _LOSSLESS_FLATNESS and _lossless_may_win(image, len(jpeg)):
-        lossless = _lossless(image)
-
-        if len(lossless) <= len(jpeg) * _LOSSLESS_TOLERANCE:
-            return ImageEncoding.SAMPLES, lossless
-
-    return ImageEncoding.JPEG, jpeg
+    return output.getvalue()
 
 
-def _lossless(image: Image.Image) -> bytes:
+def _prefers_lossless(lossless_size: int, jpeg_size: int) -> bool:
+    return lossless_size <= jpeg_size * _LOSSLESS_TOLERANCE
+
+
+def _lossless(image: Image.Image, level: int = MAX_FLATE_LEVEL) -> bytes:
     return png_predictor_data(
-        image.tobytes(), len(image.getbands()), image.width
+        image.tobytes(), len(image.getbands()), image.width, level
     )
 
 
@@ -333,15 +347,21 @@ def _lossless_may_win(image: Image.Image, jpeg_size: int) -> bool:
     rows = _LOSSLESS_BANDS * _LOSSLESS_BAND_ROWS
 
     if height <= rows:
-        return True
+        estimate = len(_lossless(image, _LOSSLESS_TRIAL_LEVEL))
+    else:
+        step = (height - _LOSSLESS_BAND_ROWS) // (_LOSSLESS_BANDS - 1)
+        sampled = sum(
+            len(
+                _lossless(
+                    image.crop((0, top, width, top + _LOSSLESS_BAND_ROWS)),
+                    _LOSSLESS_TRIAL_LEVEL,
+                )
+            )
+            for top in range(0, step * _LOSSLESS_BANDS, step)
+        )
+        estimate = sampled * height / rows
 
-    step = (height - _LOSSLESS_BAND_ROWS) // (_LOSSLESS_BANDS - 1)
-    sampled = sum(
-        len(_lossless(image.crop((0, top, width, top + _LOSSLESS_BAND_ROWS))))
-        for top in range(0, step * _LOSSLESS_BANDS, step)
-    )
-
-    return sampled * height / rows <= jpeg_size * _HOPELESS_LOSSLESS_RATIO
+    return estimate <= jpeg_size * _HOPELESS_LOSSLESS_RATIO
 
 
 def _flatness(image: Image.Image) -> float:

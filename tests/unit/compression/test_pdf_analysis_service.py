@@ -836,23 +836,110 @@ def test_analyzer_reports_image_support_and_quality(tmp_path):
     assert bad.stream_size_bytes == len(b"bozuk")
 
 
-def test_analyzer_measures_non_image_streams(tmp_path):
+def _saved_size(path, output):
+    """Motorun görselsiz belgeyi kaydettiği boyut."""
+    analysis = PdfAnalysisService().analyze(path)
+    plan = AdaptiveCompressionPlanner().create_plan(
+        analysis, get_preset_options(CompressionProfile.BALANCED)
+    )
+    PdfStructureCompressionEngine().apply(path, output, plan)
+
+    return output.stat().st_size
+
+
+@pytest.mark.parametrize("version", ["1.4", "1.7"])
+def test_analyzer_measures_the_saved_size_of_the_rest(tmp_path, version):
+    randomizer = random.Random(3)
     pdf = Pdf.new()
-    _page(pdf, b"0 0 m 10 10 l S " * 100)
-    metadata = pdf.make_stream(b"<x/>" * 50)
+
+    for index in range(150):
+        _page(pdf, b"%d 0 m 10 10 l S " % index * 100)
+        pdf.pages[-1].obj.Note = String(randomizer.randbytes(30).hex())
+
+    # Belgenin XMP verisi kayıtta açık bırakılır.
+    metadata = pdf.make_stream(b"<x/>" * 5000)
     metadata.Type = Name.Metadata
+    metadata.Subtype = Name.XML
     pdf.Root.Metadata = metadata
+    font_file = random.Random(1).randbytes(20_000)
+    # Aynı font dosyası iki kez gömülü; motor birini yazar.
+    pdf.Root.Fonts = Array(
+        [pdf.make_stream(font_file), pdf.make_stream(font_file)]
+    )
     path = tmp_path / "streams.pdf"
-    pdf.save(path, compress_streams=False, fix_metadata_version=False)
+    pdf.save(
+        path,
+        compress_streams=False,
+        fix_metadata_version=False,
+        force_version=version,
+        object_stream_mode=pikepdf.ObjectStreamMode.disable,
+    )
 
     result = PdfAnalysisService().analyze(path)
 
-    assert result.compressible_bytes == 1600 + 200
-    assert result.unreferenced_bytes == 0
-    assert result.structure_bytes == result.file_size_bytes - 1800
+    assert result.other_bytes < result.file_size_bytes / 2
+    assert result.other_bytes == pytest.approx(
+        _saved_size(path, tmp_path / "saved.pdf"), rel=0.02
+    )
 
 
-def test_analyzer_measures_unreferenced_streams(tmp_path):
+def test_analyzer_skips_size_measurements_when_not_needed(tmp_path):
+    path = tmp_path / "image.pdf"
+    pdf = Pdf.new()
+    image = _noise_image(pdf, 1)
+    _page(pdf, b"q 72 0 0 72 0 0 cm /A Do Q", XObject=Dictionary(A=image))
+    pdf.save(path)
+
+    measured = PdfAnalysisService().analyze(path)
+    plain = PdfAnalysisService().analyze(path, measure_sizes=False)
+
+    assert measured.other_bytes is not None
+    assert measured.images[0].sample is not None
+    assert plain.other_bytes is None
+    assert plain.images[0].sample is None
+    assert plain.images[0].effective_dpi_x == measured.images[0].effective_dpi_x
+
+
+def test_analyzer_merges_duplicate_and_measures_open_images(tmp_path):
+    path = tmp_path / "images.pdf"
+    pdf = Pdf.new()
+    first, second = (_noise_image(pdf, 1) for _ in range(2))
+    blank = _noise_image(pdf, 2)
+    blank.write(bytes(300 * 300 * 3))
+    _page(
+        pdf,
+        b"q 72 0 0 72 0 0 cm /A Do /B Do /C Do Q",
+        XObject=Dictionary(A=first, B=second, C=blank),
+    )
+    pdf.save(path, compress_streams=False)
+
+    images = PdfAnalysisService().analyze(path).images
+    # Kopyalar tek görseldir, açık veri kayıtta sıkışır.
+    [kept] = [image for image in images if image.kept_size_bytes is None]
+    [opened] = [image for image in images if image is not kept]
+
+    assert kept.stream_size_bytes == len(first.read_raw_bytes())
+    assert 0 < opened.kept_size_bytes < 1000
+
+
+def test_duplicate_image_is_measured_at_its_largest_size(tmp_path):
+    path = tmp_path / "images.pdf"
+    pdf = Pdf.new()
+    small, large = (_noise_image(pdf, 1) for _ in range(2))
+    _page(
+        pdf,
+        b"q 72 0 0 72 0 0 cm /A Do Q q 144 0 0 144 0 0 cm /B Do Q",
+        XObject=Dictionary(A=small, B=large),
+    )
+    pdf.save(path)
+
+    [image] = PdfAnalysisService().analyze(path).images
+
+    assert image.max_display_width_points == pytest.approx(144)
+    assert image.effective_dpi_x == pytest.approx(150)
+
+
+def test_analyzer_ignores_unreferenced_streams(tmp_path):
     pdf = Pdf.new()
     _page(pdf, b"")
     orphan = pdf.make_stream(b"x" * 500)
@@ -866,8 +953,25 @@ def test_analyzer_measures_unreferenced_streams(tmp_path):
 
     result = PdfAnalysisService().analyze(path)
 
-    assert result.unreferenced_bytes == 500
-    assert result.compressible_bytes == 0
+    assert result.other_bytes < result.file_size_bytes - 500
+
+
+def _noise_image(pdf, seed):
+    output = BytesIO()
+    Image.frombytes(
+        "RGB", (300, 300), random.Random(seed).randbytes(300 * 300 * 3)
+    ).save(output, "JPEG", quality=80)
+
+    return pdf.make_stream(
+        output.getvalue(),
+        Type=Name.XObject,
+        Subtype=Name.Image,
+        Width=300,
+        Height=300,
+        ColorSpace=Name.DeviceRGB,
+        BitsPerComponent=8,
+        Filter=Name.DCTDecode,
+    )
 
 
 def _stencil(pdf, seed, compressed=True):

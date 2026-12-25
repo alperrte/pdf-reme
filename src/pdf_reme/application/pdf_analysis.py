@@ -22,6 +22,16 @@ class ImageEncoding(str, Enum):
 
 
 @dataclass(frozen=True)
+class ImageSample:
+    """Görselin bir bölümünün gerçek kodlayıcıyla ölçülen yoğunluğu:
+    her ölçek (satır) ve kalite (sütun) için piksel başına bit."""
+
+    scales: tuple[float, ...]
+    qualities: tuple[int, ...]
+    bits_per_pixel: tuple[tuple[float, ...], ...]
+
+
+@dataclass(frozen=True)
 class PdfImageAnalysis:
     object_id: str
 
@@ -49,8 +59,10 @@ class PdfImageAnalysis:
     encoding: ImageEncoding | None = None
     # Başka bir görselin saydamlığını taşıyan görsel.
     is_soft_mask: bool = False
-    # Ham örneklerin tipik kalitede piksel başına biti; ölçülmediyse None.
-    sample_bits_per_pixel: float | None = None
+    # Yalnızca tahmin için seçilen görsellerde ölçülür.
+    sample: ImageSample | None = None
+    # Kaynakta sıkıştırılmamış görselin değiştirilmezse kaplayacağı yer.
+    kept_size_bytes: int | None = None
 
     @property
     def bits_per_pixel(self) -> float:
@@ -73,16 +85,11 @@ class PdfAnalysisResult:
     text_page_count: int
     vector_page_count: int
 
-    # Stream dışı baytlar: sıkıştırılmamış nesne ve xref kısmı.
-    structure_bytes: int = 0
-    # Görsel olmayan, kayıpsız yeniden sıkıştırılabilecek stream'ler.
-    compressible_bytes: int = 0
-    # Hiçbir nesnenin başvurmadığı, kayıtta atılacak stream'ler.
-    unreferenced_bytes: int = 0
+    # Görsel olmayan her şeyin kayıttan sonra kaplayacağı yer;
+    # ölçülmediyse None.
+    other_bytes: int | None = None
     # Flate akışlarında örneklemeyle beklenen kayıpsız kazanç.
     flate_saving_bytes: int = 0
-    # Birebir aynısı bulunduğu için atılacak, görsel olmayan stream'ler.
-    duplicate_bytes: int = 0
 
     @property
     def image_count(self) -> int:
