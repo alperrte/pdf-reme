@@ -44,7 +44,11 @@ from pdf_reme.infrastructure.database.base import Base
 from pdf_reme.infrastructure.database.repositories.document_repository import (
     SQLAlchemyDocumentRepository,
 )
-from pdf_reme.infrastructure.pdf.enhancement import page_enhancer, pipeline
+from pdf_reme.infrastructure.pdf.enhancement import (
+    page_canvas,
+    page_enhancer,
+    pipeline,
+)
 from pdf_reme.infrastructure.pdf.enhancement.page_canvas import render_page
 from pdf_reme.infrastructure.pdf.enhancement.pipeline import (
     PdfEnhancementPipeline,
@@ -892,29 +896,32 @@ def test_exponential_forms_do_not_hang(tmp_path):
     ]
 
 
+def red_to_blue():
+    """Sayfanın solundan sağına renk geçişi."""
+    return Dictionary(
+        Type=Name.Pattern,
+        PatternType=2,
+        Shading=Dictionary(
+            ShadingType=2,
+            ColorSpace=Name.DeviceRGB,
+            Coords=[0, 0, 612, 0],
+            Function=Dictionary(
+                FunctionType=2,
+                Domain=[0, 1],
+                C0=[1, 0, 0],
+                C1=[0, 0, 1],
+                N=1,
+            ),
+        ),
+    )
+
+
 def test_page_turned_into_an_image_keeps_its_gradient(tmp_path):
     source = tmp_path / "in.pdf"
 
     with pikepdf.new() as pdf:
         page = layered(pdf, "/Pattern cs /P0 scn 50 50 500 600 re f")
-        page.obj.Resources.Pattern = Dictionary(
-            P0=Dictionary(
-                Type=Name.Pattern,
-                PatternType=2,
-                Shading=Dictionary(
-                    ShadingType=2,
-                    ColorSpace=Name.DeviceRGB,
-                    Coords=[0, 0, 612, 0],
-                    Function=Dictionary(
-                        FunctionType=2,
-                        Domain=[0, 1],
-                        C0=[1, 0, 0],
-                        C1=[0, 0, 1],
-                        N=1,
-                    ),
-                ),
-            )
-        )
+        page.obj.Resources.Pattern = Dictionary(P0=red_to_blue())
         pdf.save(source)
 
     options = ScanEnhancementOptions(
@@ -984,6 +991,337 @@ def test_page_without_a_size_can_be_previewed(tmp_path):
 
     assert shown.result.skip_reason == SkipReason.UNREADABLE
     assert shown.before.width > 0
+
+
+def points(pixels, left, bottom, right, top):
+    """Sayfanın punto olarak verilen bölgesi, sol alttan."""
+    return pixels[
+        round((PAGE[1] - top) * SCALE) : round((PAGE[1] - bottom) * SCALE),
+        round(left * SCALE) : round(right * SCALE),
+    ].astype(int)
+
+
+def test_line_between_a_box_and_a_picture_is_not_lost(tmp_path):
+    """Kutu, imza çizgisi ve kaşe sırası korunur."""
+    source = tmp_path / "in.pdf"
+    scan = cv2.resize(text_page(), (1700, 2200))
+
+    with pikepdf.new() as pdf:
+        layered(
+            pdf,
+            FULL % "Scan"
+            + "1 g 60 40 300 60 re f 0.4 G 1 w 70 70 m 430 70 l S "
+            + "q 80 0 0 60 400 40 cm /Stamp Do Q",
+            Scan=scan_stream(pdf, scan),
+            Stamp=raw_image(pdf, flat((200, 200, 200))),
+        )
+        pdf.save(source)
+
+    assert enhance(source, custom()).pages[0].treatment == PageTreatment.IMAGE
+
+    shown = draw(tmp_path / "out.pdf")
+    line = points(shown, 80, 68, 350, 72).min(axis=(0, 2))
+    assert line.max() < 190
+    # Çizginin kaşe altında kalan ucu öne çıkmaz.
+    assert points(shown, 410, 60, 470, 80).min() > 180
+
+
+def test_color_beside_a_bilevel_scan_is_kept(tmp_path):
+    source = tmp_path / "in.pdf"
+
+    with pikepdf.new() as pdf:
+        layered(
+            pdf,
+            "1 0.6 0 rg 0 0 612 20 re f "
+            + "q 612 0 0 762 0 30 cm /Scan Do Q",
+            Scan=bilevel_stream(pdf, text_page()),
+        )
+        pdf.save(source)
+
+    assert enhance(source, custom()).pages[0].treatment == PageTreatment.IMAGE
+
+    bar = points(draw(tmp_path / "out.pdf"), 10, 4, 600, 16)
+    assert np.abs(bar - (255, 153, 0)).max() < 12
+
+
+@pytest.mark.parametrize("create", [scan_stream, bilevel_stream])
+def test_text_behind_the_scan_does_not_prevent_enhancement(tmp_path, create):
+    """OCR metni görünür kipte, kenar boşluğu olan taramanın arkasında."""
+    source = tmp_path / "in.pdf"
+
+    with pikepdf.new() as pdf:
+        layered(
+            pdf,
+            "BT /F1 12 Tf 14 TL 72 740 Td %s ET " % ("(gizli satir) ' " * 40)
+            + "q 604 0 0 782 4 5 cm /Scan Do Q",
+            Scan=create(pdf, text_page()),
+        )
+        pdf.save(source)
+
+    assert enhance(source, custom()).pages[0].treatment == PageTreatment.IMAGE
+
+    with pikepdf.open(tmp_path / "out.pdf") as pdf:
+        assert scan_image(pdf).ColorSpace == Name.DeviceGray
+        assert int(scan_image(pdf).BitsPerComponent) == (
+            1 if create is bilevel_stream else 8
+        )
+
+    assert "gizli satir" in PdfReader(tmp_path / "out.pdf").pages[
+        0
+    ].extract_text()
+
+
+def test_text_over_a_coarse_ground_stays_text(tmp_path):
+    """Kaba zeminin üstündeki yazı, sınır kutusu başka bir görselle
+    kesişse de çizim kalır."""
+    source = tmp_path / "in.pdf"
+    letters = "".join(
+        f"{60 + column * 9} {60 + row * 9} 4 6 re "
+        for row in range(5)
+        for column in range(30 if row == 4 else 40)
+    )
+
+    with pikepdf.new() as pdf:
+        layered(
+            pdf,
+            FULL % "Ground"
+            + f"0 g {letters} f "
+            + "q 60 0 0 60 380 96 cm /Logo Do Q",
+            Ground=raw_image(pdf, flat((235, 235, 235), 792, 612)),
+            Logo=raw_image(pdf, flat((120, 120, 120))),
+        )
+        pdf.save(source)
+
+    assert enhance(source, custom()).pages[0].treatment == PageTreatment.IMAGE
+
+    with pikepdf.open(tmp_path / "out.pdf") as pdf:
+        operators = [
+            str(item.operator)
+            for item in pikepdf.parse_content_stream(pdf.pages[0])
+        ]
+        assert "f" in operators
+
+
+def test_line_hidden_under_a_picture_is_not_revealed(tmp_path):
+    """Küçük ve soluk bir çizim de görselin altından öne çıkmaz."""
+    source = tmp_path / "in.pdf"
+
+    with pikepdf.new() as pdf:
+        layered(
+            pdf,
+            FULL % "Scan"
+            + "0.5 g BT /F1 7 Tf 130 60 Td (Gizli 12345) Tj ET "
+            + "q 300 0 0 40 100 45 cm /Patch Do Q",
+            Scan=scan_stream(pdf, text_page()),
+            Patch=raw_image(pdf, flat((200, 200, 200))),
+        )
+        add_page(pdf, scan_stream(pdf, text_page()))
+        pdf.save(source)
+
+    assert enhance(source).pages[0].skip_reason == SkipReason.NO_SCAN
+
+
+def test_gradient_ink_of_a_stencil_is_kept(tmp_path):
+    source = tmp_path / "in.pdf"
+    ink = np.full((1650, 1275, 3), 255, np.uint8)
+    ink[700:900, 200:1000] = 0
+
+    with pikepdf.new() as pdf:
+        page = layered(
+            pdf,
+            "/Pattern cs /P0 scn " + FULL % "Mask",
+            Mask=stencil(pdf, ink),
+        )
+        page.obj.Resources.Pattern = Dictionary(P0=red_to_blue())
+        pdf.save(source)
+
+    enhance(source, custom())
+
+    before, after = (
+        points(draw(path), 100, 370, 470, 450)
+        for path in (source, tmp_path / "out.pdf")
+    )
+    assert before[0, 0, 0] > before[0, -1, 0] + 100
+    assert np.abs(before - after).max() < 25
+
+
+def test_short_letter_uses_the_resolution_of_its_mask(tmp_path):
+    """Harfler sayfanın çok azını kaplasa da keskin kalır."""
+    source = tmp_path / "in.pdf"
+    letter = text_page()[400:560, 100:1000]
+
+    with pikepdf.new() as pdf:
+        layered(
+            pdf,
+            FULL % "Paper" + "q 216 0 0 38.4 72 600 cm /Ink Do Q",
+            Paper=raw_image(pdf, flat((250, 245, 230), 1100, 850)),
+            Ink=raw_image(
+                pdf, flat((0, 0, 0)), SMask=raw_image(pdf, 255 - letter[..., 0])
+            ),
+        )
+        pdf.save(source)
+
+    enhance(source, custom())
+
+    with pikepdf.open(tmp_path / "out.pdf") as pdf:
+        assert int(scan_image(pdf).Width) == 612 * 300 // 72
+
+
+@pytest.mark.parametrize("logo_dpi", [40, 80, 200])
+def test_transparent_logo_does_not_change_the_scan_resolution(
+    tmp_path, logo_dpi
+):
+    source = tmp_path / "in.pdf"
+    height, width = round(40 / 72 * logo_dpi), round(100 / 72 * logo_dpi)
+
+    with pikepdf.new() as pdf:
+        layered(
+            pdf,
+            FULL % "Scan" + "q 100 0 0 40 400 730 cm /Logo Do Q",
+            Scan=scan_stream(pdf, text_page()),
+            Logo=raw_image(
+                pdf,
+                flat((200, 30, 30), height, width),
+                SMask=raw_image(pdf, flat((128,) * 3, height, width)[..., 0]),
+            ),
+        )
+        pdf.save(source)
+
+    enhance(source, custom())
+
+    with pikepdf.open(tmp_path / "out.pdf") as pdf:
+        image = scan_image(pdf)
+        assert (int(image.Height), int(image.Width)) == text_page().shape[:2]
+
+
+def test_barcode_beside_a_coarse_scan_stays_sharp(tmp_path):
+    """İnce dolu dikdörtgenler zemin sayılıp görüntüye katılmaz."""
+    source = tmp_path / "in.pdf"
+    bars = "".join(f"{100 + i * 3} 1 1 28 re f " for i in range(60))
+
+    with pikepdf.new() as pdf:
+        layered(
+            pdf,
+            f"0 g {bars} q 612 0 0 760 0 32 cm /Scan Do Q",
+            Scan=raw_image(pdf, cv2.resize(text_page(), PAGE)),
+        )
+        pdf.save(source)
+
+    assert enhance(source, custom()).pages[0].treatment == PageTreatment.IMAGE
+
+    with pikepdf.open(tmp_path / "out.pdf") as pdf:
+        operators = [
+            str(item.operator)
+            for item in pikepdf.parse_content_stream(pdf.pages[0])
+        ]
+        assert operators.count("f") == 60
+
+
+@pytest.mark.parametrize("last", ["", "0 0 l"])
+def test_ground_drawn_with_lines_is_a_box(tmp_path, last):
+    source = tmp_path / "in.pdf"
+
+    with pikepdf.new() as pdf:
+        layered(
+            pdf,
+            f"1 g 0 0 m 612 0 l 612 792 l 0 792 l {last} h f "
+            "q 552 0 0 740 30 26 cm /Scan Do Q",
+            Scan=scan_stream(pdf, text_page()),
+        )
+        pdf.save(source)
+
+    assert enhance(source, custom()).pages[0].treatment == PageTreatment.IMAGE
+
+
+def test_small_or_hidden_pictures_do_not_prevent_an_allowed_image(tmp_path):
+    """Kapalı katmandaki veya küçük ve çok ince bir görsel, izin verilen
+    sayfanın görüntüye çevrilmesine engel değildir."""
+    source = tmp_path / "in.pdf"
+
+    with pikepdf.new() as pdf:
+        _, image = _switched_off(pdf)
+        layered(
+            pdf,
+            "BT /F1 30 Tf 72 700 Td (dijital) Tj ET "
+            "q 400 0 0 500 100 100 cm /Image Do Q "
+            "q 50 0 0 50 500 700 cm /Logo Do Q",
+            Image=image,
+            Logo=raw_image(pdf, flat((0, 90, 0), 700, 700)),
+        )
+        pdf.save(source)
+
+    options = ScanEnhancementOptions(
+        profile=EnhancementProfile.CUSTOM,
+        adjustments=ImageAdjustments(),
+        allow_page_raster=True,
+    )
+
+    assert enhance(source, options).pages[0].treatment == PageTreatment.RASTER
+
+
+def test_page_with_enormous_content_is_left_alone(tmp_path):
+    """Küçük dosyadan açılan dev içerik belleği ve süreyi tüketmez."""
+    source = tmp_path / "in.pdf"
+
+    with pikepdf.new() as pdf:
+        form = pdf.make_indirect(
+            pdf.make_stream(
+                b" " * 5_000_000,
+                Type=Name.XObject,
+                Subtype=Name.Form,
+                BBox=[0, 0, 1, 1],
+            )
+        )
+        scan = scan_stream(pdf, text_page())
+        layered(pdf, FULL % "Scan" + "/Pad Do " * 30, Scan=scan, Pad=form)
+        add_page(pdf, scan)
+        pdf.save(source)
+
+    assert source.stat().st_size < 1_000_000
+    assert [page.skip_reason for page in enhance(source).pages] == [
+        SkipReason.UNREADABLE,
+        None,
+    ]
+
+
+def test_scan_cut_into_many_tiles_opens_one_document(tmp_path, monkeypatch):
+    """Parça sayısı arttıkça süre karesel büyümez."""
+    source = tmp_path / "in.pdf"
+    pixels = text_page()
+    side = 10
+    height, width = pixels.shape[0] // side, pixels.shape[1] // side
+    tiles, content = {}, ""
+
+    with pikepdf.new() as pdf:
+        for row in range(side):
+            for column in range(side):
+                name = f"T{row}_{column}"
+                tiles[name] = raw_image(
+                    pdf,
+                    pixels[row * height :, column * width :][
+                        :height, :width
+                    ].copy(),
+                )
+                content += (
+                    f"q {612 / side} 0 0 {792 / side} {column * 612 / side} "
+                    f"{(side - row - 1) * 792 / side} cm /{name} Do Q "
+                )
+
+        layered(pdf, content, **tiles)
+        pdf.save(source)
+
+    opened = []
+    original = page_canvas._opened
+    monkeypatch.setattr(
+        page_canvas,
+        "_opened",
+        lambda data: opened.append(data) or original(data),
+    )
+
+    result = enhance(source, custom())
+
+    assert result.pages[0].treatment == PageTreatment.COMPOSITE
+    assert len(opened) < 10
 
 
 # ----------------------------------------------------------------------

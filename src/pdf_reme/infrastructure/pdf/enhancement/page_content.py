@@ -22,6 +22,8 @@ _SHOW_TEXT = frozenset({"Tj", "TJ", "'", '"'})
 _FILL_PATH = frozenset({"f", "F", "f*"})
 _PAINT_PATH = _FILL_PATH | {"S", "s", "B", "B*", "b", "b*"}
 _PATH_POINTS = frozenset({"m", "l", "c", "v", "y"})
+# Çizgilerle kurulan dörtgen; son çizgi başa dönebilir.
+_FOUR_CORNERS = (["m", "l", "l", "l"], ["m", "l", "l", "l", "l"])
 _SET_CLIP = frozenset({"W", "W*"})
 _SET_FILL = frozenset({"g", "rg", "k", "cs", "sc", "scn"})
 _BEGIN_MARKED = frozenset({"BMC", "BDC"})
@@ -35,12 +37,18 @@ _BLACK_AND_WHITE = {
     (0, 0, 0, 1): 0,
     (0, 0, 0, 0): 1,
 }
+# Barkod çubuğu ve cetvel çizgisi gibi bundan ince (punto) dikdörtgenler
+# zemin değil, ayrıntıdır.
+_MIN_BOX_SIDE = 5
+_FILLED_TEXT = 0
 _INVISIBLE_TEXT = 3
 _MAX_FORM_DEPTH = 20
 # Birbirini çağırarak çoğalan formları ve aşırı kalabalık içeriği keser.
 _MAX_FORMS = 2_000
 _MAX_INSTRUCTIONS = 2_000_000
 _MAX_MARKS = 200_000
+# Açılmış içeriğin toplamı: küçük dosyadan yüzlerce MB içerik çıkabilir.
+_MAX_CONTENT_BYTES = 32 * 1024 * 1024
 _MASK_KEYS = ("/ImageMask", "/SMask", "/Mask", "/SMaskInData")
 _GRAY_SPACES = frozenset({"/DeviceGray", "/G", "/CalGray"})
 # Çizimi saydamlaştırmayan değerler.
@@ -72,6 +80,10 @@ class Mark:
     size: tuple[int, int] = (0, 0)
     # Yalnızca siyah veya beyaz boyar.
     is_bilevel: bool = False
+    # Desen veya renk geçişiyle boyanan maske.
+    is_patterned: bool = False
+    # Ayrıntısı olmayan, eksenlere paralel dolu dikdörtgen.
+    is_box: bool = False
     # Maskesiz görsel, alanının her pikselini boyar.
     is_opaque: bool = False
     # Opak görsel `bounds` alanının tamamını örter: saydamlık, düzensiz
@@ -114,6 +126,7 @@ class _State:
     # Dolgu siyahsa 0, beyazsa 1, başka renkse None.
     fill: int | None = 0
     is_fill_device: bool = True
+    is_fill_pattern: bool = False
     in_layer: bool = False
     is_hidden: bool = False
 
@@ -137,22 +150,39 @@ class _Path:
     """Kurulmakta olan yol."""
 
     points: list[float] = field(default_factory=list)
-    # Tek dikdörtgenden mi oluşuyor?
-    is_rectangle: bool = False
+    operations: list[str] = field(default_factory=list)
     is_clip: bool = False
 
     def add(self, operation: str, operands) -> None:
         values = [float(value) for value in operands]
 
         if operation == "re":
-            self.is_rectangle = not self.points
             x, y, width, height = values
             values = [x, y, x + width, y, x, y + height]
             values += [x + width, y + height]
-        else:
-            self.is_rectangle = False
 
         self.points += values
+        self.operations.append(operation)
+
+    @property
+    def is_rectangle(self) -> bool:
+        """Kenarları eksenlere paralel tek dikdörtgenden mi oluşuyor?"""
+        if self.operations == ["re"]:
+            return True
+
+        if self.operations not in _FOUR_CORNERS:
+            return False
+
+        corners = list(zip(self.points[::2], self.points[1::2]))
+        first, second, third, fourth = corners[:4]
+
+        return corners[4:] in ([], [first]) and any(
+            first[axis] == second[axis]
+            and second[1 - axis] == third[1 - axis]
+            and third[axis] == fourth[axis]
+            and fourth[1 - axis] == first[1 - axis]
+            for axis in (0, 1)
+        )
 
     def bounds(self, state: _State) -> Rect:
         if not self.points:
@@ -207,6 +237,7 @@ class _Writer:
         self._count = 0
         self._forms = 0
         self._instructions = 0
+        self._bytes = 0
         self._hidden_layers = _hidden_layers(pdf)
 
     def run_page(self, page: pikepdf.Page) -> RewrittenContent:
@@ -232,6 +263,11 @@ class _Writer:
         # qpdf bozuk içeriği hata vermeden kırpar; tek iz, ayrıştırma
         # sırasında oluşan uyarılardır.
         self._pdf.get_warnings()
+        self._bytes += _content_size(content)
+
+        if self._bytes > _MAX_CONTENT_BYTES:
+            raise ValueError("Sayfa içeriği çok büyük.")
+
         instructions = pikepdf.parse_content_stream(content)
 
         if self._pdf.get_warnings():
@@ -298,23 +334,27 @@ class _Writer:
                 self._write_text(instruction, state, written)
                 continue
             elif operation == "sh":
-                if not self._keep(self._shape(state, EVERYWHERE, False)):
+                if not self._keep(self._shape(state, EVERYWHERE)):
                     continue
             elif operation in _PAINT_PATH or operation == "n":
                 area, finished = path.bounds(state), path
                 path = _Path()
+                is_box = finished.is_rectangle and state.is_axis_aligned
+                is_fill = operation in _FILL_PATH
                 kept = operation == "n" or self._keep(
                     self._shape(
                         state,
                         area,
-                        operation in _FILL_PATH and state.is_pure_fill,
+                        is_bilevel=is_fill and state.is_pure_fill,
+                        is_box=is_fill
+                        and is_box
+                        and state.is_clip_exact
+                        and min(area.width, area.height) >= _MIN_BOX_SIDE,
                     )
                 )
 
                 if finished.is_clip:
-                    state.intersect_clip(
-                        area, finished.is_rectangle and state.is_axis_aligned
-                    )
+                    state.intersect_clip(area, is_box)
 
                 if not kept:
                     # Yol yine de bitmeli: ardından kırpma olabilir.
@@ -347,11 +387,11 @@ class _Writer:
 
         return Mark(self._count, kind, state.ctm, **details)
 
-    def _shape(self, state: _State, area: Rect, is_bilevel: bool) -> Mark:
+    def _shape(self, state: _State, area: Rect, **details) -> Mark:
         return self._mark(
             MarkKind.VECTOR,
             state,
-            is_bilevel=is_bilevel,
+            **details,
             is_hidden=state.is_hidden,
             bounds=area.intersect(state.clip),
         )
@@ -374,6 +414,7 @@ class _Writer:
                 if is_mask
                 else is_bilevel and not state.transparency
             ),
+            is_patterned=is_mask and state.is_fill_pattern,
             is_opaque=is_opaque,
             is_solid=is_opaque
             and state.is_axis_aligned
@@ -431,6 +472,10 @@ class _Writer:
                 MarkKind.TEXT,
                 state,
                 visible=visible,
+                is_bilevel=state.is_pure_fill
+                and state.text_mode == _FILLED_TEXT
+                and not state.is_type3,
+                is_hidden=state.is_hidden,
                 text=_shown_text(instruction.operands),
                 is_drawn_text=state.is_type3,
             )
@@ -536,6 +581,20 @@ class _Writer:
         return name
 
 
+def _content_size(content) -> int:
+    """Sayfanın veya formun açılmış içeriğinin bayt sayısı."""
+    if isinstance(content, pikepdf.Page):
+        content = content.obj.get("/Contents", pikepdf.Array())
+
+    streams = content if isinstance(content, pikepdf.Array) else [content]
+
+    return sum(
+        len(stream.read_bytes())
+        for stream in streams
+        if isinstance(stream, Stream)
+    )
+
+
 def unused_name(names, prefix: str) -> str:
     number = 0
 
@@ -616,6 +675,8 @@ def _transparency(current: frozenset[str], resources, name) -> frozenset[str]:
 
 
 def _set_fill(state: _State, operation: str, operands) -> None:
+    state.is_fill_pattern = bool(operands) and isinstance(operands[-1], Name)
+
     if operation == "cs":
         # Renk uzayı değişince renk siyahtan başlar.
         state.is_fill_device = str(operands[0]) in _DEVICE_SPACES

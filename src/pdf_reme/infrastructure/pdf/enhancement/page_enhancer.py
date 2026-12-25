@@ -31,8 +31,7 @@ from pdf_reme.infrastructure.pdf.enhancement.image_filters import (
 from pdf_reme.infrastructure.pdf.enhancement.page_canvas import (
     PageLayout,
     draw_canvas,
-    inspect_page,
-    largest_difference,
+    page_layouts,
     render_first_page,
     single_page,
 )
@@ -65,11 +64,10 @@ _CROP_MARGIN_POINTS = 14.2
 _MAX_CROP_RATIO = 0.97
 # İyileştirilen görüntünün, çıktı doğrulamasına yetecek küçük kopyası.
 THUMBNAIL_DPI = 12
-# Görüntü ile üstünde kalanların ayrılması, yaklaşık 72 DPI'da ve bu
-# kenarlı karelerin ortalama parlaklığıyla denetlenir.
+# Görüntü ile üstünde kalanların ayrılması yaklaşık 72 DPI'da denetlenir;
+# hiçbir piksel bundan çok değişemez.
 _LOOK_PIXELS = 1_500_000
-_LOOK_BLOCK = 8
-_MAX_LOOK_DIFFERENCE = 24
+_MAX_LOOK_DIFFERENCE = 8
 
 # Annotation'ın sayfa koordinatı taşıyan nokta listeleri.
 _POINT_KEYS = ("/QuadPoints", "/L", "/Vertices", "/CL")
@@ -115,13 +113,12 @@ def prepare_page(
     page: pikepdf.Page,
     allow_raster: bool,
 ) -> PreparedPage:
-    layout = inspect_page(pdf, page, allow_raster)
+    layout = next(
+        layout
+        for layout in page_layouts(pdf, page, allow_raster)
+        if not layout.needs_check or _keeps_look(pdf, page, layout)
+    )
     pixels = draw_canvas(pdf, page, layout)
-
-    if layout.has_overlay and not _keeps_look(pdf, page, layout):
-        # Metin ve çizimler görüntünün üstüne ayrılamıyor.
-        layout = inspect_page(pdf, page, allow_raster, allow_overlay=False)
-        pixels = draw_canvas(pdf, page, layout)
 
     return PreparedPage(
         layout, pixels, measure_scan(pixels, layout.dpi, layout.is_bilevel)
@@ -159,13 +156,7 @@ def _keeps_look(
         copy.obj["/Contents"] = single.make_stream(b"/Picture Do /Overlay Do")
         after = render_first_page(single, size)
 
-    difference = largest_difference(
-        cv2.cvtColor(before, cv2.COLOR_RGB2GRAY),
-        cv2.cvtColor(after, cv2.COLOR_RGB2GRAY),
-        _LOOK_BLOCK,
-    )
-
-    return difference <= _MAX_LOOK_DIFFERENCE
+    return int(cv2.absdiff(before, after).max()) <= _MAX_LOOK_DIFFERENCE
 
 
 def _as_form(
