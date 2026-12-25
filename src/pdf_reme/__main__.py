@@ -27,6 +27,10 @@ _WINDOWS_QT_PLATFORM = "windows:fontengine=gdi"
 # Plus Jakarta Sans'ın boşluğu gövde metninde 2 piksele yuvarlanır ve
 # kelimeler bitişik görünür.
 _EXTRA_WORD_SPACING = 1
+# Arayüz tek bir çizimde defalarca Python'a döner ve her seferinde arka plan
+# işinin sırasını bırakmasını bekler. Varsayılan 5 ms'lik bekleyişler birikip
+# görünür takılma olur.
+_THREAD_SWITCH_SECONDS = 0.001
 
 
 def get_app_icon() -> QIcon:
@@ -219,6 +223,8 @@ class Startup(QObject):
 
 
 def main() -> int:
+    sys.setswitchinterval(_THREAD_SWITCH_SECONDS)
+
     if sys.platform == "win32":
         os.environ.setdefault("QT_QPA_PLATFORM", _WINDOWS_QT_PLATFORM)
 

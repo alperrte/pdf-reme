@@ -87,3 +87,11 @@ def test_missing_page_returns_empty_image(qapp, source):
 
 def test_document_that_is_not_loaded_returns_empty_image(qapp):
     assert _in_thread(lambda: draw_page(QPdfDocument(), 0, _SIZE)).isNull()
+
+
+def test_engine_stays_loaded_after_the_last_document_closes(qapp, source):
+    """Motorun her belgeyle yeniden başlaması bellek kaybettirir."""
+    page_drawing._keep_engine_loaded.cache_clear()
+    _in_thread(lambda: _draw_all(source))
+
+    assert page_drawing._keep_engine_loaded.cache_info().currsize == 1

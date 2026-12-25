@@ -129,8 +129,11 @@ def measure(tool: str, source: Path, folder: Path) -> dict:
     seconds = time.perf_counter() - started
     work.wait()
 
+    import pdf_reme
+
     return {
         "tool": tool,
+        "source": str(Path(pdf_reme.__file__).parents[1]),
         "seconds": round(seconds, 1),
         "longest_stall_ms": round(max(delays)),
         "visible_stalls": sum(d > VISIBLE_STALL_MS for d in delays),
@@ -179,7 +182,13 @@ def main() -> None:
     arguments.folder.mkdir(parents=True, exist_ok=True)
 
     if arguments.one:
-        sys.path[:0] = [str(arguments.source), str(SCRIPTS_DIR)]
+        # SRC_DIR baştan listede olmazsa diğer betikler onu öne ekler ve
+        # karşılaştırılacak sürüm yerine bu kod ölçülür.
+        sys.path[:0] = [
+            str(arguments.source.resolve()),
+            str(SCRIPTS_DIR),
+            str(SRC_DIR),
+        ]
         print(
             json.dumps(
                 measure(

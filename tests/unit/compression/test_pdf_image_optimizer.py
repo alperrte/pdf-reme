@@ -331,3 +331,46 @@ def test_sizes_for_several_qualities_match_the_encoder(draw):
     assert encoded_sizes(image, qualities, 2) == tuple(
         len(encode_image(image, quality, 2)[1]) for quality in qualities
     )
+
+
+@pytest.mark.parametrize("mode", ["RGB", "L"])
+@pytest.mark.parametrize("sampling", [0, 1, 2])
+def test_large_jpeg_has_the_same_pixels_as_the_small_image_path(
+    monkeypatch, mode, sampling
+):
+    image = _photo(mode)
+    pillow = pdf_image_optimizer._jpeg(image, 72, sampling, flatness=1.0)
+    monkeypatch.setattr(pdf_image_optimizer, "_LARGE_IMAGE_PIXELS", 0)
+    opencv = pdf_image_optimizer._jpeg(image, 72, sampling, flatness=1.0)
+
+    with (
+        Image.open(BytesIO(pillow)) as expected,
+        Image.open(BytesIO(opencv)) as actual,
+    ):
+        assert actual.info["progressive"]
+        assert actual.mode == mode
+        # Tek kanalda alt örneklemenin etkisi yoktur.
+        assert mode == "L" or actual.layer == expected.layer
+        assert actual.tobytes() == expected.tobytes()
+
+
+@pytest.mark.parametrize("mode", ["RGB", "L", "CMYK"])
+def test_large_jpeg_2000_has_the_same_pixels_as_the_small_image_path(
+    monkeypatch, mode
+):
+    source = _source(_photo(mode), ImageEncoding.JPX, irreversible=True)
+    expected, _ = pdf_image_optimizer.decode_image(source, SIZE)
+    monkeypatch.setattr(pdf_image_optimizer, "_LARGE_IMAGE_PIXELS", 0)
+    actual, _ = pdf_image_optimizer.decode_image(source, SIZE)
+
+    assert (actual.mode, actual.size) == (mode, SIZE)
+    assert actual.tobytes() == expected.tobytes()
+
+
+def test_broken_large_jpeg_2000_is_an_error(monkeypatch):
+    monkeypatch.setattr(pdf_image_optimizer, "_LARGE_IMAGE_PIXELS", 0)
+    source = _source(_photo(), ImageEncoding.JPX)
+    broken = replace(source, data=source.data[: len(source.data) // 2])
+
+    with pytest.raises(OSError):
+        pdf_image_optimizer.decode_image(broken, SIZE)

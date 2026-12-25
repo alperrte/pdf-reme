@@ -1,5 +1,7 @@
 """Sayfaların QtPdf ile çizilmesi."""
 
+from functools import cache
+
 from PySide6.QtCore import QCoreApplication, QEventLoop, QSize, QThread
 from PySide6.QtGui import QImage
 from PySide6.QtPdf import (
@@ -20,6 +22,7 @@ def draw_page(
     `QPdfDocument.render` bitene kadar bütün Python kodunu, dolayısıyla
     arayüzü de durdurur. Arka plandaki işler sayfayı bu yüzden Qt'nin
     kendi iş parçacığında çizdirir."""
+    _keep_engine_loaded()
     options = QPdfDocumentRenderOptions()
 
     if annotations:
@@ -38,6 +41,14 @@ def draw_page(
         return document.render(index, size, options)
 
     return _draw_in_background(document, index, size, options)
+
+
+@cache
+def _keep_engine_loaded() -> QPdfDocument:
+    """Qt, son belge silinince PDF motorunu kapatır, sonrakinde yeniden
+    başlatır ve her seferinde biraz bellek kaybeder. Boş bir belge motoru
+    açık tutar."""
+    return QPdfDocument()
 
 
 def _draw_in_background(

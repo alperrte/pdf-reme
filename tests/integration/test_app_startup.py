@@ -116,6 +116,9 @@ def check(window):
     assert not startup._splash.isVisible()
     assert (home / "Documents/PDF-REME").is_dir()
 
+    # Arka plan işleri arayüzü varsayılandan (5 ms) kısa bekletir.
+    assert sys.getswitchinterval() < 0.005
+
     # Açılışta yalnızca görünen sayfa kurulur.
     assert list(window._pages) == ["dashboard"]
 

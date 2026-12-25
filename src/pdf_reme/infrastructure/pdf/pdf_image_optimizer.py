@@ -5,6 +5,7 @@ JPEG'i okurken ve yazarken ters çevirdiği için yalnızca orada düzeltilir.
 """
 
 from io import BytesIO
+from threading import Lock
 
 from PIL import (
     Image,
@@ -36,6 +37,14 @@ MAX_DECODED_PIXELS = 100_000_000
 _RELAXED_TARGET = 0.85
 _JPEG_SCALES = (8, 4, 2, 1)
 _MAX_JPX_REDUCTION = 5
+# Pillow JPEG yazarken ve JPEG 2000 açarken bütün iş parçacıklarını durdurur;
+# büyük görselde arayüz takılır. Aynı pikselleri veren `large_image_codec`
+# durdurmaz ama belleğe ~30 MB ekler; yalnızca bu boyuttan sonra yüklenir.
+_LARGE_IMAGE_PIXELS = 4_000_000
+_LARGE_IMAGE_MODES = ("L", "RGB")
+# Pillow'da kalan işler sırayla yapılır: art arda gelirlerse arayüze
+# hiç sıra kalmaz. Zaten birbirlerini beklediklerinden süre uzamaz.
+_GIL_BOUND = Lock()
 _JPX_CODESTREAM_START = b"\xff\x4f\xff\x51"
 _JPX_TILE_PART = b"\xff\x90"
 _JPX_TILE_PART_HEADER_BYTES = 12
@@ -230,15 +239,33 @@ def _open_jpx(
             break
 
         image = Jpeg2KImagePlugin.Jpeg2KImageFile(BytesIO(data))
+
+        if reduction == 0 and _is_large(image):
+            from pdf_reme.infrastructure.pdf import large_image_codec
+
+            decoded = large_image_codec.decode_jpx(data, image)
+
+            if decoded is not None:
+                return decoded
+
         image.reduce = reduction
 
         try:
-            image.load()
+            with _GIL_BOUND:
+                image.load()
+
             return image
         except OSError:
             continue
 
     raise OSError("JPEG 2000 görseli açılamadı.")
+
+
+def _is_large(image: Image.Image) -> bool:
+    return (
+        image.mode in _LARGE_IMAGE_MODES
+        and image.width * image.height >= _LARGE_IMAGE_PIXELS
+    )
 
 
 def _without_tile_part_counts(data: bytes) -> bytes:
@@ -319,15 +346,21 @@ def _jpeg(
     elif flatness <= _DRAWING_FLATNESS:
         sampling = _HALF_CHROMA
 
+    if _is_large(image):
+        from pdf_reme.infrastructure.pdf import large_image_codec
+
+        return large_image_codec.encode_jpeg(image, quality, sampling)
+
     output = BytesIO()
-    image.save(
-        output,
-        "JPEG",
-        quality=quality,
-        subsampling=sampling,
-        optimize=True,
-        progressive=True,
-    )
+    with _GIL_BOUND:
+        image.save(
+            output,
+            "JPEG",
+            quality=quality,
+            subsampling=sampling,
+            optimize=True,
+            progressive=True,
+        )
 
     return output.getvalue()
 
