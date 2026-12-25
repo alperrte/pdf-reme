@@ -96,6 +96,19 @@ class PdfAnalysisResult:
         )
 
     @property
+    def stencil_masks(self) -> tuple[PdfImageAnalysis, ...]:
+        """Tek renkle boyanan `ImageMask` görselleri; hiç değiştirilmez."""
+        return tuple(image for image in self.images if image.is_image_mask)
+
+    @property
+    def stencil_mask_count(self) -> int:
+        return len(self.stencil_masks)
+
+    @property
+    def stencil_mask_bytes(self) -> int:
+        return sum(mask.stream_size_bytes for mask in self.stencil_masks)
+
+    @property
     def contains_text(self) -> bool:
         return self.text_page_count > 0
 

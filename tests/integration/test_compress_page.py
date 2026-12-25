@@ -348,7 +348,19 @@ assert page._compress_button.isEnabled()
 gate.set()
 wait_analysis(page)
 assert headline().startswith("Tahmini ") and "küçülme" in headline()
-assert "1 sayfa  •  1 görsel" in page._estimate_info.text()
+assert page._estimate_info.text().endswith("1 sayfa  •  1 görsel")
+
+# --- değiştirilmeyecek maskeler ayrıca sayılır ---
+analysis = page._analysis
+image = analysis.images[0]
+mask = replace(image, is_image_mask=True, stream_size_bytes=2048)
+page._analysis = replace(analysis, images=(image, mask, mask))
+page._update_estimate()
+assert page._estimate_info.text().endswith(
+    "3 görsel (2 maske, 4 KB: değiştirilmez)"
+)
+page._analysis = analysis
+page._update_estimate()
 assert shown(page, page._estimate_note) == translation(
     "compress.estimate.disclaimer"
 )

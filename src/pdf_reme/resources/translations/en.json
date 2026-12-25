@@ -422,6 +422,7 @@
     "compress.estimate.analyzing": "Analyzing…",
     "compress.estimate.failed": "Couldn't calculate an estimate.",
     "compress.estimate.info": "{size}  •  Pages: {pages}  •  Images: {images}",
+    "compress.estimate.masks": " ({count} masks, {size}: kept as is)",
     "compress.estimate.invalid": "Enter valid settings to see an estimate.",
     "compress.estimate.no_gain": "No meaningful size reduction is expected with these settings.",
     "compress.estimate.range": "Estimated {size} ({percent} smaller)",

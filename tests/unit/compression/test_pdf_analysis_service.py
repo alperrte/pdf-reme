@@ -1,4 +1,6 @@
 import logging
+import random
+import zlib
 from io import BytesIO
 
 import pikepdf
@@ -30,6 +32,9 @@ from pdf_reme.application.pdf_analysis import (
 )
 from pdf_reme.infrastructure.pdf.pdf_analysis_service import (
     PdfAnalysisService,
+)
+from pdf_reme.infrastructure.pdf.pdf_structure_compression_engine import (
+    PdfStructureCompressionEngine,
 )
 
 
@@ -863,3 +868,65 @@ def test_analyzer_measures_unreferenced_streams(tmp_path):
 
     assert result.unreferenced_bytes == 500
     assert result.compressible_bytes == 0
+
+
+def _stencil(pdf, seed, compressed=True):
+    bits = random.Random(seed).randbytes(100 * 25)
+    mask = pdf.make_stream(
+        zlib.compress(bits, 1) if compressed else bits,
+        Type=Name.XObject,
+        Subtype=Name.Image,
+        Width=200,
+        Height=100,
+        BitsPerComponent=1,
+        ImageMask=True,
+    )
+
+    if compressed:
+        mask.Filter = Name.FlateDecode
+
+    return mask
+
+
+@pytest.mark.parametrize("has_image", [False, True])
+def test_stencil_masks_are_counted_and_never_changed(tmp_path, has_image):
+    """`get_images()` maskeleri listelemez; analiz yine de saymalıdır."""
+    source = tmp_path / "source.pdf"
+
+    with Pdf.new() as pdf:
+        shared = _stencil(pdf, 1)
+        other = _stencil(pdf, 2, compressed=False)
+        images = {"Image": _image(pdf)} if has_image else {}
+        _page(
+            pdf,
+            b"0 g q 90 0 0 90 0 0 cm /Shared Do /Other Do Q"
+            + (b" q 9 0 0 9 0 0 cm /Image Do Q" if has_image else b""),
+            XObject=Dictionary(Shared=shared, Other=other, **images),
+        )
+        _page(pdf, b"/Shared Do", XObject=Dictionary(Shared=shared))
+        pdf.save(source, compress_streams=False)
+        size = sum(len(mask.read_raw_bytes()) for mask in (shared, other))
+
+    analysis = PdfAnalysisService().analyze(source)
+
+    assert analysis.stencil_mask_count == 2
+    assert analysis.stencil_mask_bytes == size
+    assert analysis.image_count == 2 + has_image
+
+    plan = AdaptiveCompressionPlanner().create_plan(
+        analysis, get_preset_options(CompressionProfile.STRONG)
+    )
+    output = tmp_path / "output.pdf"
+    result = PdfStructureCompressionEngine().apply(source, output, plan)
+
+    assert result.changed_image_count == has_image
+
+    with Pdf.open(source) as before, Pdf.open(output) as after:
+        for name in ("/Shared", "/Other"):
+            old, new = (
+                file.pages[0].Resources.XObject[name]
+                for file in (before, after)
+            )
+            assert new.ImageMask
+            assert (new.Width, new.Height) == (old.Width, old.Height)
+            assert new.read_bytes() == old.read_bytes()

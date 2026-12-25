@@ -422,6 +422,7 @@
     "compress.estimate.analyzing": "Analiz ediliyor…",
     "compress.estimate.failed": "Tahmin hesaplanamadı.",
     "compress.estimate.info": "{size}  •  {pages} sayfa  •  {images} görsel",
+    "compress.estimate.masks": " ({count} maske, {size}: değiştirilmez)",
     "compress.estimate.invalid": "Tahmin için geçerli ayar girin.",
     "compress.estimate.no_gain": "Bu ayarlarla anlamlı bir küçülme beklenmiyor.",
     "compress.estimate.range": "Tahmini {size} ({percent} küçülme)",

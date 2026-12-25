@@ -572,6 +572,14 @@ class CompressPage(PdfToolPage):
                 pages=self._analysis.page_count,
                 images=self._analysis.image_count,
             )
+            masks = self._analysis.stencil_mask_count
+
+            if masks:
+                info += tr("compress.estimate.masks").format(
+                    count=masks,
+                    size=self._format_size(self._analysis.stencil_mask_bytes),
+                )
+
             options = self._options()
 
             if options is None:
