@@ -1,6 +1,9 @@
 """Numaranın sayfaya seçilebilir metin olarak yazılması."""
 
-from dataclasses import dataclass
+from codecs import BOM_UTF16_BE
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass, replace
+from itertools import groupby
 
 import pikepdf
 from pikepdf import Array, Dictionary, Name, Operator, Stream
@@ -9,18 +12,31 @@ from pdf_reme.application.bates.layout import Placement, place_text
 from pdf_reme.application.bates.options import (
     MAX_OPACITY,
     BatesFormat,
+    BatesPosition,
     BatesStyle,
     Color,
 )
-from pdf_reme.infrastructure.pdf.bates.font import load_font
+from pdf_reme.application.bates.overlap import choose_position
+from pdf_reme.infrastructure.pdf.bates.font import (
+    FontFile,
+    Glyph,
+    ShapedText,
+    glyph_texts,
+    load_fonts,
+)
+from pdf_reme.infrastructure.pdf.bates.page_ink import PageInk
 from pdf_reme.infrastructure.pdf.enhancement.page_geometry import (
     PageFrame,
-    matrix,
     operands,
     scaling,
 )
 
 _DIGITS = "0123456789"
+# Kalını olmayan yazı tipinde harflerin çevresine çekilen çizgi; yazı
+# boyutuna oranı.
+_BOLD_STROKE = 0.03
+# Bu kadar kayma (yazı boyutuna oranı) gözle görülmez.
+_SAME_PLACE = 0.002
 _FONT_NAME = "/BatesFont"
 _STATE_NAME = "/BatesState"
 _SAVE, _RESTORE = Operator("q"), Operator("Q")
@@ -43,6 +59,9 @@ class StampedPage:
     top: float
     # Bir birimin punto karşılığı.
     user_unit: float
+    position: BatesPosition
+    # `ink` verildiyse: seçilen yer dolu mu?
+    overlaps: bool
 
 
 class PageStamper:
@@ -57,10 +76,15 @@ class PageStamper:
     ) -> None:
         self._pdf = pdf
         self._style = style
-        self._font = load_font(style.font, style.bold)
-        self._embedded = self._font.embed(
-            pdf, f"{text_format.prefix}{text_format.suffix}{_DIGITS}"
-        )
+        self._fonts = load_fonts(style.font, style.bold)
+        # Rakamlar komşu harflerin biçimini değiştirmez: hepsini içeren
+        # bu metin, numaralarda kullanılacak bütün harfleri verir.
+        sample = f"{text_format.prefix}{_DIGITS}{text_format.suffix}"
+        self._texts = glyph_texts(self._fonts.shape(sample))
+        self._embedded = {
+            font: font.embed(pdf, characters)
+            for font, characters in self._texts.items()
+        }
         self._state = (
             None
             if style.opacity == MAX_OPACITY
@@ -68,27 +92,47 @@ class PageStamper:
                 Dictionary(
                     Type=Name.ExtGState,
                     ca=style.opacity / MAX_OPACITY,
+                    CA=style.opacity / MAX_OPACITY,
                 )
             )
         )
         self._resources: dict[
-            tuple[int, int], tuple[pikepdf.Object, str, str]
+            tuple[int, int],
+            tuple[pikepdf.Object, dict[FontFile, str], str],
         ] = {}
         self._prefixes: dict[bytes, pikepdf.Object] = {}
 
-    def stamp(self, page: pikepdf.Page, text: str) -> StampedPage:
+    def stamp(
+        self,
+        page: pikepdf.Page,
+        text: str,
+        ink: PageInk | None = None,
+    ) -> StampedPage:
+        """`ink`: sayfanın doluluğu; biliniyorsa çakışmaya bakılır."""
         frame = PageFrame.of(page)
         unit = frame.user_unit
+        shaped = self._fonts.shape(text)
+        style, overlaps = self._style, False
+
+        if ink is not None:
+            free = ink.free_positions(shaped.metrics, style)
+
+            if style.avoid_overlap:
+                style = replace(
+                    style, position=choose_position(style.position, free)
+                )
+
+            overlaps = style.position not in free
         placement = place_text(
             frame.width * unit,
             frame.height * unit,
-            self._font.measure(text),
-            self._style,
+            shaped.metrics,
+            style,
         )
-        resources, font_name, state_name = self._extended_resources(page)
+        resources, font_names, state_name = self._extended_resources(page)
         content, before, closing = _isolation(page)
         after = closing + self._drawing(
-            text, placement, frame, font_name, state_name
+            text, shaped, placement, frame, font_names, state_name
         )
         streams = _content_streams(page)
 
@@ -114,6 +158,8 @@ class PageStamper:
             (placement.left + placement.width) / unit,
             (placement.bottom + placement.height) / unit,
             unit,
+            style.position,
+            overlaps,
         )
 
     def _shared_prefix(self, content: bytes) -> pikepdf.Object:
@@ -125,7 +171,7 @@ class PageStamper:
     def _extended_resources(
         self,
         page: pikepdf.Page,
-    ) -> tuple[pikepdf.Object, str, str]:
+    ) -> tuple[pikepdf.Object, dict[FontFile, str], str]:
         """Sözlük başka sayfalarla paylaşılıyor olabilir; kopyası
         değiştirilir."""
         original = page.resources
@@ -135,7 +181,10 @@ class PageStamper:
             return self._resources[key]
 
         copied = Dictionary(original)
-        font_name = _add_resource(copied, "/Font", _FONT_NAME, self._embedded)
+        font_names = {
+            font: _add_resource(copied, "/Font", _FONT_NAME, embedded)
+            for font, embedded in self._embedded.items()
+        }
         state_name = ""
 
         if self._state is not None:
@@ -143,7 +192,7 @@ class PageStamper:
                 copied, "/ExtGState", _STATE_NAME, self._state
             )
 
-        extended = self._pdf.make_indirect(copied), font_name, state_name
+        extended = self._pdf.make_indirect(copied), font_names, state_name
 
         if key is not None:
             self._resources[key] = extended
@@ -153,9 +202,10 @@ class PageStamper:
     def _drawing(
         self,
         text: str,
+        shaped: ShapedText,
         placement: Placement,
         frame: PageFrame,
-        font_name: str,
+        font_names: dict[FontFile, str],
         state_name: str,
     ) -> bytes:
         style = self._style
@@ -183,21 +233,122 @@ class PageStamper:
                 + " re f"
             )
 
-        origin = operands(
-            matrix((1, 0, 0, 1, placement.text_left, placement.baseline))
-        )
-        parts += [
-            "BT",
-            f"{font_name} {_numbers(placement.font_size)} Tf",
-            f"{_color(style.color)} rg",
-            f"{_numbers(*origin)} Tm",
-            f"<{self._font.encode(text).hex().upper()}> Tj",
-            "ET",
-            "Q",
-            "EMC",
-        ]
+        lines = ["BT", *self._glyphs(shaped, placement, font_names), "ET"]
+
+        if not shaped.has_right_to_left and not self._is_plain(shaped.glyphs):
+            # Harfler metindeki sırayla veya bire bir çizilmez; kopyalanan
+            # ve aranan metin doğru kalsın.
+            lines = [_actual_text(text), *lines, "EMC"]
+
+        parts += [*lines, "Q", "EMC"]
 
         return ("\n".join(parts) + "\n").encode("ascii")
+
+    def _glyphs(
+        self,
+        shaped: ShapedText,
+        placement: Placement,
+        font_names: dict[FontFile, str],
+    ) -> Iterator[str]:
+        """Kendi genişliği kadar ilerleyen harfler tek seferde yazılır."""
+        size = placement.font_size
+        is_first, is_outlined = True, False
+
+        for font, glyphs in groupby(shaped.glyphs, lambda glyph: glyph.font):
+            yield f"{font_names[font]} {_numbers(size)} Tf"
+
+            if is_first:
+                yield f"{_color(self._style.color)} rg"
+                is_first = False
+
+            if is_outlined == font.has_bold:
+                is_outlined = not font.has_bold
+
+                if is_outlined:
+                    yield f"{_color(self._style.color)} RG"
+                    yield f"{_numbers(size * _BOLD_STROKE)} w 2 Tr"
+                else:
+                    yield "0 Tr"
+
+            # Sağdan sola yazının sırasını okuyucular kendileri çözer;
+            # yalnızca birlikte çizilen karakterler işaretlenir.
+            for is_plain, run in (
+                self._readable(glyphs)
+                if shaped.has_right_to_left
+                else [(True, glyphs)]
+            ):
+                if not is_plain:
+                    yield _actual_text(run[0].text)
+
+                for part in _continuous(run):
+                    origin = (
+                        placement.text_left + part[0].x * size,
+                        placement.baseline + part[0].y * size,
+                    )
+                    codes = "".join(f"{glyph.index:04X}" for glyph in part)
+                    yield f"{_numbers(1, 0, 0, 1, *origin)} Tm"
+                    yield f"<{codes}> Tj"
+
+                if not is_plain:
+                    yield "EMC"
+
+    def _is_plain(self, glyphs: Iterable[Glyph]) -> bool:
+        return all(is_plain for is_plain, _ in self._readable(glyphs))
+
+    def _readable(
+        self,
+        glyphs: Iterable[Glyph],
+    ) -> Iterator[tuple[bool, list[Glyph]]]:
+        """(fonttaki karşılığıyla okunur, harfler): birkaç harfin birlikte
+        çizdiği karakterler ayrı verilir."""
+        plain: list[Glyph] = []
+
+        for _, group in groupby(glyphs, lambda glyph: glyph.start):
+            cluster = list(group)
+            first = cluster[0]
+
+            if (
+                len(cluster) == 1
+                and self._texts[first.font][first.index] == first.text
+            ):
+                plain.append(first)
+                continue
+
+            if plain:
+                yield True, plain
+                plain = []
+
+            yield False, cluster
+
+        if plain:
+            yield True, plain
+
+
+def _actual_text(text: str) -> str:
+    encoded = BOM_UTF16_BE + text.encode("utf-16-be")
+
+    return f"/Span <</ActualText <{encoded.hex().upper()}>>> BDC"
+
+
+def _continuous(glyphs: Iterable[Glyph]) -> Iterator[list[Glyph]]:
+    run: list[Glyph] = []
+
+    for glyph in glyphs:
+        if run:
+            last = run[-1]
+            expected = last.x + last.font.advance(last.index)
+
+            if (
+                abs(glyph.x - expected) > _SAME_PLACE
+                or abs(glyph.y - last.y) > _SAME_PLACE
+            ):
+                yield run
+                run = []
+
+        run.append(glyph)
+
+    if run:
+        yield run
 
 
 def _isolation(

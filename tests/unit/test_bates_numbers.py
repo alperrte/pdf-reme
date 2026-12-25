@@ -38,7 +38,17 @@ def test_format_text(number_format, number, expected):
 
 
 @pytest.mark.parametrize(
-    "affix", ["A\nB", "\u200b", "\u202e", "שלום", "x" * (MAX_AFFIX_LENGTH + 1)]
+    "affix",
+    [
+        "A\nB",
+        "\u200b",
+        # Yazının yönünü değiştiren denetim karakterleri.
+        "\u202e",
+        "\u2067",
+        # Yalnız başına birleştirme denetimi.
+        "A\u200d",
+        "x" * (MAX_AFFIX_LENGTH + 1),
+    ],
 )
 def test_unprintable_affix_is_rejected(affix):
     with pytest.raises(ValueError):

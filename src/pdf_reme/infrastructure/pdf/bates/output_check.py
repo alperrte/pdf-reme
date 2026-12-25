@@ -10,6 +10,7 @@ import pikepdf
 from PySide6.QtCore import QPointF, QRectF
 from PySide6.QtPdf import QPdfDocument
 
+from pdf_reme.application.bates.bidi import embedding_levels
 from pdf_reme.application.bates.errors import (
     BatesError,
     BatesErrorReason,
@@ -119,6 +120,12 @@ def _shows(
     text = page_text.text()
     # Satır sonundaki tireyi ve boşluk türünü okuyucu değiştirebilir.
     words = re.sub(r"^\W+|\W+$", "", stamp.text).split()
+
+    if any(level % 2 for level in embedding_levels(stamp.text)):
+        # Okuyucu sağdan sola yazıda işaretlerin sırasını değiştirebilir;
+        # sayının yerinde olması yeterlidir.
+        words = [max(re.findall("[0-9]+", stamp.text), key=len)]
+
     expected = re.compile(r"\s+".join(map(_word_pattern, words)))
     tolerance = max(_TOLERANCE / stamp.user_unit, _ROUNDING)
     height = document.pagePointSize(index).height()

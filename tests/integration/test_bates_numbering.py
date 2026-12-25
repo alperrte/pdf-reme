@@ -102,7 +102,7 @@ def _pixels(path, page, request=None):
     try:
         image = preview.render(
             page, request or BatesPreviewRequest(None, BatesFormat(), BatesStyle())
-        )
+        ).image
     finally:
         preview.close()
 
@@ -354,7 +354,7 @@ def test_unsupported_character_and_existing_target(tmp_path):
     source, output = _save(tmp_path / "s.pdf", [{}]), tmp_path / "o.pdf"
 
     with pytest.raises(BatesError) as error:
-        _number(source, output, BatesOptions(BatesFormat("漢-")))
+        _number(source, output, BatesOptions(BatesFormat("😀-")))
 
     assert error.value.reason == BatesErrorReason.UNSUPPORTED_CHARACTER
     assert not output.exists()

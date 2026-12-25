@@ -26,7 +26,12 @@ from pdf_reme.application.bates.errors import (
     BatesErrorReason,
 )
 from pdf_reme.application.bates.options import BatesOptions, BatesStyle
-from pdf_reme.application.bates.preview import BatesPreviewRequest
+from pdf_reme.application.bates.overlap import OverlapReport
+from pdf_reme.application.bates.plan import DocumentNumbers
+from pdf_reme.application.bates.preview import (
+    BatesPreviewRequest,
+    BatesPreviewResult,
+)
 from pdf_reme.application.bates.progress import BatesStage
 from pdf_reme.application.compression.cancellation import (
     CancellationToken,
@@ -57,7 +62,6 @@ from pdf_reme.application.enhancement.progress import (
 )
 from pdf_reme.application.enhancement.result import (
     PagePreview,
-    PreviewImage,
 )
 from pdf_reme.application.pdf_analysis import PdfAnalysisResult
 from pdf_reme.application.services.import_document_service import (
@@ -1668,9 +1672,9 @@ def _bates_stage_text(stage: BatesStage, index: int, count: int) -> str:
 
 def unsupported_bates_characters(text: str, style: BatesStyle) -> str:
     """`text` içinde seçili yazı tipinin yazamadığı karakterler."""
-    from pdf_reme.infrastructure.pdf.bates.font import load_font
+    from pdf_reme.infrastructure.pdf.bates.font import load_fonts
 
-    return load_font(style.font, style.bold).missing_characters(text)
+    return load_fonts(style.font, style.bold).missing_characters(text)
 
 
 class BatesPreview:
@@ -1696,7 +1700,7 @@ class BatesPreview:
         page_number: int,
         request: BatesPreviewRequest,
         cancellation: CancellationToken | None = None,
-    ) -> PreviewImage:
+    ) -> BatesPreviewResult:
         try:
             return self._session.render(page_number, request, cancellation)
         except PDF_OBJECT_ERRORS as error:
@@ -1706,6 +1710,29 @@ class BatesPreview:
 
     def close(self) -> None:
         self._session.close()
+
+
+class BatesOverlapScan:
+    """Numaraların sayfa içeriğiyle çakışması. Okunan sayfalar sonraki
+    denetim için saklanır; aynı anda tek denetim yapılır."""
+
+    def __init__(self) -> None:
+        self._scan = None
+
+    def scan(
+        self,
+        documents: Sequence[tuple[str, DocumentNumbers]],
+        options: BatesOptions,
+        cancellation: CancellationToken,
+    ) -> OverlapReport:
+        from pdf_reme.infrastructure.pdf.bates.overlap_scan import (
+            PdfOverlapScan,
+        )
+
+        if self._scan is None:
+            self._scan = PdfOverlapScan()
+
+        return self._scan.scan(documents, options, cancellation)
 
 
 def _bates_failure(error: Exception) -> OperationError:

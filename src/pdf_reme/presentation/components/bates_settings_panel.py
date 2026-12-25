@@ -39,6 +39,7 @@ from pdf_reme.application.bates.options import (
     PageScope,
     is_valid_affix,
 )
+from pdf_reme.application.bates.overlap import OverlapReport
 from pdf_reme.presentation import backend_gateway
 from pdf_reme.presentation.backend_gateway import OperationError
 from pdf_reme.presentation.components.settings_widgets import (
@@ -94,6 +95,8 @@ class BatesSettingsPanel(QWidget):
         self._defaults = BatesOptions()
         self._page_total = 0
         self._multiple = False
+        self._overlap: OverlapReport | None = None
+        self._is_checking_overlap = False
         # Toplu değer yüklenirken sinyaller birleştirilir.
         self._loading = False
 
@@ -161,7 +164,19 @@ class BatesSettingsPanel(QWidget):
         )
         self.size_row = SliderRow(MIN_FONT_SIZE, MAX_FONT_SIZE)
 
+        self.overlap_hint = hint_label()
+        self.overlap_warning = hint_label("opWarning")
+        self.suggestion_button = QPushButton()
+        self.suggestion_button.setObjectName("opSecondaryButton")
+        self.suggestion_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.suggestion_button.clicked.connect(self._use_suggestion)
+        self.avoid_check = OptionCheckBox()
+
         layout.addWidget(position_field)
+        layout.addWidget(self.overlap_hint)
+        layout.addWidget(self.overlap_warning)
+        layout.addWidget(self.suggestion_button)
+        layout.addWidget(self.avoid_check)
         layout.addWidget(self.size_row)
 
         return card
@@ -220,6 +235,7 @@ class BatesSettingsPanel(QWidget):
         self.color_choice = ColorChoice(_TEXT_COLORS)
         color_field, self.color_caption = self._make_field(self.color_choice)
 
+        self.scale_check = OptionCheckBox()
         self.margin_x_row = SliderRow(0, MAX_MARGIN_MM)
         self.margin_y_row = SliderRow(0, MAX_MARGIN_MM)
         self.background_check = OptionCheckBox()
@@ -231,6 +247,7 @@ class BatesSettingsPanel(QWidget):
             font_field,
             self.bold_check,
             color_field,
+            self.scale_check,
             self.margin_x_row,
             self.margin_y_row,
             self.background_check,
@@ -314,6 +331,8 @@ class BatesSettingsPanel(QWidget):
             self.background_check,
             self.count_skipped_check,
             self.restart_check,
+            self.scale_check,
+            self.avoid_check,
         )
 
     # ------------------------------------------------------------------
@@ -339,6 +358,8 @@ class BatesSettingsPanel(QWidget):
                 else None
             ),
             opacity=self.opacity_row.value(),
+            scale_with_page=self.scale_check.isChecked(),
+            avoid_overlap=self.avoid_check.isChecked(),
         )
 
     def options(self) -> BatesOptions | None:
@@ -465,6 +486,81 @@ class BatesSettingsPanel(QWidget):
         self._sync()
         self.changed.emit()
 
+    def set_overlap(
+        self,
+        report: OverlapReport | None,
+        *,
+        checking: bool,
+    ) -> None:
+        """`report` yoksa ve denetim sürmüyorsa durum gösterilmez."""
+        self._overlap = report
+        self._is_checking_overlap = checking
+        self._show_overlap()
+
+    def _show_overlap(self) -> None:
+        tr = self._language_manager.tr
+        report = self._overlap
+        hint = warning = suggestion = ""
+
+        if self._is_checking_overlap:
+            hint = tr("bates.overlap.checking")
+        elif report is not None:
+            hint, warning = self._overlap_texts(report)
+
+            if report.suggestion and not self.avoid_check.isChecked():
+                suggestion = tr("bates.overlap.suggestion").format(
+                    position=tr(f"bates.position.{report.suggestion.value}"),
+                    count=report.suggestion_overlapping,
+                )
+
+        for widget, text in (
+            (self.overlap_hint, hint),
+            (self.overlap_warning, warning),
+            (self.suggestion_button, suggestion),
+        ):
+            widget.setText(text)
+            widget.setVisible(bool(text))
+
+    def _overlap_texts(self, report: OverlapReport) -> tuple[str, str]:
+        """(bilgi, uyarı)"""
+        tr = self._language_manager.tr
+        hints, warnings = [], []
+        remaining = report.overlapping
+
+        if self.avoid_check.isChecked():
+            remaining -= report.movable
+
+            if report.movable:
+                hints.append(
+                    tr("bates.overlap.moved").format(count=report.movable)
+                )
+
+            if remaining:
+                warnings.append(
+                    tr("bates.overlap.no_space").format(count=remaining)
+                )
+        elif remaining:
+            warnings.append(
+                tr("bates.overlap.found").format(
+                    count=remaining, total=report.page_count
+                )
+            )
+
+        if report.unread:
+            warnings.append(
+                tr("bates.overlap.unread").format(count=report.unread)
+            )
+
+        if not hints and not warnings:
+            hints.append(tr("bates.overlap.none"))
+
+        return " ".join(hints), " ".join(warnings)
+
+    def _use_suggestion(self) -> None:
+        if self._overlap is not None and self._overlap.suggestion:
+            self.position_grid.set_value(self._overlap.suggestion.value)
+            self._on_changed()
+
     def _on_advanced_toggled(self, shown: bool) -> None:
         self.advanced_box.setVisible(shown)
         self._apply_toggle_icon()
@@ -553,6 +649,8 @@ class BatesSettingsPanel(QWidget):
             (self.background_check, "background"),
             (self.count_skipped_check, "count_skipped"),
             (self.restart_check, "restart"),
+            (self.scale_check, "scale_with_page"),
+            (self.avoid_check, "avoid_overlap"),
         ):
             label.setText(tr(f"bates.{key}"))
 
@@ -594,6 +692,7 @@ class BatesSettingsPanel(QWidget):
             )
 
         self._sync()
+        self._show_overlap()
 
     def _apply_toggle_icon(self) -> None:
         self.advanced_toggle.setIcon(
