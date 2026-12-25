@@ -41,8 +41,9 @@ _ROUNDING = 1.0
 _MAX_INSET_RATIO = 0.1
 # Numara en son yazılır; sayfanın sonundaki eşleşmeler yeterlidir.
 _MAX_MATCHES = 50
-# İlerlemede sayfa karşılaştırmasının payı; kalanı sözdizimi denetimidir.
-_PAGES_SHARE = 0.5
+# İlerlemede sayfa karşılaştırmasının payı. Kalanı sözdizimi denetimidir;
+# görselleri çözdüğü için taramalarda sürenin çoğunu alır.
+_PAGES_SHARE = 0.2
 
 
 def check_output(

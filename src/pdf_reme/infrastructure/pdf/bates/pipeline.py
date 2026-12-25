@@ -30,8 +30,8 @@ from pdf_reme.infrastructure.pdf.pdf_source import (
 )
 
 # İlerlemede aşamaların bittiği noktalar.
-_PAGES_END = 0.3
-_SAVING_END = 0.45
+_PAGES_END = 0.1
+_SAVING_END = 0.15
 
 
 class PdfBatesPipeline:
