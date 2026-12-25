@@ -8,7 +8,6 @@ from PySide6.QtWidgets import (
     QApplication,
     QFrame,
     QHBoxLayout,
-    QLabel,
     QMainWindow,
     QSizePolicy,
     QStackedWidget,
@@ -42,23 +41,24 @@ from pdf_reme.presentation.widgets.theme_transition import (
     ThemeTransitionOverlay,
 )
 
-# Sidebar'daki, henüz gerçek arayüzü olmayan V1 nav öğeleri için
-# placeholder sayfalar. Başlık metni sidebar.nav.<key> çeviri
-# anahtarıyla paylaşılır (ikisi de aynı metni gösterir), açıklama
-# ise placeholder.<key>.description.
-# Ortak PdfToolPage iskeletini kullanan PDF araç sayfaları.
-TOOL_PAGES = (
-    ("merge", MergePage),
-    ("split", SplitPage),
-    ("compress", CompressPage),
-    ("enhance", EnhancePage),
-    ("bates", BatesPage),
-    ("security", SecurityPage),
-)
-
-TOOL_PAGE_KEYS = tuple(key for key, _page_class in TOOL_PAGES)
-
-PLACEHOLDER_PAGE_KEYS: tuple[str, ...] = ()
+# Sayfalar ilk açıldıklarında kurulur (bkz. MainWindow._page).
+PAGE_CLASSES: dict[str, type[QWidget]] = {
+    "dashboard": DashboardPage,
+    "library": LibraryPage,
+    "favorites": FavoritesPage,
+    "recent": RecentPage,
+    "trash": TrashPage,
+    "viewer": ViewerPage,
+    "edit": EditPage,
+    "convert": ConvertPage,
+    "merge": MergePage,
+    "split": SplitPage,
+    "compress": CompressPage,
+    "enhance": EnhancePage,
+    "bates": BatesPage,
+    "security": SecurityPage,
+    "settings": SettingsPage,
+}
 
 # refresh() metoduna sahip, her show_page() çağrısında
 # kendini güncel backend verisiyle tazeleyen sayfalar.
@@ -101,23 +101,13 @@ class MainWindow(QMainWindow):
             QWidget,
         ] = {}
 
-        self._placeholder_labels: dict[
-            str,
-            tuple[QLabel, QLabel],
-        ] = {}
-
         self._theme_overlay: ThemeTransitionOverlay | None = None
         self._language_overlay: LanguageTransitionOverlay | None = None
         self._shown_language = self._language_manager.current_language
         self._startup_tasks_scheduled = False
 
         self._setup_ui()
-        self._setup_pages()
         self._connect_signals()
-
-        self._apply_theme(
-            self._theme_manager.current_theme
-        )
 
         self.show_page(
             "dashboard"
@@ -131,6 +121,9 @@ class MainWindow(QMainWindow):
         root.setObjectName(
             "appRoot"
         )
+
+        # Alt öğelerden önce: stil sayfası sonradan yeniden uygulanmasın.
+        root.setProperty("theme", self._theme_manager.current_theme)
 
         self._root = root
 
@@ -215,129 +208,52 @@ class MainWindow(QMainWindow):
         # Dil değişiminde bulanıklaşıp bayrak çeviren örtü.
         self._language_overlay = LanguageTransitionOverlay(root)
 
-    def _setup_pages(
-        self,
-    ) -> None:
+    def _page(self, key: str) -> QWidget:
+        """Sayfayı döndürür; ilk istekte kurar."""
+        page = self._pages.get(key)
 
-        # =====================================================
-        # REAL DASHBOARD
-        # =====================================================
+        if page is None:
+            page = PAGE_CLASSES[key]()
+            self._connect_page(page)
+            self._pages[key] = page
+            self.page_stack.addWidget(page)
 
-        dashboard_page = DashboardPage()
+        return page
 
-        dashboard_page.page_requested.connect(
-            self.show_page
-        )
-
-        dashboard_page.document_open_requested.connect(
-            self._open_document
-        )
-
-        self._pages[
-            "dashboard"
-        ] = dashboard_page
-
-        self.page_stack.addWidget(
-            dashboard_page
-        )
-
-        # =====================================================
-        # KÜTÜPHANE + FAVORİLER + SON KULLANILANLAR + ÇÖP KUTUSU
-        # =====================================================
-
-        library_page = LibraryPage()
-        library_page.document_open_requested.connect(self._open_document)
-        self._pages["library"] = library_page
-        self.page_stack.addWidget(library_page)
-
-        favorites_page = FavoritesPage()
-        favorites_page.document_open_requested.connect(self._open_document)
-        self._pages["favorites"] = favorites_page
-        self.page_stack.addWidget(favorites_page)
-
-        recent_page = RecentPage()
-        recent_page.document_open_requested.connect(self._open_document)
-        self._pages["recent"] = recent_page
-        self.page_stack.addWidget(recent_page)
-
-        trash_page = TrashPage()
-        self._pages["trash"] = trash_page
-        self.page_stack.addWidget(trash_page)
-
-        # =====================================================
-        # PDF GÖRÜNTÜLEYİCİ
-        # =====================================================
-
-        viewer_page = ViewerPage()
-        viewer_page.open_library_requested.connect(
-            lambda: self.show_page("library")
-        )
-        self._pages["viewer"] = viewer_page
-        self.page_stack.addWidget(viewer_page)
-
-        # =====================================================
-        # PDF DÜZENLE + PDF DÖNÜŞTÜR
-        # =====================================================
-
-        edit_page = EditPage()
-        edit_page.document_open_requested.connect(self._open_document)
-        self._pages["edit"] = edit_page
-        self.page_stack.addWidget(edit_page)
-
-        convert_page = ConvertPage()
-        convert_page.page_requested.connect(self.show_page)
-        self._pages["convert"] = convert_page
-        self.page_stack.addWidget(convert_page)
-
-        # =====================================================
-        # PDF BİRLEŞTİR + BÖL + SIKIŞTIR + ŞİFRELEME
-        # =====================================================
-
-        for key, page_class in TOOL_PAGES:
-            tool_page = page_class()
-            tool_page.page_requested.connect(self.show_page)
-            tool_page.document_open_requested.connect(self._open_document)
-            self._pages[key] = tool_page
-            self.page_stack.addWidget(tool_page)
-
-        # =====================================================
-        # AYARLAR
-        # =====================================================
-
-        settings_page = SettingsPage()
-        settings_page.defaults_changed.connect(self._apply_tool_defaults)
-        self._pages["settings"] = settings_page
-        self.page_stack.addWidget(settings_page)
-
-        # =====================================================
-        # TEMPORARY PLACEHOLDER PAGES
-        # =====================================================
-
-        for key in PLACEHOLDER_PAGE_KEYS:
-            page = self._create_placeholder_page(
-                key
+    def _connect_page(self, page: QWidget) -> None:
+        if isinstance(page, ViewerPage):
+            page.open_library_requested.connect(
+                lambda: self.show_page("library")
             )
+        elif isinstance(page, SettingsPage):
+            page.defaults_changed.connect(self._apply_tool_defaults)
 
-            self._pages[
-                key
-            ] = page
+        # Ortak gezinme sinyalleri: yalnızca gerek duyan sayfalar tanımlar.
+        if hasattr(page, "page_requested"):
+            page.page_requested.connect(self.show_page)
 
-            self.page_stack.addWidget(
-                page
-            )
+        if hasattr(page, "document_open_requested"):
+            page.document_open_requested.connect(self._open_document)
 
     def closeEvent(self, event) -> None:
         # Arka plan işi sürerken pencere kapanırsa iş parçacığı yarıda kalmasın;
         # düzenleme çalışma klasörü de temizlensin.
-        for key in ("edit", "convert", *TOOL_PAGE_KEYS, "settings"):
-            self._pages[key].shutdown()
+        for page in self._pages.values():
+            if hasattr(page, "shutdown"):
+                page.shutdown()
 
         super().closeEvent(event)
 
     def _apply_tool_defaults(self) -> None:
         """Ayarlar'daki varsayılanlar değişince ilgili araç sayfalarını günceller."""
-        self._pages["compress"].apply_defaults()
-        self._pages["split"].apply_defaults()
+        for key in ("compress", "split"):
+            # Henüz açılmamış sayfa varsayılanları kurulurken okur.
+            if key in self._pages:
+                self._pages[key].apply_defaults()
+
+    def _run_startup_check(self) -> None:
+        if app_settings.auto_update_check():
+            self._page("settings").run_startup_check()
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
@@ -348,93 +264,8 @@ class MainWindow(QMainWindow):
 
             QTimer.singleShot(
                 1500,
-                self._pages["settings"].run_startup_check,
+                self._run_startup_check,
             )
-
-    def _create_placeholder_page(
-        self,
-        key: str,
-    ) -> QWidget:
-
-        page = QWidget()
-
-        page.setObjectName(
-            "placeholderPage"
-        )
-
-        layout = QVBoxLayout(
-            page
-        )
-
-        layout.setContentsMargins(
-            42,
-            34,
-            42,
-            34,
-        )
-
-        layout.setSpacing(
-            8
-        )
-
-        title_label = QLabel()
-
-        title_label.setObjectName(
-            "pageTitle"
-        )
-
-        description_label = QLabel()
-
-        description_label.setObjectName(
-            "pageDescription"
-        )
-
-        description_label.setWordWrap(
-            True
-        )
-
-        layout.addWidget(
-            title_label
-        )
-
-        layout.addWidget(
-            description_label
-        )
-
-        layout.addStretch()
-
-        self._placeholder_labels[
-            key
-        ] = (
-            title_label,
-            description_label,
-        )
-
-        self._retranslate_placeholder(
-            key
-        )
-
-        return page
-
-    def _retranslate_placeholder(
-        self,
-        key: str,
-    ) -> None:
-        title_label, description_label = self._placeholder_labels[
-            key
-        ]
-
-        title_label.setText(
-            self._language_manager.tr(
-                f"sidebar.nav.{key}"
-            )
-        )
-
-        description_label.setText(
-            self._language_manager.tr(
-                f"placeholder.{key}.description"
-            )
-        )
 
     def _connect_signals(
         self,
@@ -457,12 +288,7 @@ class MainWindow(QMainWindow):
         page_key: str,
     ) -> None:
 
-        page = self._pages.get(
-            page_key
-        )
-
-        if page is None:
-            return
+        page = self._page(page_key)
 
         self.page_stack.setCurrentWidget(
             page
@@ -482,7 +308,7 @@ class MainWindow(QMainWindow):
         document = backend_gateway.mark_as_opened(document_id)
 
         if document.document_type == "pdf":
-            self._pages["viewer"].load_document(
+            self._page("viewer").load_document(
                 document.stored_path,
                 document.display_name,
             )
@@ -537,30 +363,8 @@ class MainWindow(QMainWindow):
     ) -> None:
         self.sidebar.retranslate_ui()
 
-        dashboard = self._pages.get(
-            "dashboard"
-        )
-
-        if dashboard is not None:
-            dashboard.retranslate_ui()
-
-        for key in (
-            "library",
-            "favorites",
-            "recent",
-            "trash",
-            "viewer",
-            "edit",
-            "convert",
-            *TOOL_PAGE_KEYS,
-            "settings",
-        ):
-            self._pages[key].retranslate_ui()
-
-        for key in self._placeholder_labels:
-            self._retranslate_placeholder(
-                key
-            )
+        for page in self._pages.values():
+            page.retranslate_ui()
 
     def _animate_theme_change(
         self,
@@ -635,22 +439,5 @@ class MainWindow(QMainWindow):
 
         self.sidebar.apply_theme()
 
-        dashboard = self._pages.get(
-            "dashboard"
-        )
-
-        if dashboard is not None:
-            dashboard.apply_theme()
-
-        for key in (
-            "library",
-            "favorites",
-            "recent",
-            "trash",
-            "viewer",
-            "edit",
-            "convert",
-            *TOOL_PAGE_KEYS,
-            "settings",
-        ):
-            self._pages[key].apply_theme()
+        for page in self._pages.values():
+            page.apply_theme()

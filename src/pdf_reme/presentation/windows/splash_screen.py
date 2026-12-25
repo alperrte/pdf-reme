@@ -40,15 +40,15 @@ _CARD_WIDTH = 440
 _CARD_HEIGHT = 300
 _CARD_MARGIN = 40
 
-_LOGO_FADE_DELAY_MS = 150
-_LOGO_FADE_MS = 480
+_LOGO_FADE_DELAY_MS = 60
+_LOGO_FADE_MS = 360
 
-_WORDS_START_DELAY_MS = 750
-_WORD_STAGGER_MS = 320
-_WORD_DROP_MS = 420
+_WORDS_START_DELAY_MS = 250
+_WORD_STAGGER_MS = 160
+_WORD_DROP_MS = 320
 _WORD_DROP_OFFSET = 22
 
-_TOTAL_DURATION_MS = 2800
+_TOTAL_DURATION_MS = 1200
 
 
 class SplashScreen(QWidget):
@@ -267,7 +267,8 @@ class SplashScreen(QWidget):
 
             label.setStyleSheet(
                 f"color: {color};"
-                "font-family: 'Plus Jakarta Sans SemiBold';"
+                "font-family: 'Plus Jakarta Sans';"
+                "font-weight: 600;"
                 "font-size: 13px;"
                 "background: transparent;"
             )

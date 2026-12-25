@@ -1,0 +1,216 @@
+"""Uygulamanın açılışı: ekran sırası, tembel sayfalar ve açılış hataları.
+
+Her senaryo gerçek `main()` işlevini ayrı süreçte, geçici kullanıcı
+klasörüyle çalıştırır.
+"""
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+SRC_DIR = Path(__file__).resolve().parents[2] / "src"
+
+PREAMBLE = r"""
+import os
+import sys
+from pathlib import Path
+
+from PySide6.QtCore import QSettings, QTimer
+from PySide6.QtWidgets import QApplication
+
+home = Path(os.environ["USERPROFILE"])
+QSettings.setDefaultFormat(QSettings.Format.IniFormat)
+QSettings.setPath(
+    QSettings.Format.IniFormat, QSettings.Scope.UserScope, str(home / "ini")
+)
+
+import pdf_reme.__main__ as program
+
+# Pencere açılınca otomatik güncelleme denetimi ağa çıkmasın.
+from pdf_reme.presentation import app_settings
+
+app_settings.set_auto_update_check(False)
+assert Path(QSettings().fileName()).is_relative_to(home / "ini")
+
+
+def windows():
+    from pdf_reme.presentation.windows.main_window import MainWindow
+
+    return [
+        w for w in QApplication.topLevelWidgets() if isinstance(w, MainWindow)
+    ]
+
+
+def when_open(action):
+    def poll():
+        if "pdf_reme.presentation.windows.main_window" in sys.modules:
+            for window in windows():
+                if window.isVisible():
+                    timer.stop()
+                    try:
+                        action(window)
+                    except BaseException as error:
+                        failures.append(error)
+                    window.close()
+                    QApplication.quit()
+
+    timer.timeout.connect(poll)
+    timer.start(20)
+
+
+failures = []
+original_begin = program.Startup.begin
+
+
+def begin(self):
+    global timer, startup
+    timer, startup = QTimer(self), self
+    original_begin(self)
+    before_start(self)
+
+
+program.Startup.begin = begin
+"""
+
+
+def _run(scenario: str, home: Path) -> subprocess.CompletedProcess:
+    env = dict(os.environ)
+    env.update(
+        USERPROFILE=str(home),
+        HOME=str(home),
+        QT_QPA_PLATFORM="offscreen",
+        PYTHONIOENCODING="utf-8",
+        PYTHONPATH=str(SRC_DIR),
+    )
+
+    return subprocess.run(
+        [sys.executable, "-c", PREAMBLE + scenario],
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=120,
+        check=False,
+    )
+
+
+def _run_ok(scenario: str, home: Path) -> None:
+    result = _run(scenario + "\nprint('SCENARIO OK')", home)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "SCENARIO OK" in result.stdout
+
+
+def test_main_window_replaces_splash_and_builds_pages_on_demand(tmp_path):
+    _run_ok(
+        r"""
+from pdf_reme.presentation.i18n import get_language_manager
+from pdf_reme.presentation.theme import get_theme_manager
+
+
+def check(window):
+    from pdf_reme.presentation.windows.main_window import PAGE_CLASSES
+
+    assert startup._splash_finished
+    assert not startup._splash.isVisible()
+    assert (home / "Documents/PDF-REME").is_dir()
+
+    # Açılışta yalnızca görünen sayfa kurulur.
+    assert list(window._pages) == ["dashboard"]
+
+    # Sonradan kurulan sayfa geçerli dil ve temayla gelir.
+    get_language_manager().set_language("en")
+    window._apply_theme("dark")
+    window.show_page("merge")
+    assert window.page_stack.currentWidget() is window._pages["merge"]
+    assert window._root.property("theme") == "dark"
+    english = {
+        label.text() for label in window._pages["merge"].findChildren(QLabel)
+    }
+    assert get_language_manager().tr("sidebar.nav.merge") in english, english
+
+    # Aynı sayfa ikinci kez kurulmaz; hepsi açılabilir.
+    merge = window._pages["merge"]
+    for key in PAGE_CLASSES:
+        window.show_page(key)
+    assert window._pages["merge"] is merge
+    assert window.page_stack.count() == len(PAGE_CLASSES)
+
+
+from PySide6.QtWidgets import QLabel
+
+
+def before_start(self):
+    assert self._splash.isVisible()
+    when_open(check)
+
+
+assert program.main() == 0
+assert not failures, failures
+""",
+        tmp_path,
+    )
+
+
+def test_startup_does_not_import_heavy_modules_before_the_splash(tmp_path):
+    _run_ok(
+        r"""
+heavy = {"sqlalchemy", "pypdf", "pikepdf", "PIL", "numpy", "cv2", "alembic"}
+
+
+def before_start(self):
+    failures.extend(heavy & before)
+    when_open(lambda window: None)
+
+
+before = set(sys.modules)
+assert program.main() == 0
+assert not failures, failures
+# İşlem kütüphaneleri ancak ilgili araç çalışınca yüklenir.
+assert not {"numpy", "cv2", "uharfbuzz"} & set(sys.modules)
+""",
+        tmp_path,
+    )
+
+
+def test_backend_error_is_reported_instead_of_hanging(tmp_path):
+    result = _run(
+        r"""
+def before_start(self):
+    pass
+
+
+def broken():
+    raise RuntimeError("veritabanı açılamadı")
+
+
+program.load_backend = broken
+program.main()
+""",
+        tmp_path,
+    )
+
+    assert result.returncode != 0
+    assert "RuntimeError: veritabanı açılamadı" in result.stderr
+
+
+def test_window_error_is_reported_instead_of_hanging(tmp_path):
+    result = _run(
+        r"""
+def before_start(self):
+    import pdf_reme.presentation.windows.main_window as module
+
+    def broken():
+        raise RuntimeError("pencere kurulamadı")
+
+    module.MainWindow = broken
+
+
+program.main()
+""",
+        tmp_path,
+    )
+
+    assert result.returncode != 0
+    assert "RuntimeError: pencere kurulamadı" in result.stderr

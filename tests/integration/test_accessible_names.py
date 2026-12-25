@@ -27,7 +27,10 @@ from pdf_reme.presentation.widgets.encrypted_pdf_password_dialog import (
 from pdf_reme.presentation.widgets.pdf_page_select_dialog import (
     PdfPageSelectDialog,
 )
-from pdf_reme.presentation.windows.main_window import MainWindow
+from pdf_reme.presentation.windows.main_window import (
+    PAGE_CLASSES,
+    MainWindow,
+)
 
 app_settings.set_language_animation(False)
 app_settings.set_auto_update_check(False)
@@ -81,12 +84,13 @@ def check(root, where):
 
 def collect():
     names = {"sidebar": check(window.sidebar, "sidebar")}
-    for key, page in window._pages.items():
+    for key in PAGE_CLASSES:
+        page = window._page(key)
         window.show_page(key)
         pump(30)
         names[key] = check(page, key)
     for key in ("library", "trash"):
-        page = window._pages[key]
+        page = window._page(key)
         page._selection_toggle.click()
         names[key + "-select"] = check(page, key + "-select")
         page._selection_toggle.click()
@@ -107,11 +111,11 @@ window.resize(1360, 860)
 window.show()
 
 for key in ("merge", "convert"):
-    window._pages[key]._add_paths([first, second])
+    window._page(key)._add_paths([first, second])
 for key in ("split", "compress", "enhance", "bates", "security"):
-    window._pages[key]._add_paths([first])
-window._pages["edit"]._open_source(first)
-window._pages["viewer"].load_document(first, "Bütçe.pdf")
+    window._page(key)._add_paths([first])
+window._page("edit")._open_source(first)
+window._page("viewer").load_document(first, "Bütçe.pdf")
 pump(500)
 
 language.set_language("tr")

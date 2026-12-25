@@ -110,6 +110,7 @@ from pdf_reme.infrastructure.conversion.office_to_pdf_service import (
 from pdf_reme.infrastructure.conversion.pdf_to_image_service import (
     PdfToImageService,
 )
+from pdf_reme.infrastructure.database.init_db import init_database
 from pdf_reme.infrastructure.database.models.document import Document
 from pdf_reme.infrastructure.database.repositories.document_repository import (
     SQLAlchemyDocumentRepository,
@@ -160,6 +161,11 @@ def _scope():
     with session_scope() as session:
         session.expire_on_commit = False
         yield session
+
+
+def initialize() -> None:
+    """Eksik tabloları oluşturur (ör. temiz kurulum); var olan veriye dokunmaz."""
+    init_database()
 
 
 def _library_service(session) -> LibraryService:
