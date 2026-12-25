@@ -10,6 +10,7 @@
 # taşınırsa taşınsın aynı sonucu verir.
 import sys
 from datetime import datetime, timezone
+from importlib.metadata import distribution
 from pathlib import Path, PurePosixPath
 
 from PyInstaller.utils.hooks import collect_all
@@ -87,6 +88,22 @@ for package in ("qtawesome", "pikepdf"):
     binaries += package_binaries
     hiddenimports += package_hiddenimports
 
+# NumPy ve OpenCV'nin lisansları, ikili dosyalarıyla birlikte dağıtılır.
+for package in ("numpy", "opencv-python-headless"):
+    package_licenses = [
+        file
+        for file in distribution(package).files
+        if ".dist-info" in str(file) and file.name.startswith("LICENSE")
+    ]
+
+    if not package_licenses:
+        raise SystemExit(f"{package} lisans dosyası bulunamadı.")
+
+    datas += [
+        (str(file.locate()), f"licenses/{package}")
+        for file in package_licenses
+    ]
+
 VERSION_INFO = VSVersionInfo(
     ffi=FixedFileInfo(
         filevers=VERSION_TUPLE,
@@ -136,6 +153,12 @@ a = Analysis(
     noarchive=False,
     optimize=0,
 )
+# OpenCV'nin video okuma eklentisi (LGPL FFmpeg, 41 MB) kullanılmaz.
+a.binaries = [
+    entry
+    for entry in a.binaries
+    if not Path(entry[0]).name.startswith("opencv_videoio_ffmpeg")
+]
 pyz = PYZ(a.pure)
 
 exe = EXE(
