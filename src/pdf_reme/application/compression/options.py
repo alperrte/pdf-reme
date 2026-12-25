@@ -1,6 +1,8 @@
 from dataclasses import dataclass
 from enum import Enum
 
+from pdf_reme.application.color_mode import ColorMode
+
 MIN_DPI = 36
 MAX_DPI = 600
 MIN_QUALITY = 10
@@ -22,6 +24,7 @@ class PdfCompressionOptions:
     image_quality: int
     target_size_bytes: int | None = None
     allow_raster_fallback: bool = False
+    color_mode: ColorMode = ColorMode.ORIGINAL
 
     def __post_init__(self) -> None:
         if not MIN_DPI <= self.min_dpi <= MAX_DPI:

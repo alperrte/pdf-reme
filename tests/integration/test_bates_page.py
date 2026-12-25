@@ -18,6 +18,7 @@ from pdf_reme.application.bates.options import (
     BatesPosition,
     PageScope,
 )
+from pdf_reme.application.bates.preview import BatesPreviewResult
 from pdf_reme.application.enhancement.result import PreviewImage
 from pdf_reme.presentation.pages.bates_page import BatesPage
 from pdf_reme.presentation.widgets.app_dialog import AppDialog
@@ -43,7 +44,7 @@ class FakePreview:
                 None if number is None else request.format.text(number),
             )
         )
-        return PreviewImage(40, 60, bytes(40 * 60 * 3))
+        return BatesPreviewResult(PreviewImage(40, 60, bytes(40 * 60 * 3)))
 
     def close(self):
         self.closed = True
@@ -71,6 +72,20 @@ def pdf(name, pages):
     with pikepdf.new() as document:
         for _ in range(pages):
             document.add_blank_page(page_size=(595, 842))
+        document.save(path)
+    return str(path)
+
+
+def footer_pdf(name, footers):
+    # Her sayfanın sağ altında, istenirse bir altbilgi.
+    path = files / f"{name}.pdf"
+    with pikepdf.new() as document:
+        for has_footer in footers:
+            added = document.add_blank_page(page_size=(595, 842))
+            if has_footer:
+                added.Contents = document.make_stream(
+                    b"0 g 480 20 100 25 re f"
+                )
         document.save(path)
     return str(path)
 
@@ -151,8 +166,8 @@ options = settings.options()
 assert options.scope is PageScope.ODD and options.pages is None
 
 # --- anlaşılır uyarılar; yanlış ayarla başlatılamaz ---
-settings.prefix_input.setText("₺-")
-assert "₺" in settings.format_error.text() and not run_enabled()
+settings.prefix_input.setText("😀-")
+assert "😀" in settings.format_error.text() and not run_enabled()
 settings.prefix_input.setText("A-")
 settings.start_input.setText("")
 assert settings.format_error.text() == translation("bates.invalid.start")
@@ -258,6 +273,51 @@ gw._scope = real_scope
 assert informed.pop()["body"] == translation("op.error.library_failed")
 assert sorted(gw.AppPaths().generated_dir.iterdir()) == kept
 page.clear_files()
+
+# --- çakışma: uyarı ve öneri; konum kullanıcı istemeden değişmez ---
+def checked():
+    wait_for(lambda: not page._overlap.is_checking and page._overlap.report)
+
+
+def is_shown(widget):
+    return widget.isVisibleTo(settings)
+
+
+page._reset_button.click()
+page._add_paths([footer_pdf("alt", [False, True, True])])
+checked()
+assert is_shown(settings.overlap_warning) and "2" in (
+    settings.overlap_warning.text()
+)
+assert settings.options().style.position is BatesPosition.BOTTOM_RIGHT
+settings.avoid_check.setChecked(True)
+assert not is_shown(settings.overlap_warning)
+checked()
+assert is_shown(settings.overlap_hint) and "2" in settings.overlap_hint.text()
+settings.avoid_check.setChecked(False)
+checked()
+assert is_shown(settings.suggestion_button)
+settings.suggestion_button.click()
+assert settings.options().style.position is BatesPosition.BOTTOM_CENTER
+checked()
+assert not is_shown(settings.overlap_warning)
+assert not is_shown(settings.suggestion_button)
+language.set_language("en")
+page.retranslate_ui()
+checked()
+assert settings.overlap_hint.text() == translation("bates.overlap.none", "en")
+language.set_language("tr")
+page.retranslate_ui()
+
+# Numaralandırma sürerken sayfalar ikinci kez okunmaz.
+settings.position_grid.buttons["bottom_right"].click()
+settings.avoid_check.setChecked(True)
+page._run_button.click()
+assert not page._overlap.is_checking
+wait_for(lambda: not page._runner.is_running)
+assert shown_details()[label("moved")] == "2"
+page.clear_files()
+page._reset_button.click()
 
 # --- iptal: ileti yok, belgeler listede kalır ---
 started = threading.Event()

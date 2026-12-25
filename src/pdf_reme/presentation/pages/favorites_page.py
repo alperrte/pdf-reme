@@ -9,10 +9,10 @@ class FavoritesPage(DocumentListPage):
     description_key = "placeholder.favorites.description"
     empty_key = "favorites.empty"
     has_type_filter = True
-    bulk_actions = [
+    bulk_actions = (
         BulkAction("unfavorite", "bulk.unfavorite", "fa5s.star"),
         BulkAction("trash", "bulk.trash", "fa5s.trash-alt", danger=True),
-    ]
+    )
 
     def _fetch_documents(self) -> list[Document]:
         # En son favorilenen en üstte (backend_gateway.fetch_favorites).
@@ -59,9 +59,12 @@ class FavoritesPage(DocumentListPage):
             if not self._confirm_unfavorite(documents):
                 return False
 
-            for document in documents:
-                backend_gateway.set_favorite(document.id, False)
-
+            self._run_for_each(
+                lambda document_id: backend_gateway.set_favorite(
+                    document_id, False
+                ),
+                documents,
+            )
             return True
 
         if key == "trash":

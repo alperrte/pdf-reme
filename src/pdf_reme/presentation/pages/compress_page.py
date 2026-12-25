@@ -3,7 +3,6 @@ from dataclasses import replace
 from itertools import pairwise
 from pathlib import Path
 
-import qtawesome as qta
 from PySide6.QtCore import QLocale, QRegularExpression, Qt
 from PySide6.QtGui import QIntValidator, QRegularExpressionValidator
 from PySide6.QtWidgets import (
@@ -17,6 +16,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from pdf_reme.application.color_mode import (
+    ColorConversionSummary,
+    ColorMode,
+)
 from pdf_reme.application.compression.options import (
     MAX_DPI,
     MAX_QUALITY,
@@ -33,21 +36,23 @@ from pdf_reme.application.compression.selection import MIN_SAVINGS_RATIO
 from pdf_reme.application.compression.target_optimizer import TargetReachability
 from pdf_reme.presentation import app_settings, backend_gateway
 from pdf_reme.presentation.backend_gateway import OperationError
-from pdf_reme.presentation.document_format import format_file_size
+from pdf_reme.presentation.document_format import localize_number
 from pdf_reme.presentation.pages.pdf_tool_page import PdfToolPage
 from pdf_reme.presentation.widgets.option_check_box import OptionCheckBox
-from pdf_reme.presentation.widgets.task_runner import TaskRunner
+from pdf_reme.presentation.widgets.task_runner import (
+    SHUTDOWN_WAIT_MS,
+    TaskRunner,
+)
 
 logger = logging.getLogger(__name__)
 
 _PROFILES = tuple(profile.value for profile in CompressionProfile)
+_COLOR_MODES = tuple(mode.value for mode in ColorMode)
 _UNIT_BYTES = {"KB": 1024, "MB": 1024 * 1024}
 # Birim değişince boyutu koruyacak kadar ondalık basamak.
 _UNIT_DECIMALS = {"KB": 1, "MB": 4}
 _TARGET_PATTERN = r"\d{0,9}([.,]\d{0,4})?"
 _TARGET_INPUT_WIDTH = 180
-# En küçük pencerede dosya satırına sığan ad genişliği.
-_FILE_NAME_WIDTH = 600
 _NUMBER_INPUT_MAX = 999
 # Analizi bu nedenlerle reddedilen dosya sıkıştırılamaz.
 _BLOCKING_REASONS = (
@@ -56,7 +61,6 @@ _BLOCKING_REASONS = (
     "corrupt_pdf",
     "source_too_large",
 )
-_SHUTDOWN_WAIT_MS = 5_000
 _SCROLLBAR_GAP = 12
 
 
@@ -99,6 +103,7 @@ class CompressPage(PdfToolPage):
     MULTIPLE = False
     ICON = "fa5s.compress-arrows-alt"
     ACCENT = "orange"
+    REJECTS_SIGNED = True
 
     def _init_state(self) -> None:
         self._analysis_runner = TaskRunner(self)
@@ -110,6 +115,7 @@ class CompressPage(PdfToolPage):
         self._running_analysis_id = 0
         self._analysis = None
         self._analysis_error: str | None = None
+        self._analyzed_color_mode = ColorMode.ORIGINAL
         self._custom_values: tuple[str, ...] | None = None
         self._unit = "MB"
         self._closing = False
@@ -218,6 +224,16 @@ class CompressPage(PdfToolPage):
             self._add_number_field(number_row)
         )
 
+        color_field, self._color_caption, self._color_buttons = (
+            self._make_segment(_COLOR_MODES)
+        )
+
+        for button in self._color_buttons.values():
+            button.clicked.connect(self._on_color_mode_changed)
+
+        self._color_buttons[ColorMode.ORIGINAL.value].setChecked(True)
+        self._color_hint = _make_label("opHint")
+
         self._target_check = OptionCheckBox()
         self._target_check.toggled.connect(self._update_view)
         target_box = self._build_target_box()
@@ -235,6 +251,8 @@ class CompressPage(PdfToolPage):
         layout.addWidget(self._level_hint)
         layout.addWidget(self._level_warning)
         layout.addLayout(number_row)
+        layout.addWidget(color_field)
+        layout.addWidget(self._color_hint)
         layout.addWidget(self._target_check)
         layout.addWidget(target_box)
         layout.addWidget(self._raster_check)
@@ -321,6 +339,7 @@ class CompressPage(PdfToolPage):
             *self._file_row.findChildren(QPushButton),
             *self._level_buttons.values(),
             *self._number_inputs(),
+            *self._color_buttons.values(),
             self._target_check,
             self._target_input,
             *self._unit_buttons.values(),
@@ -342,6 +361,20 @@ class CompressPage(PdfToolPage):
                 return key
 
         return CompressionProfile.BALANCED.value
+
+    def _color_mode(self) -> ColorMode:
+        for key, button in self._color_buttons.items():
+            if button.isChecked():
+                return ColorMode(key)
+
+        return ColorMode.ORIGINAL
+
+    def _on_color_mode_changed(self) -> None:
+        """Tahmin, rengi çevrilmiş kopyanın incelenmesine dayanır."""
+        if self._color_mode() != self._analyzed_color_mode:
+            self._restart_analysis()
+
+        self._update_view()
 
     def apply_defaults(self) -> None:
         """Ayarlar'daki varsayılan sıkıştırma seviyesini uygular."""
@@ -398,7 +431,7 @@ class CompressPage(PdfToolPage):
         converted = value * _UNIT_BYTES[previous] / _UNIT_BYTES[unit]
         text = f"{converted:.{_UNIT_DECIMALS[unit]}f}"
         self._target_input.setText(
-            self._localize(text.rstrip("0").rstrip("."))
+            localize_number(text.rstrip("0").rstrip("."))
         )
 
     def _target_bytes(self) -> int | None:
@@ -422,6 +455,7 @@ class CompressPage(PdfToolPage):
                 CompressionProfile(self._level()),
                 *values,
                 allow_raster_fallback=self._raster_check.isChecked(),
+                color_mode=self._color_mode(),
             )
         except ValueError:
             return None
@@ -452,15 +486,6 @@ class CompressPage(PdfToolPage):
     # Görünüm
     # ------------------------------------------------------------------
 
-    def _localize(self, number: str) -> str:
-        if self._language_manager.current_language == "tr":
-            return number.replace(".", ",")
-
-        return number
-
-    def _format_size(self, size_bytes: int) -> str:
-        return self._localize(format_file_size(size_bytes))
-
     def _format_size_range(self, minimum: int, maximum: int) -> str:
         low = self._format_size(minimum)
         high = self._format_size(maximum)
@@ -487,6 +512,9 @@ class CompressPage(PdfToolPage):
         level = self._level()
 
         self._level_hint.setText(tr(f"compress.level_hint.{level}"))
+        self._color_hint.setText(
+            tr(f"compress.color_hint.{self._color_mode().value}")
+        )
         _set_optional_text(
             self._level_warning,
             tr("compress.strong_warning")
@@ -566,18 +594,31 @@ class CompressPage(PdfToolPage):
         elif self._analysis is None:
             headline = tr("compress.estimate.analyzing")
 
+            if self._color_mode() != ColorMode.ORIGINAL:
+                headline = tr("compress.estimate.converting")
+
         else:
             info = tr("compress.estimate.info").format(
-                size=self._format_size(self._analysis.file_size_bytes),
+                size=self._format_size(self._analysis.original_size_bytes),
                 pages=self._analysis.page_count,
                 images=self._analysis.image_count,
             )
+            masks = self._analysis.stencil_mask_count
+
+            if masks:
+                info += tr("compress.estimate.masks").format(
+                    count=masks,
+                    size=self._format_size(self._analysis.stencil_mask_bytes),
+                )
+
             options = self._options()
 
             if options is None:
                 headline = tr("compress.estimate.invalid")
             else:
                 headline, reach, note = self._forecast_texts(options)
+
+            warning = " ".join(self._kept_page_texts(self._analysis.conversion))
 
         _set_optional_text(self._estimate_info, info)
         self._estimate_headline.setText(headline)
@@ -599,7 +640,13 @@ class CompressPage(PdfToolPage):
         reachability = forecast.reachability
 
         if reachability is TargetReachability.ALREADY_MET:
-            return tr("compress.estimate.reach.already_met"), "", ""
+            conversion = self._analysis.conversion
+            key = "already_met"
+
+            if conversion is not None and conversion.changed:
+                key = "met_by_conversion"
+
+            return tr(f"compress.estimate.reach.{key}"), "", ""
 
         estimate = forecast.estimate
         best = estimate.best_case_savings_percent
@@ -638,6 +685,27 @@ class CompressPage(PdfToolPage):
 
         return headline, reach, note
 
+    def _kept_page_texts(
+        self,
+        conversion: ColorConversionSummary | None,
+    ) -> list[str]:
+        """İstenen renge çevrilmeyen sayfaların açıklamaları."""
+        if conversion is None:
+            return []
+
+        tr = self._language_manager.tr
+        unchanged = not conversion.changed and not conversion.original_color_pages
+
+        return [
+            tr(f"compress.color_note.{key}").format(count=count)
+            for key, count in (
+                ("already", unchanged),
+                ("original", conversion.original_color_pages),
+                ("gray", conversion.gray_pages),
+            )
+            if count
+        ]
+
     def _refresh_content(self) -> None:
         if self._file_row is not None:
             self._file_holder.removeWidget(self._file_row)
@@ -647,23 +715,9 @@ class CompressPage(PdfToolPage):
         if self._paths:
             self._file_row = self._build_file_row(self._paths[0])
             self._file_holder.addWidget(self._file_row)
-            self._elide_file_name()
             self._apply_tab_order()
 
         self._update_view()
-
-    def _elide_file_name(self) -> None:
-        """Uzun ad sayfayı yatayda taşırmasın; tamamı ipucunda."""
-        label = self._file_row.findChild(QLabel, "opFileName")
-        name = label.text()
-
-        label.ensurePolished()
-        label.setText(
-            label.fontMetrics().elidedText(
-                name, Qt.TextElideMode.ElideMiddle, _FILE_NAME_WIDTH
-            )
-        )
-        label.setToolTip(name)
 
     def _retranslate_content(self) -> None:
         tr = self._language_manager.tr
@@ -673,6 +727,11 @@ class CompressPage(PdfToolPage):
 
         for key, button in self._level_buttons.items():
             button.setText(tr(f"compress.level.{key}"))
+
+        self._color_caption.setText(tr("compress.color"))
+
+        for key, button in self._color_buttons.items():
+            button.setText(tr(f"compress.color.{key}"))
 
         for caption, editor, key in (
             (self._min_dpi_caption, self._min_dpi_input, "compress.min_dpi"),
@@ -689,13 +748,16 @@ class CompressPage(PdfToolPage):
         self._raster_check.setText(tr("compress.raster_check"))
         self._compress_button.setText(tr("compress.action"))
 
+        if self._paths and not self._name_input.isModified():
+            self._set_default_name()
+
+    def _set_default_name(self) -> None:
+        suffix = self._language_manager.tr("compress.name_suffix")
+        self._name_input.setText(f"{Path(self._paths[0]).stem}{suffix}")
+
     def _apply_content_theme(self) -> None:
         self._compress_button.setIcon(
-            qta.icon(
-                "fa5s.compress-arrows-alt",
-                color="#FFFFFF",
-                color_disabled="#FFFFFF",
-            )
+            self._theme_manager.primary_icon("fa5s.compress-arrows-alt")
         )
 
     # ------------------------------------------------------------------
@@ -705,10 +767,10 @@ class CompressPage(PdfToolPage):
     def _on_files_changed(self) -> None:
         self._closing = False
         self._raster_check.setChecked(False)
+        self._color_buttons[ColorMode.ORIGINAL.value].setChecked(True)
 
         if self._paths:
-            stem = Path(self._paths[0]).stem
-            self._name_input.setText(f"{stem}_sikistirilmis")
+            self._set_default_name()
         else:
             self._name_input.clear()
             self._target_check.setChecked(False)
@@ -738,9 +800,13 @@ class CompressPage(PdfToolPage):
             return
 
         path = self._paths[0]
-        # Analiz seçeneklerden bağımsızdır; tahmin ekrandakilerle
-        # yeniden hesaplanır.
-        options = get_preset_options(CompressionProfile.BALANCED)
+        self._analyzed_color_mode = self._color_mode()
+        # Analiz renk modu dışındaki seçeneklerden bağımsızdır; tahmin
+        # ekrandakilerle yeniden hesaplanır.
+        options = replace(
+            get_preset_options(CompressionProfile.BALANCED),
+            color_mode=self._analyzed_color_mode,
+        )
 
         def task(cancellation):
             return backend_gateway.analyze_for_compression(
@@ -833,11 +899,19 @@ class CompressPage(PdfToolPage):
             )
         elif outcome.target_reached is False:
             title = tr("compress.target_missed_title")
-            body = tr("compress.target_missed_body")
+            body = tr(
+                "compress.target_missed_body"
+                if outcome.saved_bytes
+                else "compress.converted_body"
+            )
             icon_name = "fa5s.exclamation"
         else:
             title = tr("compress.success_title")
-            body = tr("compress.success_body")
+            body = tr(
+                "compress.success_body"
+                if outcome.saved_bytes
+                else "compress.converted_body"
+            )
             variant, icon_name = "success", "fa5s.check"
 
         self._show_result(
@@ -856,7 +930,7 @@ class CompressPage(PdfToolPage):
         tr = self._language_manager.tr
         saved = tr("compress.result.saved_none")
 
-        if not outcome.original_preserved:
+        if outcome.saved_bytes:
             percent = self._format_percent(
                 outcome.savings_percent, outcome.savings_percent
             )
@@ -885,10 +959,15 @@ class CompressPage(PdfToolPage):
 
             rows.append(("target", value))
 
-        seconds = self._localize(f"{outcome.elapsed_seconds:.1f}")
+        seconds = localize_number(f"{outcome.elapsed_seconds:.1f}")
         rows.append(
             ("duration", tr("compress.result.seconds").format(value=seconds))
         )
+
+        if outcome.conversion is not None:
+            mode = tr(f"compress.color.{outcome.conversion.mode.value}")
+            notes = self._kept_page_texts(outcome.conversion)
+            rows.append(("color", " · ".join([mode, *notes])))
 
         if outcome.rasterized:
             rows.append(("method", tr("compress.result.rasterized")))
@@ -905,6 +984,6 @@ class CompressPage(PdfToolPage):
     def shutdown(self) -> None:
         self._closing = True
         self._analysis_runner.cancel()
-        self._runner.stop(_SHUTDOWN_WAIT_MS)
-        self._analysis_runner.stop(_SHUTDOWN_WAIT_MS)
+        self._runner.stop(SHUTDOWN_WAIT_MS)
+        self._analysis_runner.stop(SHUTDOWN_WAIT_MS)
         self._resolver.clear()

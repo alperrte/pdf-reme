@@ -2,6 +2,8 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
+from pdf_reme.application.color_mode import ColorConversionSummary
+
 
 class UnsupportedImageReason(str, Enum):
     MASK = "mask"
@@ -19,6 +21,16 @@ class ImageEncoding(str, Enum):
     JPX = "jpx"
     # Kayıpsız veya sıkıştırılmamış ham örnekler.
     SAMPLES = "samples"
+
+
+@dataclass(frozen=True)
+class ImageSample:
+    """Görselin bir bölümünün gerçek kodlayıcıyla ölçülen yoğunluğu:
+    her ölçek (satır) ve kalite (sütun) için piksel başına bit."""
+
+    scales: tuple[float, ...]
+    qualities: tuple[int, ...]
+    bits_per_pixel: tuple[tuple[float, ...], ...]
 
 
 @dataclass(frozen=True)
@@ -49,8 +61,10 @@ class PdfImageAnalysis:
     encoding: ImageEncoding | None = None
     # Başka bir görselin saydamlığını taşıyan görsel.
     is_soft_mask: bool = False
-    # Ham örneklerin tipik kalitede piksel başına biti; ölçülmediyse None.
-    sample_bits_per_pixel: float | None = None
+    # Yalnızca tahmin için seçilen görsellerde ölçülür.
+    sample: ImageSample | None = None
+    # Kaynakta sıkıştırılmamış görselin değiştirilmezse kaplayacağı yer.
+    kept_size_bytes: int | None = None
 
     @property
     def bits_per_pixel(self) -> float:
@@ -73,16 +87,22 @@ class PdfAnalysisResult:
     text_page_count: int
     vector_page_count: int
 
-    # Stream dışı baytlar: sıkıştırılmamış nesne ve xref kısmı.
-    structure_bytes: int = 0
-    # Görsel olmayan, kayıpsız yeniden sıkıştırılabilecek stream'ler.
-    compressible_bytes: int = 0
-    # Hiçbir nesnenin başvurmadığı, kayıtta atılacak stream'ler.
-    unreferenced_bytes: int = 0
+    # Görsel olmayan her şeyin kayıttan sonra kaplayacağı yer;
+    # ölçülmediyse None.
+    other_bytes: int | None = None
     # Flate akışlarında örneklemeyle beklenen kayıpsız kazanç.
     flate_saving_bytes: int = 0
-    # Birebir aynısı bulunduğu için atılacak, görsel olmayan stream'ler.
-    duplicate_bytes: int = 0
+    # Renk dönüşümü istendiyse incelenen, dönüştürülmüş kopyadır; kaynağın
+    # boyutu buradadır.
+    conversion: ColorConversionSummary | None = None
+
+    @property
+    def original_size_bytes(self) -> int:
+        """Kullanıcının seçtiği dosyanın boyutu."""
+        if self.conversion is None:
+            return self.file_size_bytes
+
+        return self.conversion.source_size_bytes
 
     @property
     def image_count(self) -> int:
@@ -94,6 +114,19 @@ class PdfAnalysisResult:
             image.stream_size_bytes
             for image in self.images
         )
+
+    @property
+    def stencil_masks(self) -> tuple[PdfImageAnalysis, ...]:
+        """Tek renkle boyanan `ImageMask` görselleri; hiç değiştirilmez."""
+        return tuple(image for image in self.images if image.is_image_mask)
+
+    @property
+    def stencil_mask_count(self) -> int:
+        return len(self.stencil_masks)
+
+    @property
+    def stencil_mask_bytes(self) -> int:
+        return sum(mask.stream_size_bytes for mask in self.stencil_masks)
 
     @property
     def contains_text(self) -> bool:

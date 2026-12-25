@@ -1,9 +1,5 @@
-import qtawesome as qta
-import shiboken6
-
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
-from PySide6.QtPdf import QPdfDocument
 from PySide6.QtWidgets import (
     QButtonGroup,
     QDialog,
@@ -12,7 +8,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
-    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
@@ -21,15 +16,15 @@ from pdf_reme.presentation.i18n import get_language_manager
 from pdf_reme.presentation.theme import get_theme_manager
 from pdf_reme.presentation.widgets.page_thumbnail_grid import (
     THUMB_HEIGHT,
-    PageThumbnailGrid,
-    render_page_thumbnail,
+)
+from pdf_reme.presentation.widgets.pdf_thumbnail_panel import (
+    PdfThumbnailPanel,
 )
 
 _SHADOW_MARGIN = 26
 _DIALOG_WIDTH = 720
 _GRID_HEIGHT = 340
 _GRID_COLUMNS = 4
-_THUMBS_PER_TICK = 4
 
 
 class PdfPageSelectDialog(QDialog):
@@ -56,13 +51,9 @@ class PdfPageSelectDialog(QDialog):
 
         self._pages: set[int] = set()
         self._page_count = 0
-        self._render_queue: list[int] = []
 
         self._result_pages: list[int] = []
         self._result_after = target_page_count
-
-        self._document = QPdfDocument(self)
-        self._document.load(path)
 
         self.setObjectName("appDialog")
         self.setModal(True)
@@ -76,17 +67,13 @@ class PdfPageSelectDialog(QDialog):
 
         self._setup_ui()
 
-        self._page_count = self._document.pageCount()
-        self._grid.set_page_count(self._page_count)
+        self._page_count = self._thumbs.load(path)
 
         # Az sayfalı PDF'lerde boş alan bırakmamak için yükseklik sayfaya uyar.
         rows = -(-self._page_count // _GRID_COLUMNS)
-        self._scroll.setFixedHeight(
+        self._thumbs.setFixedHeight(
             min(_GRID_HEIGHT, max(1, rows) * (THUMB_HEIGHT + 14) + 8)
         )
-
-        self._render_queue = list(range(self._page_count))
-        QTimer.singleShot(0, self._render_batch)
 
         self._update_controls()
 
@@ -143,10 +130,7 @@ class PdfPageSelectDialog(QDialog):
         self._select_all_button.setObjectName("opSecondaryButton")
         self._select_all_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self._select_all_button.setIcon(
-            qta.icon(
-                "fa5s.check-double",
-                color=self._theme_manager.icon_color(),
-            )
+            self._theme_manager.control_icon("fa5s.check-double")
         )
         self._select_all_button.clicked.connect(self._on_select_all)
 
@@ -160,28 +144,11 @@ class PdfPageSelectDialog(QDialog):
         layout.addSpacing(10)
 
         # Sayfa küçük resimleri
-        scroll = QScrollArea()
-        scroll.setObjectName("dashboardScrollArea")
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
-        scroll.setFixedHeight(_GRID_HEIGHT)
+        self._thumbs = PdfThumbnailPanel()
+        self._thumbs.setAccessibleName(tr("edit.page_list"))
+        self._thumbs.page_clicked.connect(self._on_page_clicked)
 
-        self._scroll = scroll
-
-        self._grid = PageThumbnailGrid(draggable=False)
-        self._grid.page_clicked.connect(self._on_page_clicked)
-
-        holder = QWidget()
-        holder.setObjectName("dashboardContent")
-
-        holder_layout = QVBoxLayout(holder)
-        holder_layout.setContentsMargins(0, 4, 4, 0)
-        holder_layout.addWidget(self._grid)
-        holder_layout.addStretch(1)
-
-        scroll.setWidget(holder)
-
-        layout.addWidget(scroll)
+        layout.addWidget(self._thumbs)
         layout.addSpacing(14)
 
         # Ekleme konumu
@@ -269,31 +236,6 @@ class PdfPageSelectDialog(QDialog):
         layout.addLayout(button_row)
 
     # ------------------------------------------------------------------
-    # Küçük resimler
-    # ------------------------------------------------------------------
-
-    def _render_batch(self) -> None:
-        if not shiboken6.isValid(self._document):
-            return
-
-        for _ in range(_THUMBS_PER_TICK):
-            if not self._render_queue:
-                return
-
-            index = self._render_queue.pop(0)
-
-            if index >= len(self._grid.thumbs):
-                continue
-
-            pixmap = render_page_thumbnail(self._document, index)
-
-            if pixmap is not None:
-                self._grid.thumbs[index].set_pixmap(pixmap)
-
-        if self._render_queue:
-            QTimer.singleShot(0, self._render_batch)
-
-    # ------------------------------------------------------------------
     # Seçim
     # ------------------------------------------------------------------
 
@@ -303,7 +245,7 @@ class PdfPageSelectDialog(QDialog):
         else:
             self._pages.add(page_number)
 
-        self._grid.set_selection(self._pages)
+        self._thumbs.set_selection(self._pages)
         self._update_controls()
 
     def _on_select_all(self) -> None:
@@ -312,7 +254,7 @@ class PdfPageSelectDialog(QDialog):
         else:
             self._pages = set(range(1, self._page_count + 1))
 
-        self._grid.set_selection(self._pages)
+        self._thumbs.set_selection(self._pages)
         self._update_controls()
 
     def _update_controls(self) -> None:
@@ -380,13 +322,7 @@ class PdfPageSelectDialog(QDialog):
         self.accept()
 
     def done(self, result: int) -> None:
-        self._render_queue.clear()
-
-        # Qt, close() sonrası da nesne yok edilene kadar dosyayı kilitli tutar.
-        if shiboken6.isValid(self._document):
-            self._document.close()
-
-            shiboken6.delete(self._document)
+        self._thumbs.clear()
 
         super().done(result)
 

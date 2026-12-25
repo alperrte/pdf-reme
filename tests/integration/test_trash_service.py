@@ -155,7 +155,7 @@ def test_move_to_trash_rejects_document_already_in_trash(tmp_path):
 
 
 def test_move_to_trash_raises_when_document_not_found(tmp_path):
-    engine, session, repository, service = create_test_environment(
+    engine, session, _repository, service = create_test_environment(
         tmp_path
     )
 
@@ -330,7 +330,7 @@ def test_permanently_delete_rejects_active_document(tmp_path):
 
 
 def test_permanently_delete_raises_when_document_not_found(tmp_path):
-    engine, session, repository, service = create_test_environment(
+    engine, session, _repository, service = create_test_environment(
         tmp_path
     )
 
@@ -396,8 +396,8 @@ def test_get_trashed_documents_returns_only_trashed_documents(tmp_path):
     first_trashed = service.move_to_trash(first.id)
     second_trashed = service.move_to_trash(second.id)
 
-    first_trashed.deleted_at = datetime(2026, 9, 10, 12, 0, 0)
-    second_trashed.deleted_at = datetime(2026, 9, 11, 12, 0, 0)
+    first_trashed.deleted_at = datetime.fromisoformat("2026-09-10T12:00:00")
+    second_trashed.deleted_at = datetime.fromisoformat("2026-09-11T12:00:00")
 
     repository.update(first_trashed)
     repository.update(second_trashed)
@@ -484,7 +484,7 @@ def test_clear_trash_removes_all_trashed_documents(tmp_path):
 
 
 def test_clear_trash_returns_zero_when_empty(tmp_path):
-    engine, session, repository, service = create_test_environment(
+    engine, session, _repository, service = create_test_environment(
         tmp_path
     )
 
@@ -503,7 +503,7 @@ def test_cleanup_expired_removes_old_and_keeps_recent_documents(
         tmp_path
     )
 
-    now = datetime(2026, 9, 12, 12, 0, 0)
+    now = datetime.fromisoformat("2026-09-12T12:00:00")
 
     old_document = create_document(
         tmp_path / "library" / "old.pdf"
@@ -552,7 +552,7 @@ def test_cleanup_expired_removes_document_at_exact_30_day_boundary(
         tmp_path
     )
 
-    now = datetime(2026, 9, 12, 12, 0, 0)
+    now = datetime.fromisoformat("2026-09-12T12:00:00")
 
     document = create_document(
         tmp_path / "library" / "boundary.pdf"
@@ -589,7 +589,7 @@ def test_cleanup_expired_ignores_document_without_deleted_at(
         tmp_path
     )
 
-    now = datetime(2026, 9, 12, 12, 0, 0)
+    now = datetime.fromisoformat("2026-09-12T12:00:00")
 
     document = create_document(
         tmp_path / "library" / "missing-date.pdf"
@@ -626,7 +626,7 @@ def test_cleanup_expired_removes_db_record_if_file_was_manually_deleted(
         tmp_path
     )
 
-    now = datetime(2026, 9, 12, 12, 0, 0)
+    now = datetime.fromisoformat("2026-09-12T12:00:00")
 
     document = create_document(
         tmp_path / "library" / "manual.pdf"
@@ -652,6 +652,73 @@ def test_cleanup_expired_removes_db_record_if_file_was_manually_deleted(
 
     assert deleted_count == 1
     assert repository.get_by_id(document.id) is None
+
+    session.close()
+    engine.dispose()
+
+
+@pytest.mark.parametrize("action", ("clear_trash", "cleanup_expired"))
+def test_undeletable_document_stays_and_does_not_stop_the_others(
+    tmp_path, monkeypatch, action
+):
+    engine, session, repository, service = create_test_environment(
+        tmp_path
+    )
+    documents = [
+        create_document(tmp_path / "library" / f"{name}.pdf")
+        for name in ("first", "locked", "last")
+    ]
+
+    for document in documents:
+        repository.add(document)
+
+    session.commit()
+
+    long_ago = datetime.fromisoformat("2020-01-01T12:00:00")
+
+    for document in documents:
+        service.move_to_trash(document.id).deleted_at = long_ago
+
+    session.commit()
+
+    unlink = Path.unlink
+
+    def locked_unlink(path, *args, **kwargs):
+        if path.stem == "locked":
+            raise PermissionError("dosya kilitli")
+
+        unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", locked_unlink)
+
+    assert getattr(service, action)() == 2
+    session.commit()
+
+    (remaining,) = service.get_trashed_documents()
+    assert remaining.display_name == "locked.pdf"
+    assert Path(remaining.stored_path).exists()
+
+    # Kilit kalkınca bir sonraki deneme bitirir.
+    monkeypatch.undo()
+    assert getattr(service, action)() == 1
+    assert service.get_trashed_documents() == []
+
+    session.close()
+    engine.dispose()
+
+
+def test_clear_trash_never_touches_files_outside_the_trash_folder(tmp_path):
+    engine, session, repository, service = create_test_environment(
+        tmp_path
+    )
+    document = create_document(tmp_path / "library" / "outside.pdf")
+    document.status = "trashed"
+    repository.add(document)
+    session.commit()
+
+    assert service.clear_trash() == 0
+    assert Path(document.stored_path).exists()
+    assert repository.get_by_id(document.id) is not None
 
     session.close()
     engine.dispose()

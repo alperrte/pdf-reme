@@ -1,9 +1,7 @@
 """Sıkıştırma adayının kaynakla yapısal eşliğini denetler."""
 
-import re
 import zlib
-from collections import Counter
-from collections.abc import Callable, Collection
+from collections.abc import Collection
 from enum import Enum
 from io import BytesIO
 from pathlib import Path
@@ -35,6 +33,9 @@ from pdf_reme.infrastructure.pdf.pdf_page_renderer import (
     render_page,
     render_size,
     visible_page_size,
+)
+from pdf_reme.infrastructure.pdf.syntax_check import (
+    has_new_syntax_problems,
 )
 
 
@@ -72,6 +73,11 @@ _ENCODING_KEYS = frozenset({"/Filter", "/DecodeParms"})
 _IMAGE_KEYS = frozenset(
     {"/Width", "/Height", "/BitsPerComponent", "/ColorSpace"}
 )
+# Renk dönüşümünde değişen girdiler. Küçük resim (/Thumb) silinir.
+_PAGE_COLOR_KEYS = frozenset({"/Contents", "/Resources", "/Group", "/Thumb"})
+_FIELD_COLOR_KEYS = frozenset({"/DA"})
+_ANNOTATION_COLOR_KEYS = _FIELD_COLOR_KEYS | {"/AP", "/C", "/IC", "/MK"}
+_STRUCTURE_CONTENT_KEYS = ("/Stm", "/Obj")
 _INFLATE_CHUNK_BYTES = 1024 * 1024
 # qpdf, Root /Extensions altındaki Adobe girdisini kayıtta yeniden yazar.
 _REWRITTEN_EXTENSION = "/ADBE"
@@ -87,49 +93,6 @@ _RASTER_PAGE_KEYS = frozenset(
     {"/Type", "/Parent", "/MediaBox", "/Resources", "/Contents", "/UserUnit"}
 )
 _RASTER_COLOR_SPACES = {"L": Name.DeviceGray, "RGB": Name.DeviceRGB}
-
-# qpdf uyarılarında dosyaya göre değişen konum ve sayılar.
-_WARNING_LOCATION = re.compile(
-    r"^.*?(?:offset \d+|object \d+ \d+)\)?: "
-)
-_NUMBER = re.compile(r"\d+")
-
-
-def has_new_syntax_problems(
-    original: pikepdf.Pdf,
-    output: pikepdf.Pdf,
-    source: Path,
-    candidate: Path,
-    cancellation: CancellationToken,
-    progress: Callable[[float], None] | None = None,
-) -> bool:
-    """Gerçek PDF'ler uyarıyla gelebilir; yalnızca kaynakta olmayan yeni
-    sorunlar sayılır."""
-
-    # Büyük taramalarda saniyeler sürer.
-    def advance(percent: int) -> None:
-        cancellation.raise_if_cancelled()
-
-        if progress is not None:
-            progress(percent / 100)
-
-    problems = output.check_pdf_syntax(advance)
-
-    return bool(
-        problems
-        and _normalized(problems, candidate)
-        - _normalized(original.check_pdf_syntax(advance), source)
-    )
-
-
-def _normalized(problems: list[str], path: Path) -> Counter:
-    return Counter(
-        _NUMBER.sub(
-            "N",
-            _WARNING_LOCATION.sub("", problem.replace(str(path), "")),
-        )
-        for problem in problems
-    )
 
 
 class PdfOutputValidator:
@@ -158,19 +121,18 @@ class PdfOutputValidator:
                     changed_image_ids,
                     token,
                 )
-                token.raise_if_cancelled()
 
-                if has_new_syntax_problems(
-                    original,
-                    output,
-                    source,
-                    candidate,
-                    token,
-                ):
-                    raise self._invalid(
-                        "Sıkıştırılmış PDF sözdizimi denetiminden "
-                        "geçemedi."
-                    )
+            token.raise_if_cancelled()
+
+            if has_new_syntax_problems(
+                source,
+                candidate,
+                token,
+                changed_data_is_checked=True,
+            ):
+                raise self._invalid(
+                    "Sıkıştırılmış PDF sözdizimi denetiminden geçemedi."
+                )
 
         except (
             pikepdf.PdfError,
@@ -181,6 +143,47 @@ class PdfOutputValidator:
         ) as error:
             raise self._invalid(
                 "Sıkıştırılmış PDF doğrulanamadı."
+            ) from error
+
+    def validate_recolored(
+        self,
+        source: Path,
+        candidate: Path,
+        cancellation: CancellationToken | None = None,
+    ) -> None:
+        """Rengi çevrilen belgede renk taşıyan girdiler dışında her şey
+        kaynaktakiyle aynı olmalı. Sayfaların görünüşünü `color_check`
+        karşılaştırır."""
+        token = cancellation or CancellationToken()
+
+        try:
+            with (
+                pikepdf.open(source) as original,
+                pikepdf.open(candidate) as output,
+            ):
+                self._compare_documents(
+                    original,
+                    output,
+                    frozenset(),
+                    token,
+                    recolored=True,
+                )
+
+            token.raise_if_cancelled()
+
+            if has_new_syntax_problems(source, candidate, token):
+                raise self._invalid(
+                    "Rengi çevrilen PDF sözdizimi denetiminden geçemedi."
+                )
+
+        except (
+            pikepdf.PdfError,
+            AttributeError,
+            TypeError,
+            ValueError,
+        ) as error:
+            raise self._invalid(
+                "Rengi çevrilen PDF doğrulanamadı."
             ) from error
 
     def validate_raster(
@@ -310,6 +313,7 @@ class PdfOutputValidator:
         output: pikepdf.Pdf,
         changed_image_ids: Collection[tuple[int, int]],
         token: CancellationToken,
+        recolored: bool = False,
     ) -> None:
         """İki nesne grafiğini birlikte, özyinelemesiz dolaşır."""
         page_pairs = self._page_pairs(original, output)
@@ -363,6 +367,7 @@ class PdfOutputValidator:
                     candidate,
                     structure,
                     changed_image_ids,
+                    recolored,
                 )
             )
 
@@ -452,6 +457,7 @@ class PdfOutputValidator:
         candidate,
         structure: _Structure,
         changed_image_ids: Collection[tuple[int, int]],
+        recolored: bool,
     ) -> list[tuple]:
         """İki değeri karşılaştırır; sırada bekleyecek alt çiftleri döner."""
         if isinstance(source, Stream):
@@ -469,11 +475,16 @@ class PdfOutputValidator:
             if not isinstance(candidate, Dictionary):
                 raise self._mismatch(structure)
 
+            ignored = self._equal_media_box(source, candidate)
+
+            if recolored:
+                ignored |= self._color_keys(source)
+
             return self._entry_pairs(
                 source,
                 candidate,
                 self._structure_of(source, structure),
-                self._equal_media_box(source, candidate),
+                ignored,
             )
 
         if isinstance(source, Array):
@@ -496,6 +507,21 @@ class PdfOutputValidator:
             raise self._mismatch(structure)
 
         return []
+
+    def _color_keys(self, source) -> frozenset[str]:
+        """Renk dönüşümünün değiştirebildiği girdiler."""
+        if source.get("/Type") in (Name.Page, Name.Pages):
+            return _PAGE_COLOR_KEYS
+
+        if "/Rect" in source:
+            return _ANNOTATION_COLOR_KEYS
+
+        # Yapı ağacı, içeriği taşıyan formun yeni hâlini gösterir.
+        return _FIELD_COLOR_KEYS | {
+            key
+            for key in _STRUCTURE_CONTENT_KEYS
+            if isinstance(source.get(key), Stream)
+        }
 
     def _equal_media_box(
         self,

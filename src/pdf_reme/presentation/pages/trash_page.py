@@ -1,7 +1,5 @@
 from datetime import datetime
 
-import qtawesome as qta
-
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QHBoxLayout,
@@ -21,7 +19,7 @@ class TrashPage(DocumentListPage):
     description_key = "placeholder.trash.description"
     empty_key = "trash.empty"
     card_variant = "trash"
-    bulk_actions = [
+    bulk_actions = (
         BulkAction("restore", "bulk.restore", "fa5s.undo"),
         BulkAction(
             "delete_forever",
@@ -29,7 +27,7 @@ class TrashPage(DocumentListPage):
             "fa5s.trash",
             danger=True,
         ),
-    ]
+    )
 
     def _fetch_documents(self) -> list[Document]:
         # deleted_at'e göre azalan (en yeni önce) sırada döner.
@@ -71,10 +69,7 @@ class TrashPage(DocumentListPage):
         super().apply_theme()
 
         self._clear_button.setIcon(
-            qta.icon(
-                "fa5s.trash-alt",
-                color=self._theme_manager.icon_color(),
-            )
+            self._theme_manager.control_icon("fa5s.trash-alt")
         )
 
     def _after_filters_applied(self) -> None:
@@ -163,8 +158,20 @@ class TrashPage(DocumentListPage):
         if not confirmed:
             return
 
-        backend_gateway.clear_trash()
+        self._delete_forever(self._all_documents)
         self.refresh()
+
+    def _delete_forever(self, documents: list[Document]) -> None:
+        failed = self._run_for_each(
+            backend_gateway.permanently_delete, documents
+        )
+
+        if failed:
+            self._show_bulk_action_error(
+                "trash.delete_forever_bulk_failed_body",
+                failed=failed,
+                total=len(documents),
+            )
 
     # ------------------------------------------------------------------
     # Toplu eylemler
@@ -179,14 +186,9 @@ class TrashPage(DocumentListPage):
             if not self._confirm_restore(documents):
                 return False
 
-            failed = 0
-
-            for document in documents:
-                try:
-                    backend_gateway.restore_from_trash(document.id)
-
-                except backend_gateway.OperationError:
-                    failed += 1
+            failed = self._run_for_each(
+                backend_gateway.restore_from_trash, documents
+            )
 
             if failed:
                 self._show_bulk_action_error(
@@ -201,21 +203,7 @@ class TrashPage(DocumentListPage):
             if not self._confirm_delete_forever(documents):
                 return False
 
-            failed = 0
-
-            for document in documents:
-                try:
-                    backend_gateway.permanently_delete(document.id)
-
-                except backend_gateway.OperationError:
-                    failed += 1
-
-            if failed:
-                self._show_bulk_action_error(
-                    "trash.delete_forever_bulk_failed_body",
-                    failed=failed,
-                    total=len(documents),
-                )
+            self._delete_forever(documents)
 
             return True
 

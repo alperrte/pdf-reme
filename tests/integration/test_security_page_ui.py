@@ -105,6 +105,7 @@ def test_security_eye_action_cursor_tooltip_and_value_preserved(tmp_path):
         text=True,
         encoding="utf-8",
         timeout=120,
+        check=False,
     )
 
     assert result.returncode == 0, result.stdout + result.stderr

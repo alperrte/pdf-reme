@@ -2,7 +2,6 @@ from pathlib import Path
 
 import qtawesome as qta
 from pypdf import PdfReader
-
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
@@ -11,12 +10,14 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
+    QScrollArea,
     QStackedWidget,
     QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
+from pdf_reme.infrastructure.pdf.pypdf_errors import PDF_READ_ERRORS
 from pdf_reme.presentation import backend_gateway
 from pdf_reme.presentation.pages.pdf_tool_page import PdfToolPage
 from pdf_reme.presentation.widgets.app_dialog import AppDialog
@@ -24,6 +25,8 @@ from pdf_reme.presentation.widgets.option_check_box import OptionCheckBox
 
 _ENCRYPT_INDEX = 0
 _DECRYPT_INDEX = 1
+
+_SCROLLBAR_GAP = 12
 
 
 class SecurityPage(PdfToolPage):
@@ -93,12 +96,24 @@ class SecurityPage(PdfToolPage):
 
         card_layout.addWidget(self._form_stack)
 
-        card_row = QHBoxLayout()
-        card_row.addWidget(card)
+        # Kart önce kendi üst sınırına kadar genişler, boşluk ondan arta kalandır.
+        content = QWidget()
+        content.setObjectName("dashboardContent")
+
+        card_row = QHBoxLayout(content)
+        card_row.setContentsMargins(0, 0, _SCROLLBAR_GAP, 0)
+        card_row.addWidget(card, 100, Qt.AlignmentFlag.AlignTop)
         card_row.addStretch(1)
 
-        layout.addLayout(card_row)
-        layout.addStretch(1)
+        # Alçak pencerede alanlar ezilmesin, form kaysın.
+        self._scroll = QScrollArea()
+        self._scroll.setObjectName("dashboardScrollArea")
+        self._scroll.setWidgetResizable(True)
+        self._scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self._scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._scroll.setWidget(content)
+
+        layout.addWidget(self._scroll, 1)
 
         return page
 
@@ -255,10 +270,18 @@ class SecurityPage(PdfToolPage):
             self._dec_name.clear()
             return
 
-        stem = Path(self._paths[0]).stem
+        for name_input, suffix_key in self._default_names():
+            self._set_default_name(name_input, suffix_key)
 
-        self._enc_name.setText(f"{stem}_sifreli")
-        self._dec_name.setText(f"{stem}_kilitsiz")
+    def _default_names(self) -> tuple[tuple[QLineEdit, str], ...]:
+        return (
+            (self._enc_name, "security.encrypted_suffix"),
+            (self._dec_name, "security.decrypted_suffix"),
+        )
+
+    def _set_default_name(self, name_input: QLineEdit, suffix_key: str) -> None:
+        suffix = self._language_manager.tr(suffix_key)
+        name_input.setText(f"{Path(self._paths[0]).stem}{suffix}")
 
     def _refresh_content(self) -> None:
         tr = self._language_manager.tr
@@ -349,7 +372,12 @@ class SecurityPage(PdfToolPage):
         self._dec_button.setText(tr("security.decrypt_action"))
 
         for _edit, action in self._eye_actions:
-            action.setToolTip(self._eye_tooltip(action))
+            action.setText(self._eye_tooltip(action))
+
+        if self._paths:
+            for name_input, suffix_key in self._default_names():
+                if not name_input.isModified():
+                    self._set_default_name(name_input, suffix_key)
 
         self._enc_owner.setPlaceholderText(tr("security.owner_placeholder"))
 
@@ -372,13 +400,15 @@ class SecurityPage(PdfToolPage):
                     color=color,
                 )
             )
-            action.setToolTip(self._eye_tooltip(action))
+            action.setText(self._eye_tooltip(action))
 
     def _apply_content_theme(self) -> None:
         self._apply_eye_icons()
 
-        self._enc_button.setIcon(qta.icon("fa5s.lock", color="#FFFFFF"))
-        self._dec_button.setIcon(qta.icon("fa5s.lock-open", color="#FFFFFF"))
+        theme = self._theme_manager
+
+        self._enc_button.setIcon(theme.primary_icon("fa5s.lock"))
+        self._dec_button.setIcon(theme.primary_icon("fa5s.lock-open"))
 
     # ------------------------------------------------------------------
     # İşlem
@@ -468,7 +498,7 @@ class SecurityPage(PdfToolPage):
         try:
             PdfReader(document.stored_path)
 
-        except Exception:
+        except PDF_READ_ERRORS:
             # Şifreli çıktı doğrulanamadı; hiçbir temizlik adımı çalıştırılmaz.
             return
 

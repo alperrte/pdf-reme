@@ -22,11 +22,18 @@ from pdf_reme.application.enhancement.result import (
     PageTreatment,
 )
 from pdf_reme.infrastructure.pdf.enhancement.image_encoder import (
+    COARSE_JPEG_QUALITY,
+    SourceCoding,
     encode_image,
 )
 from pdf_reme.infrastructure.pdf.enhancement.image_filters import (
     FilteredImage,
     apply_adjustments,
+)
+from pdf_reme.infrastructure.pdf.enhancement.page_annotations import (
+    MovedAnnotation,
+    moved_annotations,
+    placed_annotations,
 )
 from pdf_reme.infrastructure.pdf.enhancement.page_canvas import (
     PageLayout,
@@ -37,10 +44,12 @@ from pdf_reme.infrastructure.pdf.enhancement.page_canvas import (
 )
 from pdf_reme.infrastructure.pdf.enhancement.page_content import (
     RewrittenContent,
+    copy_stream,
     rewrite_content,
     unused_name,
 )
 from pdf_reme.infrastructure.pdf.enhancement.page_geometry import (
+    IDENTITY_OPERANDS,
     PageFrame,
     Rect,
     bounds,
@@ -58,6 +67,8 @@ from pdf_reme.infrastructure.pdf.enhancement.scan_analyzer import (
 
 # Otomatik düzeltmede sayfa bundan çok küçülecekse düzeltme yapılmaz.
 _MIN_AUTO_SCALE = 0.85
+# Bundan küçük eğimde dik kalan form alanı göze çarpmaz (derece).
+_VISIBLE_TILT = 2.0
 # Kırpılan sayfada içeriğin çevresinde kalan boşluk: 5 mm.
 _CROP_MARGIN_POINTS = 14.2
 # Kırpma sayfayı en az bu kadar küçültmüyorsa yapılmaz.
@@ -68,9 +79,6 @@ THUMBNAIL_DPI = 12
 # hiçbir piksel bundan çok değişemez.
 _LOOK_PIXELS = 1_500_000
 _MAX_LOOK_DIFFERENCE = 8
-
-# Annotation'ın sayfa koordinatı taşıyan nokta listeleri.
-_POINT_KEYS = ("/QuadPoints", "/L", "/Vertices", "/CL")
 
 
 @dataclass(frozen=True)
@@ -225,20 +233,30 @@ def enhance_page(
     image = apply_adjustments(
         pixels, measured, adjustments, layout.dpi, clean_edges
     )
-    moved = _moved_annotations(page, layout.frame, geometry)
+    moved = (
+        []
+        if geometry.is_identity
+        else moved_annotations(
+            pdf, page, _in_user_space(geometry, layout.frame), geometry.scale
+        )
+    )
     crop = (
-        _crop_rect(layout, measured, moved)
+        _crop_rect(page, layout, measured, moved)
         if options.edges == EdgeMode.CROP and not layout.has_overlay
         else None
     )
     content = rewrite_content(pdf, page, layout.in_overlay)
-    stream = encode_image(pdf, image, layout.source_quality)
+    coding = layout.source_coding
+
+    if not measured.summary.detail:
+        coding = SourceCoding(COARSE_JPEG_QUALITY, coding.jpx_bits)
+
+    stream = encode_image(pdf, image, coding)
     size_bytes = len(stream.read_raw_bytes())
     _write_page(pdf, page, layout, geometry, content, stream)
 
-    for annotation, values in moved:
-        for key, value in values.items():
-            annotation[key] = Array(value)
+    for item in moved:
+        item.apply()
 
     if crop is not None:
         page.obj["/CropBox"] = Array(
@@ -254,6 +272,8 @@ def enhance_page(
             scale=round(geometry.scale, 4),
             adjustments=adjustments,
             is_coarse=is_too_coarse(measured.summary, adjustments),
+            has_upright_items=abs(geometry.angle) >= _VISIBLE_TILT
+            and any(item.stays_upright for item in moved),
         ),
         size_bytes,
         None if layout.has_overlay else _thumbnail(image, layout, crop),
@@ -392,9 +412,10 @@ def _warp(values: np.ndarray, moved: np.ndarray, method: int, border):
 
 
 def _crop_rect(
+    page: pikepdf.Page,
     layout: PageLayout,
     measured: ScanMeasurements,
-    moved: list[tuple[Dictionary, dict]],
+    moved: list[MovedAnnotation],
 ) -> Rect | None:
     """İçeriği ve annotation'ları boşluğuyla saran alan, ekran uzayında."""
     if measured.content is None:
@@ -403,9 +424,13 @@ def _crop_rect(
     frame = layout.frame
     points = [_content_points(layout, measured)]
 
-    for annotation, values in moved:
-        rect = values.get("/Rect") or [float(v) for v in annotation["/Rect"]]
-        points.append(transform_points(frame.to_display, rect))
+    rects = [item.rect for item in moved] or [
+        annotation["/Rect"] for annotation in placed_annotations(page)
+    ]
+    points += [
+        transform_points(frame.to_display, [float(v) for v in rect])
+        for rect in rects
+    ]
 
     content = bounds(np.concatenate(points))
     crop = Rect(
@@ -421,110 +446,15 @@ def _crop_rect(
     return crop
 
 
-def separate_annotations(
-    pdf: pikepdf.Pdf,
-    page: pikepdf.Page,
-    seen: set[tuple[int, int]],
-) -> None:
-    """Önceki sayfalarla (`seen`) paylaşılan bağlantı ve notları kopyalar:
-    her sayfanınki kendi taramasıyla taşınmalıdır."""
-    annotations = page.obj.get("/Annots")
-
-    if not isinstance(annotations, Array):
-        return
-
-    is_shared = annotations.is_indirect and annotations.objgen in seen
-    is_changed = is_shared
-    own = []
-    used = {annotations.objgen} if annotations.is_indirect else set()
-
-    for annotation in annotations:
-        if isinstance(annotation, Dictionary):
-            if annotation.is_indirect:
-                is_copied = annotation.objgen in seen
-                used.add(annotation.objgen)
-            else:
-                is_copied = is_shared
-
-            if is_copied:
-                annotation = pdf.make_indirect(Dictionary(annotation))
-                is_changed = True
-
-                if "/P" in annotation:
-                    annotation["/P"] = page.obj
-
-        own.append(annotation)
-
-    if is_changed:
-        page.obj["/Annots"] = Array(own)
-
-    seen |= used
-
-
-def _moved_annotations(
-    page: pikepdf.Page,
-    frame: PageFrame,
-    geometry: _Geometry,
-) -> list[tuple[Dictionary, dict[str, list[float]]]]:
-    """Bağlantı, form alanı ve notlar ile alacakları değerler: hepsi,
-    altlarındaki tarama ile taşınır."""
-    annotations = [
-        annotation
-        for annotation in page.obj.get("/Annots", [])
-        if isinstance(annotation, Dictionary) and "/Rect" in annotation
-    ]
-
-    if geometry.is_identity:
-        return [(annotation, {}) for annotation in annotations]
-
-    user = _in_user_space(geometry, frame)
-    moved = []
-
-    for annotation in annotations:
-        rect = bounds(
-            np.reshape([float(v) for v in annotation["/Rect"]], (2, 2))
-        )
-        # Kutu eksenlere paralel kalır: merkezi taşınır, dönmez.
-        center = transform_points(
-            user,
-            [((rect.left + rect.right) / 2, (rect.bottom + rect.top) / 2)],
-        )[0]
-        half = np.array((rect.width, rect.height)) / 2 * geometry.scale
-        values = {
-            "/Rect": _rounded(np.concatenate((center - half, center + half)))
-        }
-
-        for key in _POINT_KEYS:
-            if key in annotation:
-                values[key] = _moved_points(user, annotation[key])
-
-        if "/InkList" in annotation:
-            values["/InkList"] = [
-                Array(_moved_points(user, stroke))
-                for stroke in annotation["/InkList"]
-            ]
-
-        moved.append((annotation, values))
-
-    return moved
-
-
 def _in_user_space(geometry: _Geometry, frame: PageFrame) -> np.ndarray:
     return frame.to_display @ geometry.matrix @ frame.to_user
 
 
-def _moved_points(user: np.ndarray, values) -> list[float]:
-    numbers = [float(value) for value in values]
-
-    return _rounded(transform_points(user, numbers).ravel())
-
-
-def _rounded(values) -> list[float]:
-    return [round(float(value), 4) for value in values]
-
-
 def _numbers(rect: Rect) -> list[float]:
-    return _rounded((rect.left, rect.bottom, rect.right, rect.top))
+    return [
+        round(value, 4)
+        for value in (rect.left, rect.bottom, rect.right, rect.top)
+    ]
 
 
 def _write_page(
@@ -540,10 +470,17 @@ def _write_page(
     name = unused_name(images.keys(), "/PdfRemeScan")
     images[name] = pdf.make_indirect(stream)
     resources["/XObject"] = images
+    user = _in_user_space(geometry, layout.frame)
+
+    if not geometry.is_identity and "/Pattern" in resources:
+        resources["/Pattern"] = _moved_patterns(
+            pdf, resources["/Pattern"], user
+        )
+
     data = b"q %s cm %s Do Q\nq %s cm\n%s\nQ" % (
         _matrix_text(layout.placement),
         name.encode(),
-        _matrix_text(_in_user_space(geometry, layout.frame)),
+        _matrix_text(user),
         content.data,
     )
     contents = pdf.make_stream(data)
@@ -553,6 +490,28 @@ def _write_page(
     # Eski görüntünün küçük resmi artık sayfayı göstermez.
     if Name.Thumb in page.obj:
         del page.obj[Name.Thumb]
+
+
+def _moved_patterns(
+    pdf: pikepdf.Pdf,
+    patterns: Dictionary,
+    user: np.ndarray,
+) -> Dictionary:
+    """Desen, `cm` ile değil sayfanın kendi koordinatlarıyla yerleşir;
+    dönüşümü kendisine yazılır."""
+    moved = Dictionary()
+
+    for name, pattern in patterns.items():
+        copy = (
+            copy_stream(pdf, pattern)
+            if isinstance(pattern, pikepdf.Stream)
+            else Dictionary(pattern)
+        )
+        placement = matrix(pattern.get("/Matrix", IDENTITY_OPERANDS)) @ user
+        copy["/Matrix"] = Array(operands(placement))
+        moved[name] = pdf.make_indirect(copy)
+
+    return moved
 
 
 def _matrix_text(value: np.ndarray) -> bytes:

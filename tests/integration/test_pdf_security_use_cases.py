@@ -1,4 +1,3 @@
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -103,10 +102,10 @@ def test_encrypt_creates_generated_document(
     (
         engine,
         session,
-        repository,
-        paths,
+        _repository,
+        _paths,
         encrypt_use_case,
-        decrypt_use_case,
+        _decrypt_use_case,
     ) = create_environment(tmp_path)
 
     source = create_pdf(
@@ -145,8 +144,8 @@ def test_decrypt_creates_generated_document(
     (
         engine,
         session,
-        repository,
-        paths,
+        _repository,
+        _paths,
         encrypt_use_case,
         decrypt_use_case,
     ) = create_environment(tmp_path)
@@ -191,10 +190,10 @@ def test_extension_is_added(
     (
         engine,
         session,
-        repository,
-        paths,
+        _repository,
+        _paths,
         encrypt_use_case,
-        decrypt_use_case,
+        _decrypt_use_case,
     ) = create_environment(tmp_path)
 
     source = create_pdf(
@@ -222,10 +221,10 @@ def test_same_name_does_not_overwrite(
     (
         engine,
         session,
-        repository,
-        paths,
+        _repository,
+        _paths,
         encrypt_use_case,
-        decrypt_use_case,
+        _decrypt_use_case,
     ) = create_environment(tmp_path)
 
     source = create_pdf(
@@ -259,10 +258,10 @@ def test_path_traversal_is_rejected(
     (
         engine,
         session,
-        repository,
-        paths,
+        _repository,
+        _paths,
         encrypt_use_case,
-        decrypt_use_case,
+        _decrypt_use_case,
     ) = create_environment(tmp_path)
 
     source = create_pdf(
@@ -293,7 +292,7 @@ def test_db_failure_removes_output(
         repository,
         paths,
         encrypt_use_case,
-        decrypt_use_case,
+        _decrypt_use_case,
     ) = create_environment(tmp_path)
 
     source = create_pdf(

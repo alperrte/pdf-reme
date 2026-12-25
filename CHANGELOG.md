@@ -3,6 +3,74 @@
 Biçim [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/) düzenini izler; sürümler
 [Semantic Versioning](https://semver.org/lang/tr/) kuralına uyar.
 
+## [1.4.0] - 2026-12-26
+
+V1'in son kararlılık sürümü. Yeni bir araç getirmez; mevcut araçları hızlandırır, küçültür ve
+bilinen sorunlarını giderir.
+
+### Eklendi
+
+- **Sıkıştırmada renk modu:** orijinal renkler, gri tonlama veya siyah-beyaz. Sayfa görüntüye
+  çevrilmez; metin, OCR katmanı, bağlantılar ve formlar çalışmaya devam eder. Siyah-beyazda
+  ayrıntısı kaybolacak sayfa gri yapılır ve sonuçta bildirilir.
+- **Bates çakışma denetimi:** numaranın kaç sayfada içeriğin üstüne geldiği yazar, daha uygun konum
+  tek tıkla seçilir. İstenirse yalnızca çakışan sayfada boş konuma geçilir.
+- Bates ön ek ve son ekinde ₺, Arapça ve İbranice gibi sağdan sola yazılar, Çince, Japonca, Korece
+  ve başka alfabeler. Yazılamayan karakter varsa iş başlamadan söylenir.
+- Bates'te büyük sayfalar için orantılı büyütme (varsayılan kapalı).
+- Dijital imzalı veya yanında `.p7s` imza dosyası olan kaynaklar için bütün araçlarda uyarı.
+- Görsel maske sayısı ve boyutu sıkıştırma analizinde ayrı gösterilir.
+- Tarama iyileştirmede dosya büyürse PDF Sıkıştır önerisi.
+- Bütün düğme ve alanlarda ekran okuyucular için iki dilde ad; klavyede görünür odak halkası.
+
+### Değişti
+
+- **Paketler küçüldü:** Setup 287 → 159 MiB, Portable 406 → 247 MiB. Office dönüştürme çevrimdışı
+  çalışmaya devam eder.
+- **Açılış hızlandı:** aynı bilgisayarda 7,8 sn → 1,7 sn; boşta bellek 154 → 86 MiB.
+- Binlerce belgeli kütüphanede ve yüzlerce sayfalık PDF'te pencere donmaz; yalnızca görünen
+  sayfalar çizilir. Belge araması Türkçe büyük/küçük harfi doğru eşler.
+- Tahmini sıkıştırma sonucu gerçek kodlayıcıdan alınan örneklerle hesaplanır. Hiç bakılmamış 66
+  belgede sonuçların %94,7'si tahmin aralığında kaldı.
+- Tarama iyileştirme çıktısı kaynağın boyutuna daha yakın kalır; düşük çözünürlüklü sayfada ince
+  harfler korunur.
+- PDF şifreleme, AES-256'nın güncel sürümünü (PDF 2.0, revision 6) kullanır. Eski çıktılar
+  açılmaya devam eder.
+- **Çöp kutusu artık ekranda yazdığı gibi çalışır:** 30 günü dolan belgeler kalıcı silinir. Önceki
+  sürümler silmiyordu. Güncellemeden önce çöpte olan belgeler için süre, bu sürümün ilk
+  açılışından başlar.
+
+### Düzeltildi
+
+- Bölme ve PDF → JPG, adında `[1]` gibi karakterler olan çıktılarda var olan dosyanın üzerine
+  yazabiliyordu.
+- Bölme, birleştirme ve sayfa düzenleme artık bağlantıları, yer imlerini ve form alanlarını korur.
+- Tarama iyileştirme, fotoğrafı çekilmiş belgelerde soluk yazıyı siliyor ve basılı renkli zeminleri
+  beyazlatıyordu.
+- Elle döndürülen sayfada desenler ve not görünümleri sayfayla birlikte döner.
+- Uzun oturumlarda belleğin giderek büyümesi.
+- Dönüştürme, birleştirme veya düzenleme sürerken pencere kapatılınca uygulamanın donması ve bir
+  dakikadan uzun işte çökmesi. Pencere hemen kapanır, süren iş yarım kalmaz.
+- Alçak pencerede şifreleme formunun ve kenar çubuğunun kesilmesi; İngilizce arayüzde Türkçe çıktı
+  adları.
+
+### Güvenlik
+
+- Standart dışı ve sonradan eklenmiş dijital imzalar da tanınır; imzalı PDF işlenmez veya uyarı
+  gösterilir ([ayrıntı](docs/pdf-signatures.md)).
+- Yarıda kalan ya da kütüphaneye kaydedilemeyen işlem ne dosya ne kayıt bırakır.
+- Qt Virtual Keyboard ve LibreOffice'in Poppler tabanlı PDF açma aracı paketten çıkarıldı. Her
+  bileşenin lisans metni pakette bulunur ([envanter](docs/licenses.md)).
+
+### Bilinen sınırlar
+
+- Dosyalar OneDrive klasörüne yazılarak denendi, ancak buluta eşitleme sürerken kaydetme
+  doğrulanamadı ([#8](https://github.com/alperrte/pdf-reme/issues/8)).
+- Bölme, bağlantı ve formları koruduğu için çok sayfalı belgelerde V1.3.0'dan yavaştır.
+- Çıktının PDF/A uyumu resmî bir doğrulayıcıyla denetlenmedi.
+
+Ölçümler ve V1.3.0 karşılaştırması: [docs/benchmarks/v1.4.md](docs/benchmarks/v1.4.md).
+
 ## [1.3.0] - 2026-12-25
 
 ### Eklendi
@@ -111,5 +179,8 @@ Bilinen sınırlamalar ve ölçümler: [docs/benchmarks/v1.2.md](docs/benchmarks
 İlk kararlı sürüm: PDF görüntüleme, sayfa düzenleme, birleştirme, bölme, dönüştürme, sıkıştırma,
 şifreleme ve yerel kütüphane.
 
+[1.4.0]: https://github.com/alperrte/pdf-reme/compare/v1.3.0...v1.4.0
+[1.3.0]: https://github.com/alperrte/pdf-reme/compare/v1.2.0...v1.3.0
+[1.2.0]: https://github.com/alperrte/pdf-reme/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/alperrte/pdf-reme/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/alperrte/pdf-reme/releases/tag/v1.0.0

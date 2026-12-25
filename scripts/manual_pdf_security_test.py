@@ -37,7 +37,6 @@ from pdf_reme.shared.paths.app_paths import (
     AppPaths,
 )
 
-
 PASSWORD = "PDF-REME-123"
 
 

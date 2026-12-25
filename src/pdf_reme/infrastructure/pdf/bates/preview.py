@@ -5,17 +5,23 @@ import logging
 import math
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 import numpy as np
 import pikepdf
 from pikepdf import Dictionary, Name
 
-from pdf_reme.application.bates.preview import BatesPreviewRequest
+from pdf_reme.application.bates.preview import (
+    BatesPreviewRequest,
+    BatesPreviewResult,
+)
 from pdf_reme.application.compression.cancellation import (
     CancellationToken,
 )
 from pdf_reme.application.enhancement.result import PreviewImage
+from pdf_reme.infrastructure.pdf.bates.page_ink import PageInk, read_ink
 from pdf_reme.infrastructure.pdf.bates.stamp import (
     PageStamper,
     StampedPage,
@@ -42,6 +48,13 @@ logger = logging.getLogger(__name__)
 _MAX_PIXELS = 4_000_000
 
 
+@dataclass(frozen=True)
+class _DrawnPage:
+    number: int
+    pixels: np.ndarray
+    ink: PageInk | None
+
+
 class PdfBatesPreview:
     """Açık belge. Son sayfanın çizimi saklanır: ayar değiştiğinde
     yalnızca numara yeniden çizilir."""
@@ -50,7 +63,7 @@ class PdfBatesPreview:
         source = Path(source_path)
         check_source_file(source)
         self._pdf = open_compressible_source(source)
-        self._drawn: tuple[int, np.ndarray] | None = None
+        self._drawn: _DrawnPage | None = None
 
     @property
     def page_count(self) -> int:
@@ -65,32 +78,48 @@ class PdfBatesPreview:
         page_number: int,
         request: BatesPreviewRequest,
         cancellation: CancellationToken | None = None,
-    ) -> PreviewImage:
+    ) -> BatesPreviewResult:
         """Boyutu okunamayan sayfada PDF_OBJECT_ERRORS yükseltir."""
         token = cancellation or CancellationToken()
         token.raise_if_cancelled()
         page = self._pdf.pages[page_number - 1]
-        pixels = self._draw_page(page_number, page)
+        drawn = self._draw_page(page_number, page)
         token.raise_if_cancelled()
 
-        if request.number is not None:
-            pixels = _with_number(pixels, self._pdf, page, request)
+        if request.number is None:
+            return BatesPreviewResult(_image(drawn.pixels))
 
-        height, width = pixels.shape[:2]
+        pixels, stamped = _with_number(drawn, self._pdf, page, request)
 
-        return PreviewImage(width, height, pixels.tobytes())
+        return BatesPreviewResult(
+            _image(pixels), stamped.position, stamped.overlaps
+        )
 
     def _draw_page(
         self,
         page_number: int,
         page: pikepdf.Page,
-    ) -> np.ndarray:
-        if self._drawn is None or self._drawn[0] != page_number:
+    ) -> _DrawnPage:
+        if self._drawn is None or self._drawn.number != page_number:
             # Yeni sayfa çizilirken öncekinin pikselleri durmasın.
             self._drawn = None
-            self._drawn = page_number, _page_pixels(self._pdf, page)
+            pixels = _page_pixels(self._pdf, page)
 
-        return self._drawn[1]
+            with single_page(self._pdf, page) as single:
+                ink = read_ink(
+                    page,
+                    partial(render_first_page, single, annotations=True),
+                )
+
+            self._drawn = _DrawnPage(page_number, pixels, ink)
+
+        return self._drawn
+
+
+def _image(pixels: np.ndarray) -> PreviewImage:
+    height, width = pixels.shape[:2]
+
+    return PreviewImage(width, height, pixels.tobytes())
 
 
 def _page_pixels(pdf: pikepdf.Pdf, page: pikepdf.Page) -> np.ndarray:
@@ -127,11 +156,12 @@ def _drawable_copy(
 
 
 def _with_number(
-    pixels: np.ndarray,
+    drawn: _DrawnPage,
     pdf: pikepdf.Pdf,
     page: pikepdf.Page,
     request: BatesPreviewRequest,
-) -> np.ndarray:
+) -> tuple[np.ndarray, StampedPage]:
+    pixels = drawn.pixels
     height, width = pixels.shape[:2]
     text = request.format.text(request.number)
 
@@ -146,21 +176,43 @@ def _with_number(
         )
         blank.pages.append(pikepdf.Page(blank.make_indirect(copied)))
         stamped = PageStamper(blank, request.style, request.format).stamp(
-            blank.pages[0], text
+            blank.pages[0], text, drawn.ink
+        )
+        # Notlar ve form alanları numaranın üstünde durur.
+        numbered = (
+            _drawn_with_number(pdf, page, request, drawn.ink, (width, height))
+            if _is_covered(page, stamped)
+            else None
         )
 
-        if not _is_covered(page, stamped):
+        if numbered is None:
             layer = render_first_layer(blank, (width, height))
+            numbered = _combined(pixels, layer, PageFrame.of(page), stamped)
 
-            return _combined(pixels, layer, PageFrame.of(page), stamped)
+    return numbered, stamped
 
-    # Notlar ve form alanları numaranın üstünde durur.
-    with _drawable_copy(pdf, page) as single:
-        PageStamper(single, request.style, request.format).stamp(
-            single.pages[0], text
+
+def _drawn_with_number(
+    pdf: pikepdf.Pdf,
+    page: pikepdf.Page,
+    request: BatesPreviewRequest,
+    ink: PageInk | None,
+    size: tuple[int, int],
+) -> np.ndarray | None:
+    """Çıktıdaki sayfanın kendisi; çizilemiyorsa None."""
+    try:
+        with _drawable_copy(pdf, page) as single:
+            PageStamper(single, request.style, request.format).stamp(
+                single.pages[0], request.format.text(request.number), ink
+            )
+
+            return render_first_page(single, size, annotations=True)
+    except (PageSkipped, *PDF_OBJECT_ERRORS) as error:
+        logger.warning(
+            "Numaralı sayfa çizilemedi: %s", type(error).__name__
         )
 
-        return render_first_page(single, (width, height), annotations=True)
+        return None
 
 
 def _is_covered(page: pikepdf.Page, stamped: StampedPage) -> bool:

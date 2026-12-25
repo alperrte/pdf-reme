@@ -3,17 +3,23 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
 from pypdf import PdfReader
 
+from pdf_reme.infrastructure.pdf.output_publisher import OutputPublisher
+
+
 class OfficeToPdfService:
-    SUPPORTED_EXTENSIONS = {
-        ".doc",
-        ".docx",
-        ".ppt",
-        ".pptx",
-        ".xls",
-        ".xlsx",
-    }
+    SUPPORTED_EXTENSIONS = frozenset(
+        {
+            ".doc",
+            ".docx",
+            ".ppt",
+            ".pptx",
+            ".xls",
+            ".xlsx",
+        }
+    )
 
     def __init__(
         self,
@@ -43,11 +49,6 @@ class OfficeToPdfService:
         )
 
         soffice_path = self._resolve_soffice()
-
-        target_path.parent.mkdir(
-            parents=True,
-            exist_ok=True,
-        )
 
         with tempfile.TemporaryDirectory(
             prefix="pdf_reme_office_"
@@ -83,6 +84,9 @@ class OfficeToPdfService:
                         "--nologo",
                         "--nodefault",
                         "--nofirststartwizard",
+                        # Çökme dökümü belgeden parçalar içerebilir; diskte
+                        # bırakılmaz.
+                        "-env:CrashDumpEnable=false",
                         (
                             "-env:UserInstallation="
                             f"{profile_path.resolve().as_uri()}"
@@ -153,17 +157,7 @@ class OfficeToPdfService:
                     "oluşturmadı."
                 ) from exc
 
-            try:
-                shutil.move(
-                    str(generated_pdf),
-                    str(target_path),
-                )
-
-            except Exception:
-                if target_path.exists():
-                    target_path.unlink()
-
-                raise
+            OutputPublisher().publish(generated_pdf, target_path)
 
         return target_path
 

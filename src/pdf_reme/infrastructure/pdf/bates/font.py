@@ -1,19 +1,23 @@
-"""Uygulamayla gelen TrueType yazı tiplerinin okunması ve yalnızca
-kullanılan harflerle PDF'e gömülmesi."""
+"""Uygulamayla gelen yazı tipleri: harflerin seçilmesi, dizilmesi ve
+yalnızca kullanılan harflerle PDF'e gömülmesi."""
 
-import struct
+import unicodedata
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 
 import pikepdf
+import uharfbuzz as hb
 from pikepdf import Array, Dictionary, Name
 
+from pdf_reme.application.bates.bidi import embedding_levels, visual_order
 from pdf_reme.application.bates.errors import (
     BatesError,
     BatesErrorReason,
 )
 from pdf_reme.application.bates.layout import TextMetrics
-from pdf_reme.application.bates.options import BatesFont
+from pdf_reme.application.bates.options import JOIN_CONTROLS, BatesFont
 
 _FONT_DIRECTORY = Path(__file__).parents[3] / "resources" / "fonts"
 _FAMILIES = {
@@ -21,98 +25,163 @@ _FAMILIES = {
     BatesFont.SERIF: "LiberationSerif",
     BatesFont.MONO: "LiberationMono",
 }
+# Seçilen yazı tipinde olmayan harfler sırayla bunlarda aranır.
+_SCRIPT_FALLBACKS = (
+    "NotoSansArabic-Regular",
+    "NotoSansArmenian-Regular",
+    "NotoSansGeorgian-Regular",
+    "NotoSansDevanagari-Regular",
+    "NotoSansBengali-Regular",
+    "NotoSansGujarati-Regular",
+    "NotoSansGurmukhi-Regular",
+    "NotoSansOriya-Regular",
+    "NotoSansTamil-Regular",
+    "NotoSansTelugu-Regular",
+    "NotoSansKannada-Regular",
+    "NotoSansMalayalam-Regular",
+    "NotoSansSinhala-Regular",
+    "NotoSansThai-Regular",
+    "NotoSansLao-Regular",
+    "NotoSansKhmer-Regular",
+    "NotoSansMyanmar-Regular",
+    "DroidSansFallback",
+)
 _GLYPH_SPACE = 1000
 # Gömülü fontun adı, alt küme olduğunu altı harfli bir etiketle belirtir.
 _SUBSET_TAG = "PDFREM"
-_CHECKSUM_MAGIC = 0xB1B0AFBA
 # PDF'teki yazı tipi bayrakları.
 _FIXED_PITCH, _SERIF, _NONSYMBOLIC = 1, 2, 32
 _STEM_WIDTH = {False: 80, True: 140}
-# TrueType bileşik harf bayrakları.
-_WORD_ARGUMENTS = 0x0001
-_ONE_SCALE = 0x0008
-_MORE_COMPONENTS = 0x0020
-_TWO_SCALES = 0x0040
-_TWO_BY_TWO = 0x0080
-_COPIED_TABLES = ("cvt ", "fpgm", "prep")
+# PDF'te harfler numarayla çağrılır; bu tablolar okunmaz.
+_UNUSED_TABLES = (
+    "BASE", "GDEF", "GPOS", "GSUB", "OS/2", "cmap", "gasp", "name", "post",
+    "vhea", "vmtx",
+)  # fmt: skip
+# Harf aralığı ve süsleme birleşmeleri kullanılmaz: numaralar sayfadan
+# sayfaya aynı genişlikte kalır.
+_FEATURES = {"kern": False, "liga": False, "clig": False}
 
 
-class TrueTypeFont:
-    def __init__(self, family: BatesFont, bold: bool) -> None:
-        self._family = family
+@dataclass(frozen=True)
+class Glyph:
+    font: "FontFile"
+    index: int
+    # Yazının başlangıcına göre yeri; birim yazı boyutudur.
+    x: float
+    y: float
+    # Çizdiği karakterlerin metindeki başlangıcı ve kendileri; birlikte
+    # bir karakteri çizen harflerde aynıdır.
+    start: int
+    text: str
+
+
+@dataclass(frozen=True)
+class ShapedText:
+    glyphs: tuple[Glyph, ...]
+    metrics: TextMetrics
+    has_right_to_left: bool
+
+
+class FontFile:
+    def __init__(self, path: Path, *, bold: bool) -> None:
+        self.name = path.stem
+        self.has_bold = "Bold" in path.stem or not bold
         self._bold = bold
-        self._name = f"{_FAMILIES[family]}-{'Bold' if bold else 'Regular'}"
-        self._data = (_FONT_DIRECTORY / f"{self._name}.ttf").read_bytes()
-        self._tables = self._read_directory()
+        self._face = hb.Face(hb.Blob.from_file_path(str(path)))
+        self._font = hb.Font(self._face)
+        self._units = self._face.upem
+        extents = self._font.get_font_extents("ltr")
+        self.ascent = extents.ascender / self._units
+        self.descent = -extents.descender / self._units
+        self._characters = frozenset(self._face.unicodes)
 
-        head, hhea = self._table("head"), self._table("hhea")
-        self._units = struct.unpack_from(">H", head, 18)[0]
-        self._box = struct.unpack_from(">4h", head, 36)
-        self._ascent, self._descent = struct.unpack_from(">2h", hhea, 4)
-        self._glyph_count = struct.unpack_from(
-            ">H", self._table("maxp"), 4
-        )[0]
-        self._offsets = self._read_offsets(
-            struct.unpack_from(">h", head, 50)[0]
-        )
-        self._metrics = self._read_metrics(
-            struct.unpack_from(">H", hhea, 34)[0]
-        )
-        self._glyphs = self._read_character_map()
+    def covers(self, text: str) -> bool:
+        return not self.missing(text)
 
-    def missing_characters(self, text: str) -> str:
-        return "".join(
-            dict.fromkeys(
-                character
-                for character in text
-                if ord(character) not in self._glyphs
+    def missing(self, text: str) -> list[str]:
+        return [
+            character
+            for character in text
+            if ord(character) not in self._characters
+            and character not in JOIN_CONTROLS
+        ]
+
+    def advance(self, glyph: int) -> float:
+        """PDF'e yazılan genişlik; birim yazı boyutudur."""
+        return self._scaled(self._font.get_glyph_h_advance(glyph)) / (
+            _GLYPH_SPACE
+        )
+
+    def shape(
+        self,
+        text: str,
+        *,
+        right_to_left: bool,
+    ) -> tuple[list[tuple[int, int, float, float]], float]:
+        """[(harf numarası, metindeki sırası, x, y)] ve toplam genişlik."""
+        buffer = hb.Buffer()
+        buffer.add_codepoints([ord(character) for character in text])
+        buffer.direction = "rtl" if right_to_left else "ltr"
+        buffer.guess_segment_properties()
+        buffer.flags = hb.BufferFlags.REMOVE_DEFAULT_IGNORABLES
+        hb.shape(self._font, buffer, _FEATURES)
+        pen = 0
+        glyphs = []
+
+        for info, position in zip(buffer.glyph_infos, buffer.glyph_positions):
+            glyphs.append(
+                (
+                    info.codepoint,
+                    info.cluster,
+                    (pen + position.x_offset) / self._units,
+                    position.y_offset / self._units,
+                )
             )
-        )
+            pen += position.x_advance
 
-    def encode(self, text: str) -> bytes:
-        """Identity-H kodlaması: harf numaraları, ikişer bayt."""
-        return b"".join(struct.pack(">H", item) for item in self._ids(text))
+        return glyphs, pen / self._units
 
-    def measure(self, text: str) -> TextMetrics:
-        width = sum(self._metrics[item][0] for item in self._ids(text))
-
-        return TextMetrics(
-            width / self._units,
-            self._ascent / self._units,
-            -self._descent / self._units,
-        )
-
-    def embed(self, pdf: pikepdf.Pdf, characters: str) -> pikepdf.Object:
-        """Yalnızca `characters` harflerini taşıyan font nesnesi."""
-        used = "".join(sorted(set(characters)))
-        glyphs = dict(zip(self._ids(used), used))
-        name = Name(f"/{_SUBSET_TAG}+{self._name}")
-        program = self._subset(set(glyphs))
-        file = pdf.make_stream(program, Length1=len(program))
+    def embed(
+        self,
+        pdf: pikepdf.Pdf,
+        characters: Mapping[int, str],
+    ) -> pikepdf.Object:
+        """Yalnızca verilen harfleri (numara → karakter) taşıyan font."""
+        name = Name(f"/{_SUBSET_TAG}+{self.name}")
+        program = self._subset(characters)
         flags = _NONSYMBOLIC
 
-        if self._family == BatesFont.SERIF:
+        if self.name.startswith(_FAMILIES[BatesFont.SERIF]):
             flags |= _SERIF
-        elif self._family == BatesFont.MONO:
+        elif self.name.startswith(_FAMILIES[BatesFont.MONO]):
             flags |= _FIXED_PITCH
 
+        head = self._face.reference_table("head").data
+        box = [
+            int.from_bytes(head[at : at + 2], "big", signed=True)
+            for at in range(36, 44, 2)
+        ]
         descriptor = Dictionary(
             Type=Name.FontDescriptor,
             FontName=name,
             Flags=flags,
-            FontBBox=Array([self._scaled(value) for value in self._box]),
+            FontBBox=Array([self._scaled(value) for value in box]),
             ItalicAngle=0,
-            Ascent=self._scaled(self._ascent),
-            Descent=self._scaled(self._descent),
-            CapHeight=self._scaled(self._cap_height()),
+            Ascent=round(self.ascent * _GLYPH_SPACE),
+            Descent=round(-self.descent * _GLYPH_SPACE),
+            CapHeight=self._scaled(
+                self._font.get_metric_position_with_fallback(
+                    hb.OTMetricsTag.CAP_HEIGHT
+                )
+            ),
             StemV=_STEM_WIDTH[self._bold],
-            FontFile2=file,
+            FontFile2=pdf.make_stream(program, Length1=len(program)),
         )
         widths = Array()
 
-        for glyph in sorted(glyphs):
+        for glyph in sorted(characters):
             widths.append(glyph)
-            widths.append(Array([self._scaled(self._metrics[glyph][0])]))
+            widths.append(Array([round(self.advance(glyph) * _GLYPH_SPACE)]))
 
         descendant = Dictionary(
             Type=Name.Font,
@@ -133,11 +202,53 @@ class TrueTypeFont:
                 BaseFont=name,
                 Encoding=Name("/Identity-H"),
                 DescendantFonts=Array([pdf.make_indirect(descendant)]),
-                ToUnicode=pdf.make_stream(_unicode_map(glyphs)),
+                ToUnicode=pdf.make_stream(_unicode_map(characters)),
             )
         )
 
-    def _ids(self, text: str) -> list[int]:
+    def _subset(self, glyphs: Iterable[int]) -> bytes:
+        """Harf numaraları korunur; kullanılmayanların çizimi atılır."""
+        wanted = hb.SubsetInput()
+        wanted.flags = (
+            hb.SubsetFlags.RETAIN_GIDS
+            | hb.SubsetFlags.NOTDEF_OUTLINE
+            | hb.SubsetFlags.NO_LAYOUT_CLOSURE
+        )
+        wanted.glyph_set.update(glyphs)
+        wanted.drop_table_tag_set.update(
+            int.from_bytes(tag.encode("ascii"), "big")
+            for tag in _UNUSED_TABLES
+        )
+
+        return hb.subset(self._face, wanted).blob.data
+
+    def _scaled(self, value: float) -> int:
+        return round(value * _GLYPH_SPACE / self._units)
+
+
+class FontStack:
+    """Seçilen yazı tipi ve onda olmayan harfler için yedekleri."""
+
+    def __init__(self, family: BatesFont, bold: bool) -> None:
+        style = "Bold" if bold else "Regular"
+        self._bold = bold
+        self._names = (
+            f"{_FAMILIES[family]}-{style}",
+            f"fallback/NotoSans-{style}",
+            *(f"fallback/{name}" for name in _SCRIPT_FALLBACKS),
+        )
+
+    def missing_characters(self, text: str) -> str:
+        """Hiçbir yazı tipinin doğru çizemediği karakterler."""
+        missing = []
+
+        for cluster in _clusters(text):
+            font = self._font_for(cluster)
+            missing += font.missing(cluster) if font else cluster
+
+        return "".join(dict.fromkeys(missing))
+
+    def shape(self, text: str) -> ShapedText:
         missing = self.missing_characters(text)
 
         if missing:
@@ -146,243 +257,127 @@ class TrueTypeFont:
                 f"Yazı tipi bu karakterleri içermiyor: {missing}",
             )
 
-        return [self._glyphs[ord(character)] for character in text]
+        runs = self._runs(text)
+        glyphs: list[Glyph] = []
+        pen = 0.0
 
-    def _scaled(self, value: int) -> int:
-        return round(value * _GLYPH_SPACE / self._units)
+        for index in visual_order([level for _, level, _, _ in runs]):
+            font, level, start, part = runs[index]
+            shaped, width = font.shape(part, right_to_left=level % 2 == 1)
+            starts = sorted({first for _, first, _, _ in shaped})
+            ends = dict(zip(starts, [*starts[1:], len(part)]))
+            glyphs += [
+                Glyph(
+                    font,
+                    glyph,
+                    pen + x,
+                    y,
+                    start + first,
+                    part[first : ends[first]],
+                )
+                for glyph, first, x, y in shaped
+            ]
 
-    def _cap_height(self) -> int:
-        """"H" harfinin üst sınırı."""
-        return struct.unpack_from(
-            ">h", self._outline(self._glyphs[ord("H")]), 8
-        )[0]
+            pen += width
 
-    # ------------------------------------------------------------------
-    # Dosyanın okunması
-    # ------------------------------------------------------------------
+        fonts = [font for font, _, _, _ in runs] or [self._load(0)]
 
-    def _read_directory(self) -> dict[str, tuple[int, int]]:
-        count = struct.unpack_from(">H", self._data, 4)[0]
-        tables = {}
-
-        for index in range(count):
-            tag, _, offset, length = struct.unpack_from(
-                ">4sIII", self._data, 12 + 16 * index
-            )
-            tables[tag.decode("ascii")] = (offset, length)
-
-        return tables
-
-    def _table(self, tag: str) -> bytes:
-        offset, length = self._tables[tag]
-
-        return self._data[offset : offset + length]
-
-    def _read_offsets(self, is_long: int) -> tuple[int, ...]:
-        count = self._glyph_count + 1
-
-        if is_long:
-            return struct.unpack_from(f">{count}I", self._table("loca"))
-
-        return tuple(
-            2 * value
-            for value in struct.unpack_from(
-                f">{count}H", self._table("loca")
-            )
+        return ShapedText(
+            tuple(glyphs),
+            TextMetrics(
+                pen,
+                max(font.ascent for font in fonts),
+                max(font.descent for font in fonts),
+            ),
+            any(level % 2 for _, level, _, _ in runs),
         )
 
-    def _read_metrics(self, full_count: int) -> list[tuple[int, int]]:
-        """(ilerleme genişliği, sol boşluk). Son genişlik, listede
-        yalnızca sol boşluğu olan harfler için de geçerlidir."""
-        table = self._table("hmtx")
-        values = struct.unpack_from(f">{'Hh' * full_count}", table)
-        metrics = list(zip(values[::2], values[1::2]))
-        rest = self._glyph_count - full_count
-        bearings = struct.unpack_from(f">{rest}h", table, 4 * full_count)
+    def _load(self, index: int) -> FontFile:
+        return _load_file(self._names[index], self._bold)
 
-        return metrics + [(metrics[-1][0], value) for value in bearings]
+    def _font_for(self, cluster: str) -> FontFile | None:
+        """Harf ve işaretleri aynı yazı tipiyle çizilir; yoksa harfi
+        içeren ilk yazı tipi."""
+        partial = None
 
-    def _read_character_map(self) -> dict[int, int]:
-        """Windows Unicode tablosu (biçim 4)."""
-        table = self._table("cmap")
+        for index in range(len(self._names)):
+            font = self._load(index)
 
-        for index in range(struct.unpack_from(">H", table, 2)[0]):
-            platform, encoding, start = struct.unpack_from(
-                ">HHI", table, 4 + 8 * index
-            )
+            if font.covers(cluster):
+                return font
 
-            if (platform, encoding) == (3, 1):
-                return _segment_map(table[start:])
+            if partial is None and font.covers(cluster[0]):
+                partial = font
 
-        raise ValueError("Yazı tipinin karakter tablosu okunamadı.")
+        return partial
 
-    def _outline(self, glyph: int) -> bytes:
-        return self._table("glyf")[
-            self._offsets[glyph] : self._offsets[glyph + 1]
-        ]
+    def _runs(self, text: str) -> list[tuple[FontFile, int, int, str]]:
+        """Yönü ve yazı tipi aynı olan parçalar: (yazı tipi, yön düzeyi,
+        metindeki başlangıcı, parça)."""
+        levels = embedding_levels(text)
+        runs: list[tuple[FontFile, int, int, str]] = []
+        start = 0
 
-    # ------------------------------------------------------------------
-    # Alt küme
-    # ------------------------------------------------------------------
+        for cluster in _clusters(text):
+            font, level = self._font_for(cluster), levels[start]
 
-    def _subset(self, glyphs: set[int]) -> bytes:
-        """Harf numaraları korunur: kullanılmayanların çizimi boşalır,
-        son kullanılandan sonrası atılır."""
-        kept = self._with_components(glyphs | {0})
-        count = max(kept) + 1
-        outlines = []
-        offsets = [0]
+            if runs and runs[-1][:2] == (font, level):
+                _, _, first, part = runs[-1]
+                runs[-1] = font, level, first, part + cluster
+            else:
+                runs.append((font, level, start, cluster))
 
-        for glyph in range(count):
-            outline = self._outline(glyph) if glyph in kept else b""
-            outlines.append(outline)
-            offsets.append(offsets[-1] + len(outline))
+            start += len(cluster)
 
-        head = bytearray(self._table("head"))
-        struct.pack_into(">I", head, 8, 0)
-        struct.pack_into(">h", head, 50, 1)
-        hhea = bytearray(self._table("hhea"))
-        struct.pack_into(">H", hhea, 34, count)
-        maxp = bytearray(self._table("maxp"))
-        struct.pack_into(">H", maxp, 4, count)
-        tables = {
-            "head": bytes(head),
-            "hhea": bytes(hhea),
-            "maxp": bytes(maxp),
-            "hmtx": b"".join(
-                struct.pack(">Hh", *self._metrics[glyph])
-                if glyph in kept
-                else bytes(4)
-                for glyph in range(count)
-            ),
-            "loca": struct.pack(f">{count + 1}I", *offsets),
-            "glyf": b"".join(outlines),
-            **{
-                tag: self._table(tag)
-                for tag in _COPIED_TABLES
-                if tag in self._tables
-            },
-        }
+        return runs
 
-        return _font_file(tables)
 
-    def _with_components(self, glyphs: set[int]) -> set[int]:
-        """"Ğ" gibi harfler başka harflerin çizimlerinden oluşur."""
-        kept: set[int] = set()
-        pending = list(glyphs)
+def glyph_texts(shaped: ShapedText) -> dict[FontFile, dict[int, str]]:
+    """Yazı tipi → {harf numarası: metindeki karşılığı}."""
+    result: dict[FontFile, dict[int, str]] = {}
+    seen: set[int] = set()
 
-        while pending:
-            glyph = pending.pop()
+    for glyph in shaped.glyphs:
+        known = result.setdefault(glyph.font, {})
+        text = "" if glyph.start in seen else glyph.text
+        known[glyph.index] = known.get(glyph.index) or text
+        seen.add(glyph.start)
 
-            if glyph not in kept:
-                kept.add(glyph)
-                pending.extend(_components(self._outline(glyph)))
-
-        return kept
+    return result
 
 
 @cache
-def load_font(family: BatesFont, bold: bool) -> TrueTypeFont:
-    return TrueTypeFont(family, bold)
+def load_fonts(family: BatesFont, bold: bool) -> FontStack:
+    return FontStack(family, bold)
 
 
-def _segment_map(table: bytes) -> dict[int, int]:
-    count = struct.unpack_from(">H", table, 6)[0] // 2
-    ends = struct.unpack_from(f">{count}H", table, 14)
-    starts = struct.unpack_from(f">{count}H", table, 16 + 2 * count)
-    deltas = struct.unpack_from(f">{count}H", table, 16 + 4 * count)
-    ranges_at = 16 + 6 * count
-    ranges = struct.unpack_from(f">{count}H", table, ranges_at)
-    glyphs = {}
-
-    for index, (start, end) in enumerate(zip(starts, ends)):
-        for code in range(start, min(end, 0xFFFE) + 1):
-            glyph = code
-
-            if ranges[index]:
-                glyph = struct.unpack_from(
-                    ">H",
-                    table,
-                    ranges_at + 2 * index + ranges[index] + 2 * (code - start),
-                )[0]
-
-                if glyph == 0:
-                    continue
-
-            glyph = (glyph + deltas[index]) & 0xFFFF
-
-            if glyph:
-                glyphs[code] = glyph
-
-    return glyphs
+@cache
+def _load_file(name: str, bold: bool) -> FontFile:
+    return FontFile(_FONT_DIRECTORY / f"{name}.ttf", bold=bold)
 
 
-def _components(outline: bytes) -> list[int]:
-    if not outline or struct.unpack_from(">h", outline)[0] >= 0:
-        return []
+def _clusters(text: str) -> list[str]:
+    """Harfler, üzerlerine gelen işaretlerle birlikte."""
+    clusters: list[str] = []
 
-    glyphs = []
-    position = 10
-    flags = _MORE_COMPONENTS
+    for character in text:
+        if clusters and (
+            unicodedata.category(character).startswith("M")
+            or character in JOIN_CONTROLS
+        ):
+            clusters[-1] += character
+        else:
+            clusters.append(character)
 
-    while flags & _MORE_COMPONENTS:
-        flags, glyph = struct.unpack_from(">HH", outline, position)
-        glyphs.append(glyph)
-        position += 8 if flags & _WORD_ARGUMENTS else 6
-
-        if flags & _ONE_SCALE:
-            position += 2
-        elif flags & _TWO_SCALES:
-            position += 4
-        elif flags & _TWO_BY_TWO:
-            position += 8
-
-    return glyphs
+    return clusters
 
 
-def _font_file(tables: dict[str, bytes]) -> bytes:
-    count = len(tables)
-    power = count.bit_length() - 1
-    search = 16 << power
-    header = struct.pack(
-        ">IHHHH", 0x00010000, count, search, power, 16 * count - search
-    )
-    directory, body = b"", b""
-    start = len(header) + 16 * count
-    head_at = 0
-
-    for tag, data in sorted(tables.items()):
-        if tag == "head":
-            head_at = start + len(body)
-
-        directory += struct.pack(
-            ">4sIII",
-            tag.encode("ascii"),
-            _checksum(data),
-            start + len(body),
-            len(data),
-        )
-        body += data + bytes(-len(data) % 4)
-
-    file = bytearray(header + directory + body)
-    struct.pack_into(
-        ">I", file, head_at + 8, (_CHECKSUM_MAGIC - _checksum(file)) & 0xFFFFFFFF
-    )
-
-    return bytes(file)
-
-
-def _checksum(data: bytes) -> int:
-    padded = bytes(data) + bytes(-len(data) % 4)
-
-    return sum(struct.unpack(f">{len(padded) // 4}I", padded)) & 0xFFFFFFFF
-
-
-def _unicode_map(glyphs: dict[int, str]) -> bytes:
+def _unicode_map(characters: Mapping[int, str]) -> bytes:
     """Seçilen ve aranan metnin doğru harflere dönmesini sağlar."""
     lines = [
-        f"<{glyph:04X}> <{character.encode('utf-16-be').hex().upper()}>"
-        for glyph, character in sorted(glyphs.items())
+        f"<{glyph:04X}> <{text.encode('utf-16-be').hex().upper()}>"
+        for glyph, text in sorted(characters.items())
+        if text
     ]
     # Bir blokta en çok 100 satır olabilir.
     blocks = [lines[at : at + 100] for at in range(0, len(lines), 100)]

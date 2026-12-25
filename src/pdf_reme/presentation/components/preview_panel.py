@@ -1,8 +1,6 @@
 """Önizleme kartı: tuval, sayfa ve yakınlaştırma denetimleri, durum
 satırı."""
 
-from collections.abc import Callable
-
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QIntValidator
 from PySide6.QtWidgets import (
@@ -23,6 +21,7 @@ from pdf_reme.presentation.components.before_after_view import (
 )
 from pdf_reme.presentation.i18n import get_language_manager
 from pdf_reme.presentation.theme import get_theme_manager
+from pdf_reme.presentation.widgets.icon_button import icon_button
 
 _PAGE_INPUT_WIDTH = 56
 _PAGE_INPUT_MAX = 999_999
@@ -42,11 +41,7 @@ def _overlay_label(object_name: str) -> QLabel:
 class PreviewPanel(QFrame):
     page_selected = Signal(int)
 
-    def __init__(
-        self,
-        icon_button: Callable,
-        parent: QWidget | None = None,
-    ) -> None:
+    def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
 
         self.setObjectName("opCard")
@@ -74,7 +69,7 @@ class PreviewPanel(QFrame):
         overlay.addWidget(self.chip, 1, 2)
 
         layout.addWidget(self.view, 1)
-        layout.addLayout(self._build_controls(icon_button))
+        layout.addLayout(self._build_controls())
 
         self.status_label = QLabel()
         self.status_label.setObjectName("opHint")
@@ -85,7 +80,7 @@ class PreviewPanel(QFrame):
         self.set_page(1, 0)
         self._update_zoom(self.view.zoom)
 
-    def _build_controls(self, icon_button: Callable) -> QHBoxLayout:
+    def _build_controls(self) -> QHBoxLayout:
         row = QHBoxLayout()
         row.setSpacing(4)
 

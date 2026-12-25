@@ -10,7 +10,7 @@
 # taşınırsa taşınsın aynı sonucu verir.
 import sys
 from datetime import datetime, timezone
-from importlib.metadata import distribution
+from importlib.metadata import distribution, distributions
 from pathlib import Path, PurePosixPath
 
 from PyInstaller.utils.hooks import collect_all
@@ -32,22 +32,89 @@ PACKAGE_DIR = SRC_DIR / "pdf_reme"
 RESOURCES_DIR = PACKAGE_DIR / "resources"
 ENTRY_POINT = PROJECT_ROOT / "start_app.py"
 APP_ICON = SPEC_DIR / "PDF-REME.ico"
+LICENSES_DIR = SPEC_DIR / "licenses"
+
+# Qt'nin tekerlekleri yalnizca ticari lisansin atfini icerir. PDF-REME Qt'yi
+# LGPL-3.0 ile dagitir; metinler licenses/Qt altindadir.
+QT_DISTRIBUTIONS = (
+    "PySide6",
+    "PySide6_Addons",
+    "PySide6_Essentials",
+    "shiboken6",
+)
+QT_COMMERCIAL_LICENSE = ("LicenseRef-Qt-Commercial.txt",)
 
 # APP_VERSION tek gerçek kaynak: EXE surum bilgisi buradan uretilir, .spec
 # icinde ayrica tekrarlanmaz.
 sys.path.insert(0, str(SRC_DIR))
 from pdf_reme.presentation.app_info import APP_VERSION  # noqa: E402
 
-# Bu klasorler yalnizca README/GitHub gorselleri icindir; uygulama calisma
-# zamaninda bunlara hic erismez (bkz. src/ genelinde grep dogrulamasi).
-EXCLUDED_RESOURCE_DIRS = {
+# Yalnizca README/GitHub gorselleri; uygulama calisma zamaninda bunlara
+# hic erismez.
+EXCLUDED_RESOURCES = {
     RESOURCES_DIR / "images" / "app_images",
     RESOURCES_DIR / "images" / "git_images",
+    RESOURCES_DIR / "images" / "pdf-reme-logo-tr.png",
+    RESOURCES_DIR / "images" / "pdf-reme-logo.jpeg",
 }
+
+# Diger kutuphanelerin "varsa" yukledigi, uygulamanin kullanmadigi moduller.
+# Ag erisimi Windows'un kendi TLS katmanindadir (Qt schannel); Python'un ssl
+# modulu gerekmez.
+EXCLUDED_MODULES = [
+    "PIL.AvifImagePlugin",
+    "PIL._avif",
+    "PySide6.QtDataVisualization",
+    "PySide6.QtOpenGL",
+    "PySide6.QtOpenGLWidgets",
+    "_ssl",
+    "fontTools",
+    "ssl",
+    "tkinter",
+]
+
+# Bkz. presentation/icons.py::ICON_FONT_PREFIXES.
+ICON_FONTS_DIR = PurePosixPath("qtawesome/fonts")
+USED_ICON_FONTS = ("fontawesome5-regular", "fontawesome5-solid")
+
+# Qt'nin kendiliginden toplanan, widget arayuzunde kullanilmayan parcalari ve
+# OpenCV'nin video eklentisi (LGPL FFmpeg).
+EXCLUDED_BINARY_PREFIXES = (
+    "opencv_videoio_ffmpeg",
+    "opengl32sw",
+    "qcertonlybackend",
+    "qdirect2d",
+    "qminimal",
+    "qopensslbackend",
+    "qt6datavisualization",
+    "qt6opengl",
+    "qt6qml",
+    "qt6quick",
+    "qt6virtualkeyboard",
+    "qtuiotouchplugin",
+    "qtvirtualkeyboardplugin",
+)
 
 
 def _is_excluded(path: Path) -> bool:
-    return any(excluded == path or excluded in path.parents for excluded in EXCLUDED_RESOURCE_DIRS)
+    return any(
+        excluded == path or excluded in path.parents
+        for excluded in EXCLUDED_RESOURCES
+    )
+
+
+def _is_unused_binary(name: str) -> bool:
+    return Path(name).name.lower().startswith(EXCLUDED_BINARY_PREFIXES)
+
+
+def _is_unused_data(name: str) -> bool:
+    """Qt cevirileri ile arayuzun kullanmadigi ikon yazi tipleri."""
+    path = PurePosixPath(name.replace("\\", "/"))
+
+    return path.suffix == ".qm" or (
+        path.parent == ICON_FONTS_DIR
+        and not path.name.startswith(USED_ICON_FONTS)
+    )
 
 
 def _collect_resource_datas():
@@ -68,6 +135,73 @@ def _version_tuple(version: str) -> tuple:
     return tuple(parts[:4])
 
 
+def _is_license_file(file) -> bool:
+    """`.dist-info` altindaki lisans, telif ve yazar dosyalari."""
+    folder, *rest = file.parts
+
+    return (
+        folder.endswith(".dist-info")
+        and file.name not in QT_COMMERCIAL_LICENSE
+        and (
+            rest[0] == "licenses"
+            or file.name.upper().startswith(("LICENSE", "COPYING", "AUTHORS"))
+        )
+    )
+
+
+def _license_datas(package):
+    """Bir Python dagitiminin lisans metinleri: (hedef, kaynak, "DATA")."""
+    name = package.metadata["Name"]
+    entries = [
+        (
+            str(PurePosixPath("licenses", name, file.name)),
+            str(file.locate()),
+            "DATA",
+        )
+        for file in package.files or ()
+        if _is_license_file(file)
+    ]
+
+    if not entries and name not in QT_DISTRIBUTIONS:
+        raise SystemExit(f"{name} lisans dosyası bulunamadı.")
+
+    return entries
+
+
+def _collect_licenses(collected):
+    """Pakete dosyasi giren her dagitimin ve Python'un lisans metinleri."""
+    sources = {Path(entry[1]).resolve() for entry in collected if entry[1]}
+    entries = [
+        (
+            "licenses/Python/LICENSE.txt",
+            str(Path(sys.base_prefix) / "LICENSE.txt"),
+            "DATA",
+        )
+    ]
+    # Calistirici (bootloader) EXE'nin icindedir, dosya olarak gorunmez.
+    entries += _license_datas(distribution("pyinstaller"))
+
+    for package in distributions():
+        if any(
+            Path(file.locate()).resolve() in sources
+            for file in package.files or ()
+            if ".dist-info" not in file.parts[0]
+        ):
+            entries += _license_datas(package)
+
+    entries += [
+        (
+            str(PurePosixPath("licenses", *path.relative_to(LICENSES_DIR).parts)),
+            str(path),
+            "DATA",
+        )
+        for path in sorted(LICENSES_DIR.rglob("*"))
+        if path.is_file()
+    ]
+
+    return entries
+
+
 VERSION_TUPLE = _version_tuple(APP_VERSION)
 BUILD_YEAR = datetime.now(timezone.utc).year
 
@@ -77,32 +211,9 @@ BUILD_YEAR = datetime.now(timezone.utc).year
 # yalnızca GitHub/README'e özgü görsel klasörleri (app_images, git_images)
 # dışarıda bırakılır.
 datas = _collect_resource_datas()
-binaries = []
-hiddenimports = ["PySide6.QtPdf", "PySide6.QtPdfWidgets"]
-
-for package in ("qtawesome", "pikepdf"):
-    package_datas, package_binaries, package_hiddenimports = collect_all(
-        package
-    )
-    datas += package_datas
-    binaries += package_binaries
-    hiddenimports += package_hiddenimports
-
-# NumPy ve OpenCV'nin lisansları, ikili dosyalarıyla birlikte dağıtılır.
-for package in ("numpy", "opencv-python-headless"):
-    package_licenses = [
-        file
-        for file in distribution(package).files
-        if ".dist-info" in str(file) and file.name.startswith("LICENSE")
-    ]
-
-    if not package_licenses:
-        raise SystemExit(f"{package} lisans dosyası bulunamadı.")
-
-    datas += [
-        (str(file.locate()), f"licenses/{package}")
-        for file in package_licenses
-    ]
+pikepdf_datas, binaries, hiddenimports = collect_all("pikepdf")
+datas += pikepdf_datas
+hiddenimports += ["PySide6.QtPdf", "PySide6.QtPdfWidgets"]
 
 VERSION_INFO = VSVersionInfo(
     ffi=FixedFileInfo(
@@ -149,16 +260,15 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=[],
+    excludes=EXCLUDED_MODULES,
     noarchive=False,
     optimize=0,
 )
-# OpenCV'nin video okuma eklentisi (LGPL FFmpeg, 41 MB) kullanılmaz.
 a.binaries = [
-    entry
-    for entry in a.binaries
-    if not Path(entry[0]).name.startswith("opencv_videoio_ffmpeg")
+    entry for entry in a.binaries if not _is_unused_binary(entry[0])
 ]
+a.datas = [entry for entry in a.datas if not _is_unused_data(entry[0])]
+a.datas += _collect_licenses([*a.pure, *a.binaries, *a.datas])
 pyz = PYZ(a.pure)
 
 exe = EXE(

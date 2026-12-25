@@ -1,10 +1,10 @@
-import shutil
 from pathlib import Path
-from uuid import uuid4
 
+from pdf_reme.infrastructure.filesystem.file_names import unique_path
 from pdf_reme.infrastructure.filesystem.library_path_resolver import (
     resolve_import_directory,
 )
+from pdf_reme.infrastructure.pdf.output_publisher import OutputPublisher
 from pdf_reme.shared.paths.app_paths import AppPaths
 
 
@@ -25,33 +25,8 @@ def copy_file_to_library(
         paths,
     )
 
-    target_directory.mkdir(
-        parents=True,
-        exist_ok=True,
-    )
+    target_path = unique_path(target_directory, source.name)
 
-    target_path = target_directory / source.name
-
-    # Aynı isimde başka bir dosya varsa üzerine yazma.
-    if target_path.exists():
-        unique_suffix = uuid4().hex[:8]
-
-        target_path = target_directory / (
-            f"{source.stem}_{unique_suffix}{source.suffix}"
-        )
-
-    temp_path = target_path.with_suffix(
-        target_path.suffix + ".part"
-    )
-
-    try:
-        shutil.copy2(source, temp_path)
-        temp_path.replace(target_path)
-
-    except Exception:
-        if temp_path.exists():
-            temp_path.unlink()
-
-        raise
+    OutputPublisher().publish(source, target_path)
 
     return target_path

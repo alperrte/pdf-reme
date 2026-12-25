@@ -1,5 +1,6 @@
 """Tek belgenin numaralanması: kaynaktan yayınlanmış çıktıya kadar."""
 
+from contextlib import nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -15,6 +16,9 @@ from pdf_reme.application.compression.errors import (
     CompressionErrorReason,
 )
 from pdf_reme.infrastructure.pdf.bates.output_check import check_output
+from pdf_reme.infrastructure.pdf.bates.page_ink import (
+    open_ink_reader,
+)
 from pdf_reme.infrastructure.pdf.bates.stamp import (
     PageStamper,
     StampedPage,
@@ -88,6 +92,10 @@ class PdfBatesPipeline:
             output_path=output,
             page_count=numbers.page_count,
             numbered_count=len(stamped),
+            moved_count=sum(
+                page.position != options.style.position
+                for page in stamped.values()
+            ),
             first_text=options.format.text(numbers.first),
             last_text=options.format.text(numbers.last),
             original_size_bytes=fingerprint[0],
@@ -117,18 +125,26 @@ class PdfBatesPipeline:
             try:
                 stamper = PageStamper(pdf, options.style, options.format)
 
-                for position, (page_number, number) in enumerate(
-                    numbers.values.items()
-                ):
-                    token.raise_if_cancelled()
-                    report(
-                        BatesStage.NUMBERING,
-                        _PAGES_END * position / len(numbers.values),
-                    )
-                    stamped[page_number - 1] = stamper.stamp(
-                        pdf.pages[page_number - 1],
-                        options.format.text(number),
-                    )
+                with (
+                    open_ink_reader(source)
+                    if options.style.avoid_overlap
+                    else nullcontext(lambda page, index: None)
+                ) as read_ink:
+                    for position, (page_number, number) in enumerate(
+                        numbers.values.items()
+                    ):
+                        token.raise_if_cancelled()
+                        report(
+                            BatesStage.NUMBERING,
+                            _PAGES_END * position / len(numbers.values),
+                        )
+                        index = page_number - 1
+                        page = pdf.pages[index]
+                        stamped[index] = stamper.stamp(
+                            page,
+                            options.format.text(number),
+                            read_ink(page, index),
+                        )
             except PDF_OBJECT_ERRORS as error:
                 raise source_rejected(
                     CompressionErrorReason.SOURCE_CORRUPT

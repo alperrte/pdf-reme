@@ -1,7 +1,6 @@
 """Canlı önizlemeli araç sayfalarının ortak iskeleti: önizleme oturumunun
 yaşam döngüsü, sayfa gezinme, hata metinleri ve işlem sırası."""
 
-import qtawesome as qta
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QHBoxLayout, QPushButton
 
@@ -10,8 +9,8 @@ from pdf_reme.presentation.components.preview_session import PreviewSession
 from pdf_reme.presentation.components.preview_split import PreviewSplit
 from pdf_reme.presentation.pages.pdf_tool_page import PdfToolPage
 from pdf_reme.presentation.widgets.app_dialog import AppDialog
+from pdf_reme.presentation.widgets.task_runner import SHUTDOWN_WAIT_MS
 
-_SHUTDOWN_WAIT_MS = 5_000
 # Önizlemesi bu nedenlerle açılamayan dosya işlenemez.
 _BLOCKING_REASONS = (
     "encrypted",
@@ -144,10 +143,10 @@ class PreviewToolPage(PdfToolPage):
 
     def _apply_content_theme(self) -> None:
         self._run_button.setIcon(
-            qta.icon(self.ICON, color="#FFFFFF", color_disabled="#FFFFFF")
+            self._theme_manager.primary_icon(self.ICON)
         )
         self._reset_button.setIcon(
-            qta.icon("fa5s.undo", color=self._theme_manager.icon_color())
+            self._theme_manager.control_icon("fa5s.undo")
         )
         self._preview.apply_theme()
 
@@ -304,18 +303,9 @@ class PreviewToolPage(PdfToolPage):
 
         return True
 
-    def _localize(self, number: str) -> str:
-        if self._language_manager.current_language == "tr":
-            return number.replace(".", ",")
-
-        return number
-
-    def _format_size(self, size_bytes: int) -> str:
-        return self._localize(super()._format_size(size_bytes))
-
     def shutdown(self) -> None:
         self._closing = True
         self._session.pause()
-        self._runner.stop(_SHUTDOWN_WAIT_MS)
+        self._runner.stop(SHUTDOWN_WAIT_MS)
         self._session.shutdown()
         self._resolver.clear()

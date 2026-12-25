@@ -4,8 +4,8 @@ import random
 from PySide6.QtCore import (
     QEasingCurve,
     QPointF,
-    QVariantAnimation,
     Qt,
+    QVariantAnimation,
     Signal,
 )
 from PySide6.QtGui import (
@@ -18,7 +18,6 @@ from PySide6.QtGui import (
     QRadialGradient,
 )
 from PySide6.QtWidgets import QWidget
-
 
 _DURATION_MS = 2600
 
@@ -48,12 +47,6 @@ def _ease_in_out(value: float) -> float:
 
 def _ease_out(value: float) -> float:
     return QEasingCurve(QEasingCurve.Type.OutCubic).valueForProgress(
-        _clamp01(value)
-    )
-
-
-def _ease_in(value: float) -> float:
-    return QEasingCurve(QEasingCurve.Type.InQuad).valueForProgress(
         _clamp01(value)
     )
 

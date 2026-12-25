@@ -316,6 +316,7 @@ assert row("duration") == translation("enhance.result.seconds").format(
     value="1,5"
 )
 assert row("before").startswith("1") and row("after").startswith("2")
+assert translation("enhance.success_larger") in chosen[0]["body"]
 assert not page._paths and all(item.closed for item in sessions)
 
 # --- önizlemesi açılamayan imzalı dosya iyileştirilemez ---

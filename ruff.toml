@@ -1,0 +1,5 @@
+# Varsayılan kural kümesi kullanılır.
+# Uygulanmış migration dosyaları değiştirilmez; yalnızca bu iki dosyada, yalnızca bu biçim kuralları aranmaz.
+[lint.per-file-ignores]
+"alembic/versions/8272eb2bbea2_add_trashed_from_path_to_documents.py" = ["I001", "UP007", "UP035"]
+"alembic/versions/aee933ba08ce_create_documents_table.py" = ["I001", "UP007", "UP035"]

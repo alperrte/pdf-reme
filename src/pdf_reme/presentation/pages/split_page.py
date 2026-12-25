@@ -1,7 +1,5 @@
 from pathlib import Path
 
-import qtawesome as qta
-
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QFrame,
@@ -403,6 +401,7 @@ class SplitPage(PdfToolPage):
     def _retranslate_content(self) -> None:
         tr = self._language_manager.tr
 
+        self._thumbs.setAccessibleName(tr("edit.page_list"))
         self._mode_caption.setText(tr("split.mode"))
 
         for key, button in self._mode_buttons.items():
@@ -416,7 +415,9 @@ class SplitPage(PdfToolPage):
         self._split_button.setText(tr("split.action"))
 
     def _apply_content_theme(self) -> None:
-        self._split_button.setIcon(qta.icon("fa5s.cut", color="#FFFFFF"))
+        self._split_button.setIcon(
+            self._theme_manager.primary_icon("fa5s.cut")
+        )
 
     # ------------------------------------------------------------------
     # İşlem
@@ -435,6 +436,8 @@ class SplitPage(PdfToolPage):
             expression=self._current_expression(),
             part_count=self._parts_spin.value(),
             keep_rest=self._keep_rest_check.isChecked(),
+            selected_suffix=tr("split.selected_suffix"),
+            rest_suffix=tr("split.rest_suffix"),
         )
 
         self._run_task(

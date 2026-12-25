@@ -22,11 +22,15 @@ from pdf_reme.presentation.document_format import (
 )
 from pdf_reme.presentation.i18n import get_language_manager
 from pdf_reme.presentation.theme import get_theme_manager
+from pdf_reme.presentation.widgets.elided_label import ElidedLabel
 from pdf_reme.presentation.widgets.selection_check import SelectionCheck
 
 _SHADOW_MARGIN = 26
 _DIALOG_WIDTH = 480
 _ROW_HEIGHT = 58
+_ROW_SPACING = 4
+# QListWidget boşluğu her satırın hem üstüne hem altına koyar.
+_ROW_STEP = _ROW_HEIGHT + 2 * _ROW_SPACING
 _LIST_HEIGHT = 292
 
 
@@ -64,6 +68,7 @@ class PdfPickerDialog(QDialog):
         self._multi = multi
         self._selected_path: str | None = None
         self._selected_paths: list[str] = []
+        # Yalnızca görünmüş satırlar için dolar.
         self._row_checks: dict[str, SelectionCheck] = {}
 
         self.setObjectName("appDialog")
@@ -179,7 +184,7 @@ class PdfPickerDialog(QDialog):
         self._list.setVerticalScrollMode(
             QListWidget.ScrollMode.ScrollPerPixel
         )
-        self._list.setSpacing(4)
+        self._list.setSpacing(_ROW_SPACING)
 
         if self._multi:
             self._list.setSelectionMode(
@@ -187,7 +192,7 @@ class PdfPickerDialog(QDialog):
             )
         self._list.setFixedHeight(
             min(
-                len(self._documents) * (_ROW_HEIGHT + 4) + 6,
+                len(self._documents) * _ROW_STEP + _ROW_SPACING,
                 _LIST_HEIGHT,
             )
         )
@@ -203,8 +208,11 @@ class PdfPickerDialog(QDialog):
             )
 
             self._list.addItem(item)
-            self._list.setItemWidget(item, self._build_row(document))
 
+        self._build_visible_rows(0)
+        self._list.verticalScrollBar().valueChanged.connect(
+            self._build_visible_rows
+        )
         self._list.itemSelectionChanged.connect(self._on_selection_changed)
 
         if not self._multi:
@@ -213,6 +221,21 @@ class PdfPickerDialog(QDialog):
             )
 
         return self._list
+
+    def _build_visible_rows(self, position: int) -> None:
+        first = position // _ROW_STEP
+        last = min(
+            (position + _LIST_HEIGHT) // _ROW_STEP + 1, len(self._documents)
+        )
+
+        for index in range(first, last):
+            item = self._list.item(index)
+
+            if self._list.itemWidget(item) is None:
+                self._list.setItemWidget(
+                    item, self._build_row(self._documents[index])
+                )
+                self._show_row_selection(item)
 
     def _build_row(self, document: Document) -> QWidget:
         row = QFrame()
@@ -225,6 +248,7 @@ class PdfPickerDialog(QDialog):
 
         if self._multi:
             check = SelectionCheck()
+            check.setAccessibleName(document.display_name)
             check.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
             row_layout.addWidget(check)
             self._row_checks[document.stored_path] = check
@@ -243,7 +267,7 @@ class PdfPickerDialog(QDialog):
         text_column.setContentsMargins(0, 0, 0, 0)
         text_column.setSpacing(1)
 
-        name_label = QLabel(document.display_name)
+        name_label = ElidedLabel(document.display_name)
         name_label.setObjectName("appDialogItemName")
 
         detail_label = QLabel(_document_meta(document))
@@ -274,25 +298,26 @@ class PdfPickerDialog(QDialog):
                 else tr("picker.multi_select")
             )
 
-            selected_paths = {
-                item.data(Qt.ItemDataRole.UserRole)
-                for item in selected_items
-            }
+            for index in range(self._list.count()):
+                self._show_row_selection(self._list.item(index))
 
-            for row_index in range(self._list.count()):
-                item = self._list.item(row_index)
-                path = item.data(Qt.ItemDataRole.UserRole)
-                is_selected = path in selected_paths
+    def _show_row_selection(self, item: QListWidgetItem) -> None:
+        row = self._list.itemWidget(item)
+        selected = item.isSelected()
 
-                check = self._row_checks.get(path)
-                if check is not None:
-                    check.setChecked(is_selected)
+        if (
+            not self._multi
+            or row is None
+            or row.property("selected") == selected
+        ):
+            return
 
-                row_widget = self._list.itemWidget(item)
-                if row_widget is not None:
-                    row_widget.setProperty("selected", is_selected)
-                    row_widget.style().unpolish(row_widget)
-                    row_widget.style().polish(row_widget)
+        path = item.data(Qt.ItemDataRole.UserRole)
+        self._row_checks[path].setChecked(selected)
+
+        row.setProperty("selected", selected)
+        row.style().unpolish(row)
+        row.style().polish(row)
 
     def _on_confirm_clicked(self) -> None:
         items = self._list.selectedItems()
@@ -379,6 +404,3 @@ class PdfPickerDialog(QDialog):
             return []
 
         return dialog._selected_paths
-
-
-DocumentPickerDialog = PdfPickerDialog

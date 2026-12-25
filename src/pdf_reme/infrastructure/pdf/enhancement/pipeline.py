@@ -33,12 +33,14 @@ from pdf_reme.application.enhancement.result import (
 from pdf_reme.infrastructure.pdf.enhancement.output_check import (
     check_output,
 )
+from pdf_reme.infrastructure.pdf.enhancement.page_annotations import (
+    separate_annotations,
+)
 from pdf_reme.infrastructure.pdf.enhancement.page_canvas import PageSkipped
 from pdf_reme.infrastructure.pdf.enhancement.page_enhancer import (
     EnhancedPage,
     enhance_page,
     prepare_page,
-    separate_annotations,
 )
 from pdf_reme.infrastructure.pdf.output_publisher import OutputPublisher
 from pdf_reme.infrastructure.pdf.pdf_image_usage import PDF_OBJECT_ERRORS

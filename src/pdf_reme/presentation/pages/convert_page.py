@@ -2,7 +2,6 @@ import logging
 from pathlib import Path
 
 import qtawesome as qta
-
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QButtonGroup,
@@ -29,6 +28,7 @@ from pdf_reme.presentation.backend_gateway import (
     OperationError,
 )
 from pdf_reme.presentation.document_format import (
+    file_version,
     format_document_meta,
     format_file_size,
     type_icon,
@@ -39,12 +39,17 @@ from pdf_reme.presentation.theme import get_theme_manager
 from pdf_reme.presentation.widgets.app_dialog import AppDialog, DialogItem
 from pdf_reme.presentation.widgets.busy_overlay import BusyOverlay
 from pdf_reme.presentation.widgets.file_drop_area import DropOverlay
+from pdf_reme.presentation.widgets.icon_button import icon_button
 from pdf_reme.presentation.widgets.pdf_picker_dialog import PdfPickerDialog
 from pdf_reme.presentation.widgets.reorderable_list import (
     ReorderableRowList,
     move_item,
 )
-from pdf_reme.presentation.widgets.task_runner import TaskRunner
+from pdf_reme.presentation.widgets.task_runner import (
+    SHUTDOWN_WAIT_MS,
+    TaskRunner,
+    call_in_background,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -110,6 +115,8 @@ class ConvertPage(QWidget):
         self._paths: list[str] = []
         self._pdf_error: str | None = None
         self._pdf_page_count: int | None = None
+        # Okunan PDF'lerin dosya sürümü ve sayfa sayısı
+        self._page_counts: dict[str, tuple[tuple[int, int] | None, int]] = {}
         self._resolver = EncryptedPdfResolver(self)
 
         self._runner = TaskRunner(self)
@@ -445,6 +452,8 @@ class ConvertPage(QWidget):
         caption = QLabel()
         caption.setObjectName("opFieldLabel")
 
+        caption.setBuddy(editor)
+
         setattr(self, caption_attribute, caption)
 
         column.addWidget(caption)
@@ -472,6 +481,7 @@ class ConvertPage(QWidget):
         self._clear_button.setText(tr("convert.clear"))
         self._convert_button.setText(tr("convert.run"))
 
+        self._files_scroll.setAccessibleName(tr("tool.file_list"))
         self._name_caption.setText(tr("convert.field.name"))
         self._range_caption.setText(tr("convert.field.range"))
         self._dpi_caption.setText(tr("convert.field.dpi"))
@@ -504,7 +514,9 @@ class ConvertPage(QWidget):
         )
 
         self._pick_button.setIcon(qta.icon("fa5s.folder-open", color="#FFFFFF"))
-        self._convert_button.setIcon(qta.icon("fa5s.sync-alt", color="#FFFFFF"))
+        self._convert_button.setIcon(
+            self._theme_manager.primary_icon("fa5s.sync-alt")
+        )
 
         icon_color = self._theme_manager.icon_color()
 
@@ -675,7 +687,7 @@ class ConvertPage(QWidget):
         # Şifreli/bozuk PDF'i dönüştürmeden önce göster.
         for path in self._paths:
             try:
-                count = backend_gateway.read_pdf_page_count(path)
+                count = self._page_count(path)
 
             except OperationError as error:
                 self._pdf_error = error.reason
@@ -683,6 +695,20 @@ class ConvertPage(QWidget):
 
             if single:
                 self._pdf_page_count = count
+
+    def _page_count(self, path: str) -> int:
+        """Değişmeyen dosya yeniden okunmaz; liste her yenilendiğinde sorulur."""
+        version = file_version(path)
+        known = self._page_counts.get(path)
+
+        if known is None or version is None or known[0] != version:
+            known = (
+                version,
+                call_in_background(backend_gateway.read_pdf_page_count, path),
+            )
+            self._page_counts[path] = known
+
+        return known[1]
 
     def _rebuild_file_rows(self, kind: str) -> None:
         reorderable = len(self._paths) > 1
@@ -703,6 +729,7 @@ class ConvertPage(QWidget):
         path: str,
         reorderable: bool,
     ) -> QWidget:
+        tr = self._language_manager.tr
         file_path = Path(path)
 
         icon_name, accent = type_icon(
@@ -751,14 +778,18 @@ class ConvertPage(QWidget):
         row_layout.addLayout(text_column, 1)
 
         if reorderable:
-            up_button = self._icon_button(
+            up_button = icon_button(
                 "fa5s.chevron-up",
                 lambda: self._move_file(index, -1),
+                text=tr("tool.move_up"),
+                subject=file_path.name,
                 enabled=index > 0,
             )
-            down_button = self._icon_button(
+            down_button = icon_button(
                 "fa5s.chevron-down",
                 lambda: self._move_file(index, 1),
+                text=tr("tool.move_down"),
+                subject=file_path.name,
                 enabled=index < len(self._paths) - 1,
             )
 
@@ -766,32 +797,15 @@ class ConvertPage(QWidget):
             row_layout.addWidget(down_button)
 
         row_layout.addWidget(
-            self._icon_button(
+            icon_button(
                 "fa5s.times",
                 lambda: self._remove_file(index),
+                text=tr("tool.remove_file"),
+                subject=file_path.name,
             )
         )
 
         return row
-
-    def _icon_button(
-        self,
-        icon_name: str,
-        callback,
-        *,
-        enabled: bool = True,
-    ) -> QPushButton:
-        button = QPushButton()
-        button.setObjectName("opIconButton")
-        button.setFixedSize(30, 30)
-        button.setCursor(Qt.CursorShape.PointingHandCursor)
-        button.setIcon(
-            qta.icon(icon_name, color=self._theme_manager.icon_color())
-        )
-        button.setEnabled(enabled)
-        button.clicked.connect(callback)
-
-        return button
 
     def _repolish(self, widget: QWidget) -> None:
         widget.style().unpolish(widget)
@@ -854,7 +868,9 @@ class ConvertPage(QWidget):
 
             if Path(path).suffix.lower() == ".pdf":
                 try:
-                    info = backend_gateway.inspect_pdf(path)
+                    info = call_in_background(
+                        backend_gateway.inspect_pdf, path
+                    )
                 except OperationError as error:
                     rejected.append(
                         DialogItem(
@@ -1082,7 +1098,7 @@ class ConvertPage(QWidget):
         self._refresh()
 
     def shutdown(self) -> None:
-        self._runner.wait()
+        self._runner.stop(SHUTDOWN_WAIT_MS)
         self._resolver.clear()
 
     # ------------------------------------------------------------------

@@ -5,7 +5,7 @@ from PySide6.QtWidgets import QBoxLayout, QScrollArea, QVBoxLayout, QWidget
 
 from pdf_reme.presentation.components.preview_panel import PreviewPanel
 
-_SETTINGS_WIDTH = 340
+_SETTINGS_WIDTH = 360
 _PREVIEW_MIN_WIDTH = 400
 _COLUMN_GAP = 12
 # Bundan dar sayfada ayarlar önizlemenin altına iner.

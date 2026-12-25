@@ -4,6 +4,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 _SRC = Path(__file__).resolve().parents[2] / "src"
 
 
@@ -28,12 +30,26 @@ def test_startup_does_not_load_image_libraries():
     assert loaded.splitlines()[-1] == "[]"
 
 
-def test_enhancement_limits_blas_threads_before_numpy_loads():
+@pytest.mark.parametrize(
+    "module",
+    [
+        "pdf_reme.infrastructure.pdf.bates.preview",
+        "pdf_reme.infrastructure.pdf.color.gray_images",
+        "pdf_reme.infrastructure.pdf.enhancement.page_enhancer",
+        "pdf_reme.infrastructure.pdf.large_image_codec",
+    ],
+)
+def test_blas_threads_are_limited_whichever_tool_loads_numpy_first(module):
     threads = _run(
-        "import os, sys\n"
+        "import os\n"
+        "import importlib.abc, sys\n"
         "os.environ.pop('OPENBLAS_NUM_THREADS', None)\n"
-        "import pdf_reme.infrastructure.pdf.enhancement\n"
-        "print('numpy' in sys.modules, os.environ['OPENBLAS_NUM_THREADS'])"
+        "class Watch(importlib.abc.MetaPathFinder):\n"
+        "    def find_spec(self, name, path, target=None):\n"
+        "        if name == 'numpy':\n"
+        "            print(os.environ.get('OPENBLAS_NUM_THREADS'))\n"
+        "sys.meta_path.insert(0, Watch())\n"
+        f"import {module}"
     )
 
-    assert threads == "False 1"
+    assert threads == "1"

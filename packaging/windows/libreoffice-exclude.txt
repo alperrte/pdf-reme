@@ -1,0 +1,78 @@
+# LibreOffice'in pakete alinmayan parcalari; build_portable.ps1 okur.
+# Yollar LibreOffice klasorune goredir, joker karakterler gecerlidir.
+# PDF-REME, LibreOffice'i yalnizca Office belgesini PDF'e cevirmek icin
+# arayuzsuz calistirir. Kalan dosyalar degistirilmez.
+
+# Yonetici kurulumunun kopyasi ve yardim
+*.msi
+help
+
+# Java, OpenCL ve Windows kabuk eklentileri
+program/classes
+program/opencl
+program/opencltest.exe
+program/shlxthdl
+program/spsupp*
+
+# Python ve Python-UNO: Writer belgelerinde donusumu kilitleyen dil
+# denetleyicileri de buna baglidir.
+program/python*
+program/pyuno.pyd
+program/*.py
+program/*.pyi
+program/wizards
+share/Scripts
+share/extensions/*/Lightproof.*
+share/extensions/*/pythonpath
+
+# Veritabani (Base) motorlari
+program/engine12.dll
+program/hsqldb.dll
+program/jdbclo.dll
+program/libpq.dll
+program/odbcconfig.exe
+program/postgresql-sdbc-impllo.dll
+share/firebird
+
+# PDF icin acma (Poppler, GPL)
+program/pdfimportlo.dll
+program/xpdfimport.exe
+share/xpdfimport
+
+# Guncelleme ve hata bildirimi
+program/mar.exe
+program/minidump_upload.exe
+program/update_service.exe
+program/updatecheckuilo.dll
+program/updater.*
+program/updchklo.dll
+
+# Arayuz baslaticilari ve yan araclar
+program/LanguageToollo.dll
+program/PresentationMinimizerlo.dll
+program/gengal.exe
+program/quickstart.exe
+program/regview.exe
+program/s[bcdimw]*.exe
+program/senddoc.exe
+program/soffice_safe.exe
+program/twain32shim.exe
+program/uno.exe
+program/unoinfo.exe
+program/unopkg*
+
+# Arayuz verileri. images_colibre.zip kalir: belgede eksik resmin yerine
+# cizilen simge ondadir.
+share/config/images_[abd-z]*.zip
+share/gallery
+share/template
+share/tipoftheday
+share/wizards
+
+# Yazim denetimi ve es anlamlilar; tireleme kaliplari kalir.
+share/extensions/dict-an
+share/extensions/dict-tr
+share/extensions/dict-en/en_*
+share/extensions/dict-en/th_en_US_v2.*
+share/extensions/nlpsolver
+share/extensions/wiki-publisher

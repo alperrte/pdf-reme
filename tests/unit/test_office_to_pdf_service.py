@@ -146,10 +146,13 @@ def test_successful_conversion(
         runtime_path=runtime
     )
 
+    commands = []
+
     def fake_run(
         args,
         **kwargs,
     ):
+        commands.append(args)
         outdir = Path(
             args[
                 args.index(
@@ -182,6 +185,7 @@ def test_successful_conversion(
 
     assert result == output
     assert output.exists()
+    assert "-env:CrashDumpEnable=false" in commands[0]
 
 
 def test_nonzero_exit_code_is_rejected(

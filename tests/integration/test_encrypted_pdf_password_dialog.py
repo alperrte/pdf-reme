@@ -96,6 +96,7 @@ def test_encrypted_pdf_password_dialog_wrong_then_correct_password(tmp_path):
         text=True,
         encoding="utf-8",
         timeout=60,
+        check=False,
     )
 
     assert result.returncode == 0, result.stdout + result.stderr

@@ -20,9 +20,12 @@ from pdf_reme.presentation.document_format import (
 )
 from pdf_reme.presentation.i18n import get_language_manager
 from pdf_reme.presentation.theme import get_theme_manager
-from pdf_reme.presentation.thumbnails import image_thumbnail
+from pdf_reme.presentation.thumbnails import show_image_thumbnail
+from pdf_reme.presentation.widgets.document_card import OPEN_KEYS
 
 _RECENT_PANEL_LIMIT = 5
+_RECENT_THUMBNAIL_SIZE = 40
+_RECENT_THUMBNAIL_RADIUS = 8
 # Altı kart tek satırda en küçük pencereye sığmaz.
 _CARD_COLUMNS = 3
 
@@ -154,6 +157,8 @@ class DashboardActionCard(QFrame):
             Qt.CursorShape.PointingHandCursor
         )
 
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+
         layout.addWidget(
             icon_container
         )
@@ -182,6 +187,9 @@ class DashboardActionCard(QFrame):
                 self._description_key
             )
         )
+
+        self.setAccessibleName(self._title_label.text())
+        self.setAccessibleDescription(self._description_label.text())
 
     def apply_theme(
         self,
@@ -236,6 +244,13 @@ class DashboardActionCard(QFrame):
         self.setGraphicsEffect(
             shadow
         )
+
+    def keyPressEvent(self, event) -> None:
+        if event.key() in OPEN_KEYS:
+            self.clicked.emit(self._key)
+            return
+
+        super().keyPressEvent(event)
 
     def mousePressEvent(
         self,
@@ -294,11 +309,7 @@ class RecentDocumentRow(QFrame):
 
         self._theme_manager = get_theme_manager()
 
-        self._thumbnail = (
-            image_thumbnail(image_path, 40, 8, self.devicePixelRatioF())
-            if image_path
-            else None
-        )
+        self._image_path = image_path
 
         self._icon_name = icon_name
 
@@ -377,15 +388,18 @@ class RecentDocumentRow(QFrame):
         self.setCursor(
             Qt.CursorShape.PointingHandCursor
         )
-
-        self.retranslate_ui()
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.setAccessibleName(file_name)
+        self.setAccessibleDescription(meta_text)
 
         self.apply_theme()
 
-    def retranslate_ui(
-        self,
-    ) -> None:
-        pass
+    def keyPressEvent(self, event) -> None:
+        if event.key() in OPEN_KEYS:
+            self.open_requested.emit()
+            return
+
+        super().keyPressEvent(event)
 
     def mouseReleaseEvent(
         self,
@@ -402,9 +416,12 @@ class RecentDocumentRow(QFrame):
     def apply_theme(
         self,
     ) -> None:
-        if self._thumbnail is not None:
-            self._icon_label.setPixmap(self._thumbnail)
-
+        if self._image_path and show_image_thumbnail(
+            self._icon_label,
+            self._image_path,
+            _RECENT_THUMBNAIL_SIZE,
+            _RECENT_THUMBNAIL_RADIUS,
+        ):
             return
 
         self._icon_label.setPixmap(
@@ -470,21 +487,21 @@ class DashboardPage(QWidget):
             0
         )
 
-        scroll_area = QScrollArea()
+        self._scroll_area = QScrollArea()
 
-        scroll_area.setObjectName(
+        self._scroll_area.setObjectName(
             "dashboardScrollArea"
         )
 
-        scroll_area.setWidgetResizable(
+        self._scroll_area.setWidgetResizable(
             True
         )
 
-        scroll_area.setFrameShape(
+        self._scroll_area.setFrameShape(
             QFrame.Shape.NoFrame
         )
 
-        scroll_area.setHorizontalScrollBarPolicy(
+        self._scroll_area.setHorizontalScrollBarPolicy(
             Qt.ScrollBarPolicy.ScrollBarAlwaysOff
         )
 
@@ -872,12 +889,12 @@ class DashboardPage(QWidget):
 
         content_layout.addStretch()
 
-        scroll_area.setWidget(
+        self._scroll_area.setWidget(
             content
         )
 
         root_layout.addWidget(
-            scroll_area
+            self._scroll_area
         )
 
     def retranslate_ui(
@@ -887,6 +904,9 @@ class DashboardPage(QWidget):
             self._language_manager.tr(
                 "dashboard.title"
             )
+        )
+        self._scroll_area.setAccessibleName(
+            self._title_label.text()
         )
 
         self._subtitle_label.setText(

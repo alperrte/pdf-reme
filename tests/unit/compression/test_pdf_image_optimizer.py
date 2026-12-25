@@ -4,7 +4,7 @@ from dataclasses import replace
 from io import BytesIO
 
 import pytest
-from PIL import Image, ImageChops, ImageStat, JpegImagePlugin
+from PIL import Image, ImageChops, ImageDraw, ImageStat, JpegImagePlugin
 
 from pdf_reme.application.compression.optimization import (
     ImageSource,
@@ -18,7 +18,8 @@ from pdf_reme.infrastructure.pdf import pdf_image_optimizer
 from pdf_reme.infrastructure.pdf.pdf_image_optimizer import (
     PdfImageOptimizer,
     decoded_pixels,
-    sample_bits_per_pixel,
+    encode_image,
+    encoded_sizes,
 )
 from pdf_reme.infrastructure.pdf.pdf_stream_optimizer import (
     png_predictor_data,
@@ -161,9 +162,9 @@ def test_large_mixed_page_skips_the_slow_lossless_encoding(monkeypatch):
     page.paste(_photo(size=(400, 800)), (0, 0))
     encoded_rows = []
 
-    def record(data, components, width):
+    def record(data, components, width, level):
         encoded_rows.append(len(data) // (components * width))
-        return png_predictor_data(data, components, width)
+        return png_predictor_data(data, components, width, level)
 
     monkeypatch.setattr(pdf_image_optimizer, "png_predictor_data", record)
     result = _optimize(
@@ -312,10 +313,64 @@ def test_small_coloured_cells_do_not_fade():
     assert blue_band < 80
 
 
-def test_sample_estimate_separates_photo_from_blank():
-    photo = sample_bits_per_pixel(_source(_photo(), ImageEncoding.SAMPLES))
-    blank = sample_bits_per_pixel(
-        _source(Image.new("RGB", SIZE), ImageEncoding.SAMPLES)
+def _drawing():
+    image = Image.new("RGB", SIZE, "white")
+    draw = ImageDraw.Draw(image)
+
+    for offset in range(0, SIZE[1], 20):
+        draw.line((0, offset, SIZE[0], offset), fill="navy", width=2)
+
+    return image
+
+
+@pytest.mark.parametrize("draw", [_photo, _drawing])
+def test_sizes_for_several_qualities_match_the_encoder(draw):
+    image = draw()
+    qualities = (40, 75, 95)
+
+    assert encoded_sizes(image, qualities, 2) == tuple(
+        len(encode_image(image, quality, 2)[1]) for quality in qualities
     )
 
-    assert blank < 0.1 < photo
+
+@pytest.mark.parametrize("mode", ["RGB", "L"])
+@pytest.mark.parametrize("sampling", [0, 1, 2])
+def test_large_jpeg_has_the_same_pixels_as_the_small_image_path(
+    monkeypatch, mode, sampling
+):
+    image = _photo(mode)
+    pillow = pdf_image_optimizer._jpeg(image, 72, sampling, flatness=1.0)
+    monkeypatch.setattr(pdf_image_optimizer, "_LARGE_IMAGE_PIXELS", 0)
+    opencv = pdf_image_optimizer._jpeg(image, 72, sampling, flatness=1.0)
+
+    with (
+        Image.open(BytesIO(pillow)) as expected,
+        Image.open(BytesIO(opencv)) as actual,
+    ):
+        assert actual.info["progressive"]
+        assert actual.mode == mode
+        # Tek kanalda alt örneklemenin etkisi yoktur.
+        assert mode == "L" or actual.layer == expected.layer
+        assert actual.tobytes() == expected.tobytes()
+
+
+@pytest.mark.parametrize("mode", ["RGB", "L", "CMYK"])
+def test_large_jpeg_2000_has_the_same_pixels_as_the_small_image_path(
+    monkeypatch, mode
+):
+    source = _source(_photo(mode), ImageEncoding.JPX, irreversible=True)
+    expected, _ = pdf_image_optimizer.decode_image(source, SIZE)
+    monkeypatch.setattr(pdf_image_optimizer, "_LARGE_IMAGE_PIXELS", 0)
+    actual, _ = pdf_image_optimizer.decode_image(source, SIZE)
+
+    assert (actual.mode, actual.size) == (mode, SIZE)
+    assert actual.tobytes() == expected.tobytes()
+
+
+def test_broken_large_jpeg_2000_is_an_error(monkeypatch):
+    monkeypatch.setattr(pdf_image_optimizer, "_LARGE_IMAGE_PIXELS", 0)
+    source = _source(_photo(), ImageEncoding.JPX)
+    broken = replace(source, data=source.data[: len(source.data) // 2])
+
+    with pytest.raises(OSError):
+        pdf_image_optimizer.decode_image(broken, SIZE)

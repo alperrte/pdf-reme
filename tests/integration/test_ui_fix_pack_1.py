@@ -390,7 +390,7 @@ pump(800)
 
 
 def strip():
-    return page._grid_scroll.verticalScrollBar().value()
+    return page._strip.verticalScrollBar().value()
 
 
 def view_page():
@@ -400,7 +400,7 @@ def view_page():
 page._on_page_clicked(7)
 page._view.scroll_to(7)
 pump(300)
-bar = page._grid_scroll.verticalScrollBar()
+bar = page._strip.verticalScrollBar()
 bar.setValue(bar.maximum())
 pump(200)
 
@@ -503,6 +503,7 @@ def _run(scenario: str, tmp_path: Path) -> None:
         text=True,
         encoding="utf-8",
         timeout=300,
+        check=False,
     )
 
     assert result.returncode == 0, result.stdout + result.stderr

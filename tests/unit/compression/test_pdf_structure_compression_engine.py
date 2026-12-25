@@ -932,6 +932,56 @@ def test_unsupported_image_is_left_untouched(
     assert _image_state(output) == _image_state(source)
 
 
+def test_copies_of_an_image_are_reduced_to_one_result(tmp_path):
+    """Aynı görselin farklı boyutta çizilen kopyaları ayrı ayrı
+    kodlanmaz; hepsi en büyük çizimin gerektirdiği tek görseli gösterir."""
+    source = tmp_path / "source.pdf"
+    output = tmp_path / "output.pdf"
+    data = _blocks_jpeg()
+    width, height = Image.open(BytesIO(data)).size
+
+    with pikepdf.Pdf.new() as pdf:
+        for scale in (0.1, 0.2, 0.3):
+            page = pdf.add_blank_page(page_size=(300, 300))
+            image = pdf.make_stream(
+                data,
+                Type=Name.XObject,
+                Subtype=Name.Image,
+                Width=width,
+                Height=height,
+                ColorSpace=Name.DeviceRGB,
+                BitsPerComponent=8,
+                Filter=Name.DCTDecode,
+            )
+            page.Resources = Dictionary(XObject=Dictionary(Im=image))
+            page.Contents = pdf.make_stream(
+                f"q {width * scale} 0 0 {height * scale} 0 0 cm /Im Do Q"
+                .encode()
+            )
+
+        pdf.save(source)
+
+    plan = AdaptiveCompressionPlanner().create_plan(
+        PdfAnalysisService().analyze(source),
+        PdfCompressionOptions(
+            profile=CompressionProfile.CUSTOM,
+            min_dpi=100,
+            max_dpi=144,
+            image_quality=60,
+        ),
+    )
+    result = _apply(source, output, plan)
+
+    assert result.resized_image_count == 1
+
+    with pikepdf.open(output) as pdf:
+        images = [page.Resources.XObject.Im for page in pdf.pages]
+
+        assert len({image.objgen for image in images}) == 1
+        # 0,3 punto/piksel, 144 DPI'da 0,6 kat demektir.
+        assert images[0].Width == pytest.approx(width * 0.6, abs=1)
+
+
 def test_image_mask_is_left_untouched(tmp_path):
     source = _create_image_pdf(
         tmp_path / "source.pdf",
@@ -941,7 +991,7 @@ def test_image_mask_is_left_untouched(tmp_path):
 
     result = _apply(source, output)
 
-    # pikepdf stencil maskeyi görsel olarak listelemediği için sayılmaz.
+    # Stencil maskeler planda yer almaz.
     assert result.changed_image_count == 0
     assert _image_state(output) == _image_state(source)
 

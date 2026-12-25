@@ -16,8 +16,10 @@ from PySide6.QtWidgets import (
 
 from pdf_reme.application.bates.options import BatesFormat, BatesOptions
 from pdf_reme.application.bates.plan import DocumentNumbers, plan_numbers
-from pdf_reme.application.bates.preview import BatesPreviewRequest
-from pdf_reme.application.enhancement.result import PreviewImage
+from pdf_reme.application.bates.preview import (
+    BatesPreviewRequest,
+    BatesPreviewResult,
+)
 from pdf_reme.application.use_cases.number_pdfs import BatesSource
 from pdf_reme.presentation import backend_gateway
 from pdf_reme.presentation.components.bates_preview_panel import (
@@ -27,12 +29,19 @@ from pdf_reme.presentation.components.bates_settings_panel import (
     BatesSettingsPanel,
 )
 from pdf_reme.presentation.components.before_after_view import build_pyramid
+from pdf_reme.presentation.components.overlap_check import OverlapCheck
 from pdf_reme.presentation.components.preview_session import PreviewSession
 from pdf_reme.presentation.components.preview_split import PreviewSplit
+from pdf_reme.presentation.document_format import file_version, page_count_text
 from pdf_reme.presentation.pages.preview_tool_page import PreviewToolPage
 from pdf_reme.presentation.widgets.app_dialog import AppDialog, DialogItem
 from pdf_reme.presentation.widgets.elided_label import ElidedLabel
+from pdf_reme.presentation.widgets.icon_button import (
+    describe_button,
+    icon_button,
+)
 from pdf_reme.presentation.widgets.reorderable_list import ReorderableRowList
+from pdf_reme.presentation.widgets.task_runner import call_in_background
 
 # Satır yüksekliği ve satır arası boşluk.
 _ROW_PITCH = 64
@@ -44,18 +53,8 @@ _MAX_VISIBLE_ROWS_SHORT = 1.5
 _SEPARATOR = "  •  "
 
 
-def _file_version(path: str) -> tuple[int, int] | None:
-    """Dosya değişince değişen değer; dosya okunamıyorsa None."""
-    try:
-        status = Path(path).stat()
-    except OSError:
-        return None
-
-    return status.st_mtime_ns, status.st_size
-
-
-def _single_layer(image: PreviewImage) -> tuple[tuple, tuple]:
-    layers = build_pyramid(image)
+def _single_layer(preview: BatesPreviewResult) -> tuple[tuple, tuple]:
+    layers = build_pyramid(preview.image)
 
     return layers, layers
 
@@ -65,6 +64,7 @@ class BatesPage(PreviewToolPage):
     MULTIPLE = True
     ICON = "fa5s.sort-numeric-down"
     ACCENT = "orange"
+    REJECTS_SIGNED = True
 
     def _init_state(self) -> None:
         super()._init_state()
@@ -74,6 +74,8 @@ class BatesPage(PreviewToolPage):
         self._versions: dict[str, tuple[int, int] | None] = {}
         # Geçersiz ayarda boştur.
         self._numbers: dict[str, DocumentNumbers] = {}
+        self._shown_preview: BatesPreviewResult | None = None
+        self._overlap = OverlapCheck(self)
 
     def _create_session(self) -> PreviewSession:
         # Önizleme sınıfı çağrıda aranır; testler yerine sahtesini koyar.
@@ -94,7 +96,7 @@ class BatesPage(PreviewToolPage):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(12)
 
-        self._preview = BatesPreviewPanel(self._icon_button)
+        self._preview = BatesPreviewPanel()
         self._settings = BatesSettingsPanel(
             self._make_segment, self._make_field, self._make_line_edit
         )
@@ -108,6 +110,7 @@ class BatesPage(PreviewToolPage):
         self._settings.changed.connect(self._on_settings_changed)
         self._settings.name_changed.connect(self._update_view)
         self._preview.document_selected.connect(self._select_document)
+        self._overlap.changed.connect(self._show_overlap)
         self._connect_preview()
 
         return page
@@ -127,10 +130,10 @@ class BatesPage(PreviewToolPage):
         self._add_button.setObjectName("opSecondaryButton")
         self._add_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self._add_button.clicked.connect(self._on_pick_file)
-        self._add_library_button = self._icon_button(
+        self._add_library_button = icon_button(
             "fa5s.book", self._on_pick_library
         )
-        self._clear_button = self._icon_button(
+        self._clear_button = icon_button(
             "fa5s.trash-alt", self._on_clear
         )
 
@@ -169,7 +172,6 @@ class BatesPage(PreviewToolPage):
                 path, index=index, count=count, movable=count > 1
             )
             row.setProperty("selected", count > 1 and path == self._current)
-            self._label_row_buttons(row)
             rows.append(row)
 
         self._list.set_reorderable(count > 1)
@@ -190,16 +192,6 @@ class BatesPage(PreviewToolPage):
         super().resizeEvent(event)
         self._fit_list()
 
-    def _label_row_buttons(self, row: QWidget) -> None:
-        buttons = row.findChildren(QPushButton)
-        # Tek belgede yalnız kaldır düğmesi vardır.
-        keys = ("move_up", "move_down", "remove_file")[-len(buttons) :]
-
-        for button, key in zip(buttons, keys):
-            text = self._language_manager.tr(f"bates.{key}")
-            button.setToolTip(text)
-            button.setAccessibleName(text)
-
     def _retranslate_content(self) -> None:
         tr = self._language_manager.tr
 
@@ -210,8 +202,7 @@ class BatesPage(PreviewToolPage):
             (self._add_library_button, "tool.add_library"),
             (self._clear_button, "tool.clear"),
         ):
-            button.setToolTip(tr(key))
-            button.setAccessibleName(tr(key))
+            describe_button(button, tr(key))
 
         self._refresh_default_name()
         super()._retranslate_content()
@@ -235,7 +226,7 @@ class BatesPage(PreviewToolPage):
     def _on_files_changed(self) -> None:
         index = self._preview.document_index
         self._versions = {
-            path: self._versions.get(path) or _file_version(path)
+            path: self._versions.get(path) or file_version(path)
             for path in self._paths
         }
         self._update_page_limit()
@@ -265,7 +256,7 @@ class BatesPage(PreviewToolPage):
         changed = set()
 
         for path in self._paths:
-            version = _file_version(path)
+            version = file_version(path)
 
             if version is None or version == self._versions[path]:
                 continue
@@ -273,13 +264,16 @@ class BatesPage(PreviewToolPage):
             self._versions[path] = version
 
             try:
-                info = backend_gateway.inspect_pdf(path)
+                info = call_in_background(backend_gateway.inspect_pdf, path)
             except backend_gateway.OperationError:
                 # Nedenini numaralandırma bildirir.
                 continue
 
             if not info.encrypted:
-                self._infos[path] = info
+                self._infos[path] = replace(
+                    info,
+                    detached_signature=self._infos[path].detached_signature,
+                )
                 changed.add(path)
 
         if not changed:
@@ -302,6 +296,11 @@ class BatesPage(PreviewToolPage):
             self._show_numbers()
 
         super()._on_opened(page_count)
+
+    def clear_files(self) -> None:
+        # Süren denetim, silinecek çözülmüş kopyayı açık tutmasın.
+        self._overlap.release()
+        super().clear_files()
 
     def _refresh_default_name(self) -> None:
         """Kullanıcının yazdığı ad korunur."""
@@ -365,9 +364,7 @@ class BatesPage(PreviewToolPage):
         for index, (path, row) in enumerate(
             zip(self._paths, self._list.rows)
         ):
-            pages = tr("document.meta.pages").format(
-                count=self._page_count_of(path)
-            )
+            pages = page_count_text(self._page_count_of(path))
             detail = pages + _SEPARATOR + self._range_text(options, path)
             row.findChild(QLabel, "opFileDetail").setText(
                 f"{index + 1}.  {detail}" if count > 1 else detail
@@ -390,7 +387,24 @@ class BatesPage(PreviewToolPage):
             )
             self._refresh_preview_texts()
 
+        self._check_overlap(options)
         self._update_view()
+
+    def _check_overlap(self, options: BatesOptions | None) -> None:
+        # Numaralandırma sürerken denetlenmez; bitince yeniden başlar.
+        if (
+            options is None
+            or self._runner.is_running
+            or not any(item.values for item in self._numbers.values())
+        ):
+            self._overlap.stop()
+        else:
+            self._overlap.request(list(self._numbers.items()), options)
+
+    def _show_overlap(self) -> None:
+        self._settings.set_overlap(
+            self._overlap.report, checking=self._overlap.is_checking
+        )
 
     def _range_text(self, options: BatesOptions | None, path: str) -> str:
         tr = self._language_manager.tr
@@ -442,9 +456,42 @@ class BatesPage(PreviewToolPage):
         if number is None:
             return tr("bates.status.unnumbered")
 
-        return tr("bates.status.number").format(
+        status = tr("bates.status.number").format(
             number=options.format.text(number)
         )
+        preview = self._shown_preview
+
+        if self._shown_page != self._page or preview is None:
+            return status
+
+        if preview.overlaps:
+            status += _SEPARATOR + tr("bates.status.overlaps")
+        elif preview.position not in (None, options.style.position):
+            status += _SEPARATOR + tr("bates.status.moved").format(
+                position=tr(f"bates.position.{preview.position.value}")
+            )
+
+        return status
+
+    def _on_preview_shown(self, preview: BatesPreviewResult) -> None:
+        self._shown_preview = preview
+
+    def hideEvent(self, event) -> None:
+        super().hideEvent(event)
+
+        if self._is_suspended:
+            self._overlap.stop()
+
+    def showEvent(self, event) -> None:
+        was_suspended = self._is_suspended
+        super().showEvent(event)
+
+        if was_suspended:
+            self._check_overlap(self._settings.options())
+
+    def shutdown(self) -> None:
+        self._overlap.shutdown()
+        super().shutdown()
 
     # ------------------------------------------------------------------
     # Durum
@@ -595,6 +642,10 @@ class BatesPage(PreviewToolPage):
         rows = [
             ("pages", str(sum(item.numbered_count for item in outcomes))),
         ]
+        moved = sum(item.moved_count for item in outcomes)
+
+        if moved:
+            rows.append(("moved", str(moved)))
 
         # Başa dönen numaralarda ortak bir aralık yoktur.
         if len(outcomes) == 1 or not self._settings.restarts:

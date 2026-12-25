@@ -13,10 +13,9 @@ class EnhancePreviewPanel(PreviewPanel):
     def __init__(
         self,
         make_segment: Callable,
-        icon_button: Callable,
         parent: QWidget | None = None,
     ) -> None:
-        super().__init__(icon_button, parent)
+        super().__init__(parent)
 
         mode_field, mode_caption, self.mode_buttons = make_segment(
             tuple(mode.value for mode in ViewMode)

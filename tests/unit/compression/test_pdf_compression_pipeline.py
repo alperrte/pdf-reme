@@ -13,6 +13,7 @@ import pytest
 from pikepdf import Array, Dictionary, Name, Stream, String
 from PIL import Image, ImageFilter
 
+from pdf_reme.application.color_mode import ColorMode
 from pdf_reme.application.compression.cancellation import (
     CancellationToken,
     CompressionCancelled,
@@ -1365,3 +1366,165 @@ def test_text_pdf_never_grows(tmp_path, pipeline, output, profile):
     pipeline.compress(source, output, get_preset_options(profile))
 
     assert _sha256(output) == _sha256(source)
+
+
+# ----------------------------------------------------------------------
+# Renk dönüşümü
+# ----------------------------------------------------------------------
+
+GRAY = replace(BALANCED, color_mode=ColorMode.GRAYSCALE)
+
+
+def _colored_pdf(path):
+    """Küçültülecek bir şeyi kalmamış, renkli bir sayfa."""
+    with pikepdf.new() as pdf:
+        page = pdf.add_blank_page(page_size=(200, 200))
+        page.obj.Contents = pdf.make_stream(b"1 0 0 rg 20 20 160 160 re f")
+        pdf.save(
+            path,
+            object_stream_mode=pikepdf.ObjectStreamMode.generate,
+        )
+
+    return path
+
+
+def _content(path):
+    with pikepdf.open(path) as pdf:
+        return pdf.pages[0].Contents.read_bytes()
+
+
+def test_colors_are_converted_before_compression(tmp_path, pipeline, output):
+    source = _image_pdf(tmp_path / "source.pdf")
+    before = _sha256(source)
+    stages = []
+
+    outcome = pipeline.compress(
+        source,
+        output,
+        GRAY,
+        progress=lambda stage, ratio, attempt: stages.append((stage, ratio)),
+    )
+
+    assert _sha256(source) == before
+    assert outcome.conversion.changed
+    assert outcome.conversion.original_color_pages == 0
+    assert outcome.original_size_bytes == source.stat().st_size
+    assert outcome.output_size_bytes == output.stat().st_size
+    assert outcome.changed_image_count == 1
+    assert stages[0][0] == CompressionStage.CONVERTING_COLORS
+    assert [ratio for _, ratio in stages] == sorted(
+        ratio for _, ratio in stages
+    )
+
+    with pikepdf.open(output) as pdf:
+        image = pdf.pages[0].Resources.XObject.Im1
+
+        assert image.ColorSpace == Name.DeviceGray
+
+
+def test_converted_document_is_published_without_further_gain(
+    tmp_path, pipeline, output
+):
+    source = _colored_pdf(tmp_path / "source.pdf")
+
+    outcome = pipeline.compress(source, output, GRAY)
+
+    assert outcome.conversion.changed
+    assert not outcome.original_preserved
+    assert b" g" in _content(output)
+    assert b"rg" not in _content(output)
+
+
+def test_target_met_by_the_conversion_needs_no_attempt(
+    tmp_path, pipeline, output, monkeypatch
+):
+    source = _image_pdf(tmp_path / "source.pdf")
+    target = source.stat().st_size - 1024
+    _forbid_analysis(monkeypatch, pipeline)
+
+    outcome = pipeline.compress(
+        source, output, replace(GRAY, target_size_bytes=target)
+    )
+
+    assert outcome.output_size_bytes <= target
+    assert outcome.attempt_count == 0
+    assert outcome.conversion.changed
+
+
+def test_document_without_color_is_compressed_as_usual(
+    tmp_path, pipeline, output
+):
+    source = _text_pdf(tmp_path / "source.pdf")
+
+    outcome = pipeline.compress(source, output, GRAY)
+
+    assert not outcome.conversion.changed
+    _assert_preserved(
+        outcome, source, output, outcome.original_preserved_reason
+    )
+
+
+def test_rejected_conversion_keeps_the_colors(
+    tmp_path, pipeline, output, monkeypatch
+):
+    def reject(*args):
+        raise CompressionError(
+            CompressionErrorReason.OUTPUT_INVALID, "bozuk dönüşüm"
+        )
+
+    source = _colored_pdf(tmp_path / "source.pdf")
+    monkeypatch.setattr(pipeline._validator, "validate_recolored", reject)
+
+    outcome = pipeline.compress(source, output, GRAY)
+
+    assert not outcome.conversion.changed
+    assert outcome.conversion.original_color_pages == 1
+    assert _content(output) == _content(source)
+
+
+@pytest.mark.parametrize("call", [1, 3, 6])
+def test_cancelled_conversion_leaves_nothing(
+    tmp_path, pipeline, output, call
+):
+    source = _colored_pdf(tmp_path / "source.pdf")
+    before = _sha256(source)
+
+    with pytest.raises(CompressionCancelled):
+        pipeline.compress(source, output, GRAY, _CancelAtCheck(call))
+
+    assert _sha256(source) == before
+    assert not output.exists()
+
+
+def test_signed_source_is_not_converted(tmp_path, pipeline, output):
+    source = _signed_pdf(tmp_path / "source.pdf")
+
+    for run in (
+        lambda: pipeline.compress(source, output, GRAY),
+        lambda: pipeline.analyze(source, color_mode=ColorMode.GRAYSCALE),
+    ):
+        with pytest.raises(CompressionError) as error:
+            run()
+
+        assert error.value.reason == CompressionErrorReason.SOURCE_SIGNED
+
+    assert not output.exists()
+
+
+def test_forecast_measures_the_converted_copy(tmp_path, pipeline, output):
+    source = _image_pdf(tmp_path / "source.pdf")
+    size = source.stat().st_size
+
+    analysis = pipeline.analyze(source, color_mode=ColorMode.GRAYSCALE)
+    forecast = pipeline.forecast(analysis, GRAY)
+    outcome = pipeline.compress(source, output, GRAY)
+
+    assert analysis.source_path == source
+    assert analysis.conversion.changed
+    assert analysis.original_size_bytes == size
+    assert forecast.estimate.original_size_bytes == size
+    assert (
+        forecast.estimate.estimated_min_size_bytes
+        <= outcome.output_size_bytes
+        <= forecast.estimate.estimated_max_size_bytes
+    )

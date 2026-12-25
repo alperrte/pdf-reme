@@ -12,12 +12,13 @@ from pikepdf import Array, Dictionary, Name, Stream, String
 from PIL import Image
 from PySide6.QtCore import QFile, QIODevice, QSize
 from PySide6.QtGui import QImage
-from PySide6.QtPdf import QPdfDocument, QPdfDocumentRenderOptions
+from PySide6.QtPdf import QPdfDocument
 
 from pdf_reme.application.compression.errors import (
     CompressionError,
     CompressionErrorReason,
 )
+from pdf_reme.infrastructure.pdf.page_drawing import draw_page
 from pdf_reme.infrastructure.pdf.pdf_source import (
     open_compressible_source,
 )
@@ -114,6 +115,27 @@ def open_document(path: Path) -> Iterator[QPdfDocument]:
 
 
 @contextmanager
+def open_with_widgets(path: Path) -> Iterator[QPdfDocument]:
+    """Belgeyi, form alanlarının kayıtlı görünümleri de çizilecek
+    biçimde açar."""
+    with (
+        pikepdf.open(path) as pdf,
+        TemporaryDirectory(
+            prefix="pdf-reme-",
+            ignore_cleanup_errors=True,
+        ) as directory,
+    ):
+        drawable = path
+
+        if _expose_widgets(pdf):
+            drawable = Path(directory) / "drawable.pdf"
+            pdf.save(drawable, fix_metadata_version=False)
+
+        with open_document(drawable) as document:
+            yield document
+
+
+@contextmanager
 def open_drawable_source(
     source: Path,
 ) -> Iterator[tuple[pikepdf.Pdf, QPdfDocument]]:
@@ -145,9 +167,7 @@ def render_page(
     size: tuple[int, int],
 ) -> Image.Image:
     """Sayfayı annotation görünümleriyle, beyaz zemine çizer."""
-    options = QPdfDocumentRenderOptions()
-    options.setRenderFlags(QPdfDocumentRenderOptions.RenderFlag.Annotations)
-    rendered = document.render(index, QSize(*size), options)
+    rendered = draw_page(document, index, QSize(*size), annotations=True)
 
     if rendered.isNull():
         raise raster_unavailable(

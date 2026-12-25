@@ -120,6 +120,9 @@ class PdfStructureCompressionEngine:
 
         try:
             with open_compressible_source(source) as pdf:
+                # Kopyalar ayrı boyutlara küçültülmesin diye plan da
+                # birleşmiş belgeden çıkarılır.
+                merged = deduplicate_streams(pdf, token)
                 outcomes, changed_ids = self._optimize_images(
                     pdf,
                     plan,
@@ -133,6 +136,7 @@ class PdfStructureCompressionEngine:
                     self._streams_progress(progress),
                     skipped=changed_ids,
                 )
+                # Yeniden sıkıştırma da eş akışlar ortaya çıkarabilir.
                 deduplicate_streams(pdf, token)
 
                 token.raise_if_cancelled()
@@ -143,7 +147,7 @@ class PdfStructureCompressionEngine:
 
                 pdf.save(
                     candidate,
-                    object_stream_mode=_object_stream_mode(pdf),
+                    object_stream_mode=object_stream_mode(pdf),
                     compress_streams=True,
                     # XMP metadata olduğu gibi korunur.
                     fix_metadata_version=False,
@@ -158,7 +162,11 @@ class PdfStructureCompressionEngine:
             self._validator.validate_structure(
                 source,
                 candidate,
-                changed_ids,
+                changed_ids.union(
+                    copy
+                    for copy, survivor in merged.items()
+                    if survivor in changed_ids
+                ),
                 token,
             )
         except BaseException:
@@ -423,7 +431,8 @@ def _log_skipped(object_id: str, error: Exception) -> None:
     )
 
 
-def _object_stream_mode(pdf: pikepdf.Pdf) -> pikepdf.ObjectStreamMode:
+def object_stream_mode(pdf: pikepdf.Pdf) -> pikepdf.ObjectStreamMode:
+    """PDF/A-1 nesne akışlarına izin vermez."""
     metadata = pdf.Root.get("/Metadata")
 
     try:

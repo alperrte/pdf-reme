@@ -28,10 +28,13 @@ from pdf_reme.presentation.components.enhance_settings_panel import (
 )
 from pdf_reme.presentation.components.preview_session import PreviewSession
 from pdf_reme.presentation.components.preview_split import PreviewSplit
+from pdf_reme.presentation.document_format import localize_number
 from pdf_reme.presentation.pages.preview_tool_page import PreviewToolPage
 from pdf_reme.presentation.pages.split_page import _format_page_ranges
 
 _ROW_GAP = 12
+# Çıktı kaynağın bu katını aşınca sıkıştırma önerilir.
+_NOTABLE_GROWTH = 1.2
 
 
 def _comparison_layers(preview: PagePreview) -> tuple[tuple, tuple]:
@@ -43,6 +46,7 @@ class EnhancePage(PreviewToolPage):
     MULTIPLE = False
     ICON = "fa5s.magic"
     ACCENT = "sky"
+    REJECTS_SIGNED = True
 
     def _init_state(self) -> None:
         super()._init_state()
@@ -73,9 +77,7 @@ class EnhancePage(PreviewToolPage):
         self._file_holder.setContentsMargins(0, 0, 0, 0)
         self._file_row: QWidget | None = None
 
-        self._preview = EnhancePreviewPanel(
-            self._make_segment, self._icon_button
-        )
+        self._preview = EnhancePreviewPanel(self._make_segment)
         self._settings = EnhanceSettingsPanel(
             self._make_segment, self._make_field, self._make_line_edit
         )
@@ -107,17 +109,9 @@ class EnhancePage(PreviewToolPage):
         if self._paths:
             self._file_row = self._build_file_row(self._paths[0])
             self._file_holder.addWidget(self._file_row)
-            self._label_remove_button()
             self._apply_tab_order()
 
         self._update_view()
-
-    def _label_remove_button(self) -> None:
-        label = self._language_manager.tr("enhance.remove_file")
-
-        for button in self._file_row.findChildren(QPushButton):
-            button.setAccessibleName(label)
-            button.setToolTip(label)
 
     def _apply_tab_order(self) -> None:
         """Sonradan kurulan dosya satırı odak sırasında başa gelir."""
@@ -195,7 +189,7 @@ class EnhancePage(PreviewToolPage):
             direction = "counter" if result.angle > 0 else "clockwise"
             parts.append(
                 tr("enhance.status.deskewed").format(
-                    angle=self._localize(f"{abs(result.angle):.1f}"),
+                    angle=localize_number(f"{abs(result.angle):.1f}"),
                     direction=tr(f"enhance.angle.{direction}"),
                 )
             )
@@ -208,6 +202,9 @@ class EnhancePage(PreviewToolPage):
 
         if result.is_coarse:
             parts.append(tr("enhance.status.coarse"))
+
+        if result.has_upright_items:
+            parts.append(tr("enhance.status.upright_items"))
 
         return "  •  ".join(parts) or tr("enhance.status.done")
 
@@ -266,10 +263,26 @@ class EnhancePage(PreviewToolPage):
         self._update_view()
 
         tr = self._language_manager.tr
+        body = tr("enhance.success_body")
+
+        if result.outcome.size_ratio > _NOTABLE_GROWTH:
+            body = f"{body}\n\n{tr('enhance.success_larger')}"
+
+        upright = {
+            page.page_number
+            for page in result.outcome.pages
+            if page.has_upright_items
+        }
+
+        if upright:
+            notice = tr("enhance.success_upright_items").format(
+                pages=_format_page_ranges(upright)
+            )
+            body = f"{body}\n\n{notice}"
 
         self._show_result(
             title=tr("enhance.success_title"),
-            body=tr("enhance.success_body"),
+            body=body,
             documents=[result.document],
             view_on_confirm=True,
             details=self._result_details(result.outcome),
@@ -295,7 +308,7 @@ class EnhancePage(PreviewToolPage):
         if outcome.rasterized_count:
             rows.append(("rasterized", str(outcome.rasterized_count)))
 
-        seconds = self._localize(f"{outcome.elapsed_seconds:.1f}")
+        seconds = localize_number(f"{outcome.elapsed_seconds:.1f}")
         rows += [
             ("before", self._format_size(outcome.original_size_bytes)),
             ("after", self._format_size(outcome.output_size_bytes)),

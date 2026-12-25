@@ -1,4 +1,3 @@
-import qtawesome as qta
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QFrame,
@@ -75,17 +74,17 @@ class MergePage(PdfToolPage):
 
         card_layout.addLayout(header)
 
-        scroll = QScrollArea()
-        scroll.setObjectName("dashboardScrollArea")
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        self._files_scroll = QScrollArea()
+        self._files_scroll.setObjectName("dashboardScrollArea")
+        self._files_scroll.setWidgetResizable(True)
+        self._files_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
 
         self._file_list = ReorderableRowList()
         self._file_list.reordered.connect(self._reorder_file)
 
-        scroll.setWidget(self._file_list)
+        self._files_scroll.setWidget(self._file_list)
 
-        card_layout.addWidget(scroll, 1)
+        card_layout.addWidget(self._files_scroll, 1)
 
         self._hint_label = QLabel()
         self._hint_label.setObjectName("opHint")
@@ -116,8 +115,6 @@ class MergePage(PdfToolPage):
         )
 
         layout.addLayout(output_row)
-
-        self._name_input.setText("birlestirilmis")
 
         return page
 
@@ -189,6 +186,7 @@ class MergePage(PdfToolPage):
     def _retranslate_content(self) -> None:
         tr = self._language_manager.tr
 
+        self._files_scroll.setAccessibleName(tr("tool.file_list"))
         self._add_button.setText(tr("tool.add_file"))
         self._library_button.setText(tr("tool.add_library"))
         self._clear_button.setText(tr("tool.clear"))
@@ -196,18 +194,22 @@ class MergePage(PdfToolPage):
         self._name_caption.setText(tr("merge.output_name"))
         self._merge_button.setText(tr("merge.action"))
 
-    def _apply_content_theme(self) -> None:
-        icon_color = self._theme_manager.icon_color()
+        if not self._name_input.isModified():
+            self._set_default_name()
 
-        self._add_button.setIcon(qta.icon("fa5s.plus", color=icon_color))
-        self._library_button.setIcon(qta.icon("fa5s.book", color=icon_color))
-        self._clear_button.setIcon(qta.icon("fa5s.times", color=icon_color))
+    def _set_default_name(self) -> None:
+        self._name_input.setText(self._language_manager.tr("merge.default_name"))
+
+    def _apply_content_theme(self) -> None:
+        theme = self._theme_manager
+
+        self._add_button.setIcon(theme.control_icon("fa5s.plus"))
+        self._library_button.setIcon(theme.control_icon("fa5s.book"))
+        self._clear_button.setIcon(theme.control_icon("fa5s.times"))
         self._remove_selected_button.setIcon(
-            qta.icon("fa5s.check-square", color=icon_color)
+            theme.control_icon("fa5s.check-square")
         )
-        self._merge_button.setIcon(
-            qta.icon("fa5s.object-group", color="#FFFFFF")
-        )
+        self._merge_button.setIcon(theme.primary_icon("fa5s.object-group"))
 
     # ------------------------------------------------------------------
     # İşlem
@@ -245,7 +247,7 @@ class MergePage(PdfToolPage):
         )
 
         self.clear_files()
-        self._name_input.setText("birlestirilmis")
+        self._set_default_name()
 
     def _handle_error_reason(self, reason: str) -> bool:
         self._update_action()

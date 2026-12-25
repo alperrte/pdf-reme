@@ -11,7 +11,6 @@ from sqlalchemy import inspect
 
 from pdf_reme.infrastructure.database.connection import engine
 
-
 inspector = inspect(engine)
 
 print("TABLOLAR")
@@ -25,6 +24,6 @@ for table_name in inspector.get_table_names():
 
         print(
             f"  {column['name']:<22} "
-            f"{str(column['type']):<18} "
+            f"{column['type']!s:<18} "
             f"{nullable}"
         )

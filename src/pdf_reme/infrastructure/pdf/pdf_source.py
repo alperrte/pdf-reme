@@ -13,6 +13,7 @@ from pdf_reme.application.compression.errors import (
 from pdf_reme.infrastructure.pdf.pdf_decode_limits import (
     exceeds_decode_limits,
 )
+from pdf_reme.infrastructure.pdf.pdf_signatures import contains_signature
 
 _MESSAGES = {
     CompressionErrorReason.SOURCE_ENCRYPTED: (
@@ -122,7 +123,7 @@ def _rejection_reason(
     if pdf.is_encrypted:
         return CompressionErrorReason.SOURCE_ENCRYPTED
 
-    if any(_contains_signature(item) for item in pdf.objects):
+    if contains_signature(pdf):
         return CompressionErrorReason.SOURCE_SIGNED
 
     # Uyarılar, nesnelerin tamamı okunduktan sonra eksiksizdir.
@@ -136,35 +137,3 @@ def _rejection_reason(
         return CompressionErrorReason.SOURCE_TOO_LARGE
 
     return None
-
-
-def _contains_signature(value) -> bool:
-    """Nesnede veya içine gömülü (dolaylı olmayan)
-    sözlüklerde imza sözlüğü arar."""
-    # Özyineleme, derin iç içe nesnelerde sınırı aşar.
-    pending = [value]
-
-    while pending:
-        value = pending.pop()
-
-        if isinstance(value, pikepdf.Array):
-            children = value
-        elif isinstance(
-            value,
-            (pikepdf.Dictionary, pikepdf.Stream),
-        ):
-            if "/ByteRange" in value and "/Contents" in value:
-                return True
-
-            children = value.values()
-        else:
-            continue
-
-        pending.extend(
-            child
-            for child in children
-            if isinstance(child, pikepdf.Object)
-            and not child.is_indirect
-        )
-
-    return False

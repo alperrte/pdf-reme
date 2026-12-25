@@ -270,6 +270,7 @@ def test_gateway_convert_and_edit_flows(tmp_path):
         text=True,
         encoding="utf-8",
         timeout=120,
+        check=False,
     )
 
     assert result.returncode == 0, result.stdout + result.stderr

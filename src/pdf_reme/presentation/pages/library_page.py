@@ -3,7 +3,6 @@ from pathlib import Path
 
 import qtawesome as qta
 from pypdf import PdfReader
-
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QFileDialog,
@@ -16,6 +15,7 @@ from pdf_reme.infrastructure.database.models.document import Document
 from pdf_reme.infrastructure.filesystem.file_validation import (
     SUPPORTED_EXTENSIONS,
 )
+from pdf_reme.infrastructure.pdf.pypdf_errors import PDF_READ_ERRORS
 from pdf_reme.presentation import backend_gateway
 from pdf_reme.presentation.document_format import (
     format_file_size,
@@ -28,6 +28,7 @@ from pdf_reme.presentation.widgets.encrypted_pdf_password_dialog import (
 )
 from pdf_reme.presentation.widgets.file_drop_area import DropOverlay
 from pdf_reme.presentation.widgets.selection_bar import BulkAction
+from pdf_reme.presentation.widgets.task_runner import call_in_background
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +40,7 @@ def _is_encrypted_pdf(path: str) -> bool:
     try:
         return PdfReader(path).is_encrypted
 
-    except Exception:
+    except PDF_READ_ERRORS:
         # Gerçekten bozuksa asıl hata normal içe aktarma akışında (validate_file)
         # yakalanıp gösterilecek; burada yalnızca "şifreli mi" sorusuna bakılır.
         return False
@@ -68,10 +69,10 @@ class LibraryPage(DocumentListPage):
     description_key = "placeholder.library.description"
     empty_key = "library.empty"
     has_type_filter = True
-    bulk_actions = [
+    bulk_actions = (
         BulkAction("favorite", "bulk.favorite", "fa5s.star"),
         BulkAction("trash", "bulk.trash", "fa5s.trash-alt", danger=True),
-    ]
+    )
 
     def __init__(
         self,
@@ -122,10 +123,7 @@ class LibraryPage(DocumentListPage):
         documents: list[Document],
     ) -> bool:
         if key == "favorite":
-            for document in documents:
-                if not document.is_favorite:
-                    backend_gateway.set_favorite(document.id, True)
-
+            self._add_to_favorites(documents)
             return True
 
         if key == "trash":
@@ -272,7 +270,7 @@ class LibraryPage(DocumentListPage):
         passwords: dict[str, str] = {}
 
         for path in paths:
-            if _is_encrypted_pdf(path):
+            if call_in_background(_is_encrypted_pdf, path):
                 password = EncryptedPdfPasswordDialog.prompt(
                     self, path=path, file_name=Path(path).name
                 )
@@ -295,8 +293,8 @@ class LibraryPage(DocumentListPage):
             return
 
         try:
-            outcomes = backend_gateway.import_documents(
-                paths, passwords=passwords
+            outcomes = call_in_background(
+                backend_gateway.import_documents, paths, passwords=passwords
             )
 
         except Exception:

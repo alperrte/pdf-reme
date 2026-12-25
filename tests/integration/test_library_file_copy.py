@@ -3,6 +3,7 @@ import shutil
 import pytest
 
 import pdf_reme.shared.paths.app_paths as app_paths_module
+from pdf_reme.application.compression.errors import CompressionError
 from pdf_reme.infrastructure.filesystem.library_file_copy import (
     copy_file_to_library,
 )
@@ -98,25 +99,21 @@ def test_partial_file_is_removed_when_copy_fails(
     source = tmp_path / "broken-copy.pdf"
     source.write_bytes(b"source content")
 
-    def failing_copy(source_path, destination_path):
-        destination_path.write_bytes(b"partial")
+    def failing_copy(source_file, target_file):
+        target_file.write(b"partial")
         raise OSError("Simulated copy failure")
 
     monkeypatch.setattr(
         shutil,
-        "copy2",
+        "copyfileobj",
         failing_copy,
     )
 
-    with pytest.raises(OSError):
+    with pytest.raises(CompressionError):
         copy_file_to_library(
             source,
             "pdf",
             paths,
         )
 
-    part_files = list(
-        paths.imported_pdf_dir.glob("*.part")
-    )
-
-    assert part_files == []
+    assert list(paths.imported_pdf_dir.iterdir()) == []

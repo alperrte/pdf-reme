@@ -21,8 +21,11 @@ Color = tuple[int, int, int]
 BLACK: Color = (0, 0, 0)
 WHITE: Color = (255, 255, 255)
 
-# Sağdan sola yazılar ve görünmez denetim karakterleri.
-_RIGHT_TO_LEFT = frozenset({"R", "AL", "AN", "RLE", "RLO", "RLI"})
+# Arap ve Hint yazılarında harflerin birleşmesini belirler; kendileri
+# görünmez.
+JOIN_CONTROLS = frozenset({"\u200c", "\u200d"})
+# Birleşen yazılar İbraniceden sonraki bloklardadır.
+_FIRST_JOINING_LETTER = 0x0590
 
 
 class BatesPosition(str, Enum):
@@ -85,6 +88,10 @@ class BatesStyle:
     # Yazının arkasındaki kutunun rengi; None: kutu yok.
     background: Color | None = None
     opacity: int = MAX_OPACITY
+    # Büyük sayfada yazı ve kenar boşluğu sayfayla birlikte büyür.
+    scale_with_page: bool = False
+    # Seçili konumu dolu olan sayfada numara boş bir konuma yazılır.
+    avoid_overlap: bool = False
 
     def __post_init__(self) -> None:
         _check_range(self.margin_x_mm, 0, MAX_MARGIN_MM)
@@ -125,12 +132,20 @@ class BatesOptions:
 
 
 def is_valid_affix(text: str) -> bool:
+    """Numarada görünmeyen veya satırı bozan karakter olamaz."""
     return len(text) <= MAX_AFFIX_LENGTH and not any(
-        unicodedata.category(character).startswith("C")
+        not _joins(previous)
+        if character in JOIN_CONTROLS
+        else unicodedata.category(character).startswith("C")
         or unicodedata.category(character) in ("Zl", "Zp")
-        or unicodedata.bidirectional(character) in _RIGHT_TO_LEFT
-        for character in text
+        for previous, character in zip(f" {text}", text)
     )
+
+
+def _joins(character: str) -> bool:
+    return ord(character) >= _FIRST_JOINING_LETTER and unicodedata.category(
+        character
+    ).startswith(("L", "M"))
 
 
 def _normalized(text: str) -> str:

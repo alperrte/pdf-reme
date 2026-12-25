@@ -1,24 +1,28 @@
+from collections.abc import Callable
 from datetime import datetime
 
 import qtawesome as qta
-
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
-    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
 
 from pdf_reme.infrastructure.database.models.document import Document
 from pdf_reme.presentation import backend_gateway
-from pdf_reme.presentation.document_format import format_document_meta
+from pdf_reme.presentation.document_format import (
+    format_document_meta,
+    search_key,
+)
 from pdf_reme.presentation.i18n import get_language_manager
 from pdf_reme.presentation.theme import get_theme_manager
 from pdf_reme.presentation.widgets.app_dialog import AppDialog
-from pdf_reme.presentation.widgets.document_card import DocumentCard
+from pdf_reme.presentation.widgets.document_card_list import (
+    DocumentCardList,
+)
 from pdf_reme.presentation.widgets.list_toolbar import (
     SearchInput,
     SortOrderCombo,
@@ -28,6 +32,7 @@ from pdf_reme.presentation.widgets.selection_bar import (
     BulkAction,
     SelectionBar,
 )
+from pdf_reme.presentation.widgets.task_runner import call_in_background
 
 
 class DocumentListPage(QWidget):
@@ -45,7 +50,7 @@ class DocumentListPage(QWidget):
     empty_key = ""
     card_variant = "library"
     has_type_filter = False
-    bulk_actions: list[BulkAction] = []
+    bulk_actions: tuple[BulkAction, ...] = ()
 
     def __init__(
         self,
@@ -56,7 +61,6 @@ class DocumentListPage(QWidget):
         self._language_manager = get_language_manager()
         self._theme_manager = get_theme_manager()
 
-        self._cards: list[DocumentCard] = []
         self._all_documents: list[Document] = []
 
         self._selection_mode = False
@@ -178,34 +182,31 @@ class DocumentListPage(QWidget):
         layout.addWidget(self._selection_bar)
         layout.addSpacing(8)
 
-        self._scroll_area = QScrollArea()
-        self._scroll_area.setObjectName("dashboardScrollArea")
-        self._scroll_area.setWidgetResizable(True)
-        self._scroll_area.setFrameShape(QScrollArea.Shape.NoFrame)
+        self._card_list = DocumentCardList(
+            variant=self.card_variant,
+            meta_text=lambda document: format_document_meta(
+                document, date=self._card_date(document)
+            ),
+        )
+        self._card_list.open_requested.connect(self.document_open_requested)
+        self._card_list.favorite_toggled.connect(self._on_favorite_toggled)
+        self._card_list.trash_requested.connect(self._on_trash_requested)
+        self._card_list.restore_requested.connect(self._on_restore_requested)
+        self._card_list.delete_forever_requested.connect(
+            self._on_delete_forever_requested
+        )
+        self._card_list.reveal_requested.connect(self._on_reveal_requested)
+        self._card_list.selection_toggled.connect(
+            self._on_card_selection_toggled
+        )
 
-        self._content_widget = QWidget()
-        self._content_widget.setObjectName("dashboardContent")
-
-        self._content_layout = QVBoxLayout(self._content_widget)
-        self._content_layout.setContentsMargins(0, 0, 4, 0)
-        self._content_layout.setSpacing(10)
-
-        self._empty_label = QLabel()
-        self._empty_label.setObjectName("dashboardEmptyText")
-        self._empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._empty_label.setWordWrap(True)
-
-        self._content_layout.addWidget(self._empty_label)
-        self._content_layout.addStretch(1)
-
-        self._scroll_area.setWidget(self._content_widget)
-
-        layout.addWidget(self._scroll_area, 1)
+        layout.addWidget(self._card_list, 1)
 
     def retranslate_ui(self) -> None:
         self._title_label.setText(
             self._language_manager.tr(self.title_key)
         )
+        self._card_list.setAccessibleName(self._title_label.text())
 
         self._description_label.setText(self._description_text())
 
@@ -228,8 +229,7 @@ class DocumentListPage(QWidget):
 
         self._update_selection_bar()
 
-        for card in self._cards:
-            card.retranslate_ui()
+        self._card_list.retranslate_ui()
 
     def apply_theme(self) -> None:
         self._search_input.apply_theme()
@@ -250,17 +250,13 @@ class DocumentListPage(QWidget):
             )
         )
 
-        for card in self._cards:
-            card.apply_theme()
+        self._card_list.apply_theme()
 
     # ------------------------------------------------------------------
     # Veri / filtreleme
     # ------------------------------------------------------------------
 
     def refresh(self) -> None:
-        scroll_bar = self._scroll_area.verticalScrollBar()
-        scroll_value = scroll_bar.value()
-
         self._all_documents = self._fetch_documents()
 
         existing_ids = {document.id for document in self._all_documents}
@@ -268,27 +264,13 @@ class DocumentListPage(QWidget):
 
         self._description_label.setText(self._description_text())
 
-        self._apply_filters()
-
-        self._restore_scroll(scroll_value)
-
-    def _restore_scroll(self, value: int) -> None:
-        # Kartlar silinip yeniden kurulurken odaktaki düğme (yıldız / çöp)
-        # yok olur; QScrollArea odağı bir sonraki widget'a taşıyıp onu
-        # görünür kılmak için listeyi en alta kaydırıyordu. Kaydırma
-        # konumunu, yerleşim hesaplandıktan sonra geri yüklüyoruz.
-        scroll_bar = self._scroll_area.verticalScrollBar()
-
-        def restore() -> None:
-            scroll_bar.setValue(min(value, scroll_bar.maximum()))
-
-        restore()
-
-        QTimer.singleShot(0, restore)
-        QTimer.singleShot(60, restore)
+        self._show_documents(keep_position=True)
 
     def _apply_filters(self) -> None:
-        query = self._search_input.text().strip().lower()
+        self._show_documents(keep_position=False)
+
+    def _show_documents(self, *, keep_position: bool) -> None:
+        query = search_key(self._search_input.text().strip())
 
         documents = self._all_documents
 
@@ -306,51 +288,16 @@ class DocumentListPage(QWidget):
             documents = [
                 document
                 for document in documents
-                if query in document.display_name.lower()
+                if query in search_key(document.display_name)
             ]
 
         # _fetch_documents() en yeni önce döner; artan seçilince ters çevir.
         if self._sort_combo.is_ascending:
             documents = list(reversed(documents))
 
-        for card in self._cards:
-            card.setParent(None)
-            card.deleteLater()
-
-        self._cards.clear()
-
-        self._empty_label.setVisible(not documents)
         self._update_empty_text()
-
-        for document in documents:
-            card = DocumentCard(
-                document,
-                format_document_meta(
-                    document,
-                    date=self._card_date(document),
-                ),
-                variant=self.card_variant,
-            )
-
-            card.open_requested.connect(self.document_open_requested)
-            card.favorite_toggled.connect(self._on_favorite_toggled)
-            card.trash_requested.connect(self._on_trash_requested)
-            card.restore_requested.connect(self._on_restore_requested)
-            card.delete_forever_requested.connect(
-                self._on_delete_forever_requested
-            )
-            card.reveal_requested.connect(self._on_reveal_requested)
-            card.selection_toggled.connect(self._on_card_selection_toggled)
-
-            card.set_selection_mode(self._selection_mode)
-            card.set_selected(document.id in self._selected_ids)
-
-            self._content_layout.insertWidget(
-                self._content_layout.count() - 1,
-                card,
-            )
-
-            self._cards.append(card)
+        self._card_list.set_selected_ids(self._selected_ids)
+        self._card_list.set_documents(documents, keep_position=keep_position)
 
         self._after_filters_applied()
         self._update_selection_bar()
@@ -365,7 +312,7 @@ class DocumentListPage(QWidget):
             else "common.no_results"
         )
 
-        self._empty_label.setText(self._language_manager.tr(key))
+        self._card_list.set_empty_text(self._language_manager.tr(key))
 
     def _document_by_id(self, document_id: str) -> Document | None:
         for document in self._all_documents:
@@ -379,7 +326,7 @@ class DocumentListPage(QWidget):
     # ------------------------------------------------------------------
 
     def _visible_ids(self) -> list[str]:
-        return [card.document_id for card in self._cards]
+        return [document.id for document in self._card_list.documents]
 
     def _set_selection_mode(self, enabled: bool) -> None:
         self._selection_mode = enabled
@@ -389,8 +336,8 @@ class DocumentListPage(QWidget):
 
         self._selection_bar.setVisible(enabled)
 
-        for card in self._cards:
-            card.set_selection_mode(enabled)
+        self._card_list.set_selection_mode(enabled)
+        self._card_list.set_selected_ids(self._selected_ids)
 
         self.retranslate_ui()
         self.apply_theme()
@@ -405,6 +352,7 @@ class DocumentListPage(QWidget):
         else:
             self._selected_ids.discard(document_id)
 
+        self._card_list.set_selected_ids(self._selected_ids)
         self._update_selection_bar()
 
     def _on_select_all_toggled(self, checked: bool) -> None:
@@ -415,9 +363,7 @@ class DocumentListPage(QWidget):
         else:
             self._selected_ids -= visible_ids
 
-        for card in self._cards:
-            card.set_selected(card.document_id in self._selected_ids)
-
+        self._card_list.set_selected_ids(self._selected_ids)
         self._update_selection_bar()
 
     def _update_selection_bar(self) -> None:
@@ -447,6 +393,35 @@ class DocumentListPage(QWidget):
             self._selected_ids.clear()
             self.refresh()
 
+    def _run_for_each(
+        self,
+        action: Callable[[str], object],
+        documents: list[Document],
+    ) -> int:
+        """Eylemi belgelere arka planda uygular; başarısız olanları sayar."""
+
+        def run() -> int:
+            failed = 0
+
+            for document in documents:
+                try:
+                    action(document.id)
+
+                except backend_gateway.OperationError:
+                    failed += 1
+
+            return failed
+
+        return call_in_background(run)
+
+    def _add_to_favorites(self, documents: list[Document]) -> None:
+        self._run_for_each(
+            lambda document_id: backend_gateway.set_favorite(
+                document_id, True
+            ),
+            [document for document in documents if not document.is_favorite],
+        )
+
     # ------------------------------------------------------------------
     # Ortak kart eylemleri
     # ------------------------------------------------------------------
@@ -468,7 +443,7 @@ class DocumentListPage(QWidget):
             language_manager = get_language_manager()
 
             AppDialog.inform(
-                self.window(),
+                self,
                 title=language_manager.tr("op.error.reveal_failed_title"),
                 body=language_manager.tr("op.error.reveal_failed"),
                 variant="danger",
@@ -497,7 +472,7 @@ class DocumentListPage(QWidget):
         language_manager = self._language_manager
 
         AppDialog.inform(
-            self.window(),
+            self,
             title=language_manager.tr("trash.action_failed_title"),
             body=language_manager.tr(f"op.error.{error.reason}"),
             variant="danger",
@@ -560,14 +535,7 @@ class DocumentListPage(QWidget):
         if not self._confirm_move_to_trash(documents):
             return False
 
-        failed = 0
-
-        for document in documents:
-            try:
-                backend_gateway.move_to_trash(document.id)
-
-            except backend_gateway.OperationError:
-                failed += 1
+        failed = self._run_for_each(backend_gateway.move_to_trash, documents)
 
         if failed:
             self._show_bulk_action_error(
@@ -588,7 +556,7 @@ class DocumentListPage(QWidget):
         language_manager = self._language_manager
 
         AppDialog.inform(
-            self.window(),
+            self,
             title=language_manager.tr("trash.action_failed_title"),
             body=language_manager.tr(body_key).format(
                 failed=failed, total=total

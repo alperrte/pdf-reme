@@ -66,6 +66,27 @@ def _run(pdf, cache=None, token=None, progress=None):
     )
 
 
+@pytest.mark.parametrize("parameters", [None, Dictionary(Predictor=1)])
+def test_filter_in_an_array_does_not_grow_on_save(tmp_path, parameters):
+    """qpdf, filtresi dizide duran akışı kendi seviyesiyle yeniden yazar."""
+    words = [b"%d Tj " % (number**3) for number in range(300)]
+    data = b"".join(random.Random(1).choices(words, k=20_000))
+    pdf = Pdf.new()
+    stream = _flate(pdf, data, level=9)
+    size = len(stream.read_raw_bytes())
+    stream.Filter = Array([Name.FlateDecode])
+    stream.DecodeParms = Array([parameters])
+    pdf.Root.Data = pdf.make_indirect(stream)
+
+    _run(pdf)
+    pdf.save(tmp_path / "saved.pdf")
+
+    with pikepdf.open(tmp_path / "saved.pdf") as saved:
+        assert saved.Root.Data.read_bytes() == data
+        assert len(saved.Root.Data.read_raw_bytes()) <= size
+        assert saved.Root.Data.get("/DecodeParms") == parameters
+
+
 def test_flate_stream_shrinks_without_changing_content():
     pdf = Pdf.new()
     stream = _flate(pdf, TEXT)

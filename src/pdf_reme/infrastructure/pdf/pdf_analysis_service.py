@@ -1,7 +1,9 @@
 import logging
+from dataclasses import replace
 from pathlib import Path
 
 import pikepdf
+from pikepdf import ObjectStreamMode
 
 from pdf_reme.application.compression.cancellation import (
     CancellationToken,
@@ -11,19 +13,16 @@ from pdf_reme.application.compression.progress import (
     StepCallback,
 )
 from pdf_reme.application.pdf_analysis import (
-    ImageEncoding,
     PdfAnalysisResult,
     PdfImageAnalysis,
     UnsupportedImageReason,
 )
-from pdf_reme.infrastructure.pdf.pdf_image_optimizer import (
-    sample_bits_per_pixel,
+from pdf_reme.infrastructure.pdf.pdf_image_sampling import (
+    sample_images,
 )
 from pdf_reme.infrastructure.pdf.pdf_image_support import (
-    ImageSupport,
     inspect_image,
     inspect_soft_mask,
-    read_image_source,
 )
 from pdf_reme.infrastructure.pdf.pdf_image_usage import (
     PDF_OBJECT_ERRORS,
@@ -31,12 +30,18 @@ from pdf_reme.infrastructure.pdf.pdf_image_usage import (
     PdfImageUsage,
 )
 from pdf_reme.infrastructure.pdf.pdf_stream_deduplicator import (
-    find_duplicates,
-    is_shareable,
+    deduplicate_streams,
 )
 from pdf_reme.infrastructure.pdf.pdf_stream_optimizer import (
     estimate_saving,
     is_recompressible,
+)
+from pdf_reme.infrastructure.pdf.pdf_structure_compression_engine import (
+    object_stream_mode,
+)
+from pdf_reme.infrastructure.pdf.pdf_structure_size import (
+    packed_streams_size,
+    packed_structure_size,
 )
 
 logger = logging.getLogger(__name__)
@@ -44,36 +49,6 @@ logger = logging.getLogger(__name__)
 # Analizin sayfa ve görsel adımlarının bittiği oranlar.
 _PAGES_SHARE = 0.5
 _IMAGES_DONE_SHARE = 0.8
-# Ham görseller tahmin için açılır; küçükler sonucu değiştirmez.
-_SAMPLED_BYTES_BUDGET = 256 * 1024 * 1024
-_MIN_SAMPLED_STREAM_BYTES = 10 * 1024
-
-
-class _SampleBudget:
-    """Bir analizde açılabilecek toplam ham görsel verisi."""
-
-    def __init__(self) -> None:
-        self._left = _SAMPLED_BYTES_BUDGET
-
-    def measure(self, raw_image, support: ImageSupport) -> float | None:
-        if support.encoding != ImageEncoding.SAMPLES:
-            return None
-
-        size = raw_image.Width * raw_image.Height * support.components
-
-        if (
-            size > self._left
-            or int(raw_image.get("/Length", 0)) < _MIN_SAMPLED_STREAM_BYTES
-        ):
-            return None
-
-        self._left -= size
-
-        try:
-            return sample_bits_per_pixel(read_image_source(raw_image, support))
-        except (*PDF_OBJECT_ERRORS, OSError) as error:
-            logger.warning("Görsel örneklenemedi: %s", type(error).__name__)
-            return None
 
 
 def _object_key(object_id: str) -> ObjectId:
@@ -100,7 +75,10 @@ class PdfAnalysisService:
         input_path: str | Path,
         cancellation: CancellationToken | None = None,
         progress: StepCallback | None = None,
+        measure_sizes: bool = True,
     ) -> PdfAnalysisResult:
+        """`measure_sizes` False ise boyut tahmini için gereken, belgenin
+        büyüklüğüyle uzayan ölçümler yapılmaz."""
         source_path = Path(input_path)
         token = cancellation or CancellationToken()
 
@@ -113,6 +91,7 @@ class PdfAnalysisService:
                     pdf,
                     token,
                     progress,
+                    measure_sizes,
                 )
 
         except pikepdf.PasswordError as exc:
@@ -126,7 +105,11 @@ class PdfAnalysisService:
         pdf,
         token: CancellationToken,
         progress: StepCallback | None,
+        measure_sizes: bool,
     ) -> PdfAnalysisResult:
+        # Yalnızca bellekteki belge değişir. Motor da kopyaları baştan
+        # birleştirir; ortak görsel, çizildiği en büyük boyuta göre planlanır.
+        merged = deduplicate_streams(pdf, token)
         usage = PdfImageUsage(pdf)
         text_page_count = 0
         vector_page_count = 0
@@ -146,28 +129,31 @@ class PdfAnalysisService:
 
         file_size = source_path.stat().st_size
         referenced = self._referenced_objects(pdf, token)
-        images = self._analyze_images(pdf, usage, referenced, token)
+
+        if referenced is None:
+            referenced = {
+                item.objgen
+                for item in pdf.objects
+                if isinstance(item, pikepdf.Object)
+            } - merged.keys()
+
+        images = self._analyze_images(
+            pdf, usage, referenced, token, measure_sizes
+        )
 
         if progress is not None:
             progress(CompressionStage.ANALYZING, _IMAGES_DONE_SHARE)
 
+        sizes = {"images": images}
+
+        if measure_sizes:
+            sizes = self._measure_streams(pdf, referenced, images, token)
+
         return PdfAnalysisResult(
             source_path=source_path,
             file_size_bytes=file_size,
-            **self._measure_streams(
-                pdf,
-                file_size,
-                referenced,
-                # Ölçülen görselin kazancı görsel tahminine yazılır.
-                {
-                    _object_key(image.object_id)
-                    for image in images
-                    if image.sample_bits_per_pixel is not None
-                },
-                token,
-            ),
+            **sizes,
             page_count=len(pdf.pages),
-            images=images,
             text_page_count=text_page_count,
             vector_page_count=vector_page_count,
         )
@@ -176,8 +162,9 @@ class PdfAnalysisService:
         self,
         pdf,
         usage: PdfImageUsage,
-        referenced: set[ObjectId] | None,
+        referenced: set[ObjectId],
         token: CancellationToken,
+        measure: bool,
     ) -> tuple[PdfImageAnalysis, ...]:
         raw_images = {}
         mask_parents: dict[ObjectId, list[ObjectId]] = {}
@@ -189,8 +176,7 @@ class PdfAnalysisService:
                 if (
                     not isinstance(item, pikepdf.Stream)
                     or item.get("/Subtype") != pikepdf.Name.Image
-                    or referenced is not None
-                    and item.objgen not in referenced
+                    or item.objgen not in referenced
                 ):
                     continue
 
@@ -204,7 +190,6 @@ class PdfAnalysisService:
             except PDF_OBJECT_ERRORS as error:
                 self._log_read_error("görsel listesi", error)
 
-        budget = _SampleBudget()
         images = []
 
         for image_id, raw_image in raw_images.items():
@@ -224,11 +209,23 @@ class PdfAnalysisService:
                     # Maske ayrıca kendi başına da çizilebilir.
                     parents is not None
                     and usage.display_size(image_id) is not None,
-                    budget,
                 )
             )
 
-        return tuple(images)
+        samples = (
+            sample_images(
+                images,
+                lambda object_id: raw_images[_object_key(object_id)],
+                token,
+            )
+            if measure
+            else {}
+        )
+
+        return tuple(
+            replace(image, sample=samples.get(image.object_id))
+            for image in images
+        )
 
     def _mask_display_size(
         self,
@@ -249,7 +246,6 @@ class PdfAnalysisService:
         display_size: tuple[float, float] | None,
         is_soft_mask: bool,
         is_shared_mask: bool,
-        budget: "_SampleBudget",
     ) -> PdfImageAnalysis:
         number, generation = raw_image.objgen
         object_id = f"{number} {generation} R"
@@ -295,91 +291,108 @@ class PdfAnalysisService:
             jpeg_quality=support.jpeg_quality,
             encoding=support.encoding if reason is None else None,
             is_soft_mask=is_soft_mask,
-            sample_bits_per_pixel=(
-                budget.measure(raw_image, support)
-                if reason is None and not is_soft_mask
-                else None
-            ),
         )
 
     def _measure_streams(
         self,
         pdf,
-        file_size: int,
-        referenced: set[ObjectId] | None,
-        measured_images: set[ObjectId],
+        referenced: set[ObjectId],
+        images: tuple[PdfImageAnalysis, ...],
         token: CancellationToken,
-    ) -> dict[str, int]:
-        """Tahmin için stream dışı, sıkıştırılabilir, başvurusuz ve kopya
-        bayt toplamları ile beklenen Flate kazancı."""
-        total = compressible = unreferenced = 0
+    ) -> dict:
+        """Tahmin için görsel dışında kalanların kayıttan sonraki yeri,
+        beklenen Flate kazancı ve açık görsellerin kayıttaki boyutu."""
+        # Yeniden kodlanacak görselin kazancı görsel tahminine yazılır.
+        optimizable = {
+            _object_key(image.object_id)
+            for image in images
+            if image.unsupported_reason is None
+        }
+        metadata = pdf.Root.get("/Metadata")
+        root_metadata = (
+            metadata.objgen if isinstance(metadata, pikepdf.Stream) else None
+        )
+        kept = 0
         flate_streams = []
-        shareable = []
+        compressible = []
+        open_images = {}
 
         for item in pdf.objects:
             token.raise_if_cancelled()
 
             try:
-                if not isinstance(item, pikepdf.Stream):
+                if (
+                    not isinstance(item, pikepdf.Stream)
+                    or str(item.get("/Type")) in self._CONTAINER_STREAM_TYPES
+                    or item.objgen not in referenced
+                ):
                     continue
 
-                length = max(0, int(item.get("/Length", 0)))
-                total += length
-                kind = str(item.get("/Type"))
-
-                if kind in self._CONTAINER_STREAM_TYPES:
-                    continue
+                is_image = item.get("/Subtype") == pikepdf.Name.Image
 
                 if (
-                    referenced is not None
-                    and item.objgen not in referenced
+                    # Belgenin kendi XMP verisi açık bırakılır.
+                    item.objgen != root_metadata
+                    and self._is_compressible(item)
                 ):
-                    unreferenced += length
+                    if is_image:
+                        open_images[item.objgen] = item
+                    else:
+                        compressible.append(item)
+
                     continue
 
-                if item.get("/Subtype") != pikepdf.Name.Image:
-                    if is_shareable(item):
-                        shareable.append(item)
-                elif item.objgen in measured_images:
-                    continue
+                if not is_image:
+                    kept += max(0, int(item.get("/Length", 0)))
 
-                if is_recompressible(item):
+                if (
+                    item.objgen not in optimizable
+                    and is_recompressible(item)
+                ):
                     flate_streams.append(item)
-                elif self._is_compressible(item, kind):
-                    compressible += length
             except PDF_OBJECT_ERRORS as error:
                 self._log_read_error("stream bilgisi", error)
 
-        duplicates = find_duplicates(shareable, token)
+        structure = packed_structure_size(
+            pdf,
+            referenced,
+            object_stream_mode(pdf) == ObjectStreamMode.generate,
+            token,
+        )
 
         return {
-            "structure_bytes": max(0, file_size - total),
-            "compressible_bytes": compressible,
-            "unreferenced_bytes": unreferenced,
-            "flate_saving_bytes": estimate_saving(
-                [
-                    stream
-                    for stream in flate_streams
-                    if stream.objgen not in duplicates
-                ],
-                token,
-            ),
-            "duplicate_bytes": sum(
-                int(stream.Length)
-                for stream in shareable
-                if stream.objgen in duplicates
+            "other_bytes": kept
+            + structure
+            + packed_streams_size(compressible, token),
+            "flate_saving_bytes": estimate_saving(flate_streams, token),
+            "images": tuple(
+                self._with_kept_size(image, open_images, token)
+                for image in images
             ),
         }
+
+    def _with_kept_size(
+        self,
+        image: PdfImageAnalysis,
+        open_images: dict[ObjectId, pikepdf.Stream],
+        token: CancellationToken,
+    ) -> PdfImageAnalysis:
+        """Değiştirilmeyen görselin kayıttan sonra kaplayacağı yerle."""
+        key = _object_key(image.object_id)
+
+        if key in open_images:
+            return replace(
+                image,
+                kept_size_bytes=packed_streams_size([open_images[key]], token),
+            )
+
+        return image
 
     def _is_compressible(
         self,
         stream,
-        kind: str,
     ) -> bool:
-        if stream.get("/Subtype") == pikepdf.Name.Image:
-            return False
-
-        if kind == "/Metadata":
+        if stream.get("/Type") == pikepdf.Name.Metadata:
             return True
 
         filters = self._filters(

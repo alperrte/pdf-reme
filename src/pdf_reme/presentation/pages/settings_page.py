@@ -28,6 +28,7 @@ from pdf_reme.presentation.update_checker import (
 )
 from pdf_reme.presentation.widgets.app_dialog import AppDialog
 from pdf_reme.presentation.widgets.option_check_box import OptionCheckBox
+from pdf_reme.presentation.widgets.task_runner import call_in_background
 
 logger = logging.getLogger(__name__)
 
@@ -83,11 +84,11 @@ class SettingsPage(QWidget):
         layout.addWidget(self._description_label)
         layout.addSpacing(14)
 
-        scroll = QScrollArea()
-        scroll.setObjectName("dashboardScrollArea")
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(
+        self._scroll = QScrollArea()
+        self._scroll.setObjectName("dashboardScrollArea")
+        self._scroll.setWidgetResizable(True)
+        self._scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self._scroll.setHorizontalScrollBarPolicy(
             Qt.ScrollBarPolicy.ScrollBarAlwaysOff
         )
 
@@ -113,9 +114,9 @@ class SettingsPage(QWidget):
         outer.addWidget(column_holder, 1)
         outer.addStretch(0)
 
-        scroll.setWidget(content)
+        self._scroll.setWidget(content)
 
-        layout.addWidget(scroll, 1)
+        layout.addWidget(self._scroll, 1)
 
     def _card(self, title_attr: str) -> tuple[QFrame, QVBoxLayout]:
         card = QFrame()
@@ -413,7 +414,7 @@ class SettingsPage(QWidget):
         self._sync_appearance()
 
         try:
-            summary = backend_gateway.storage_summary()
+            summary = call_in_background(backend_gateway.storage_summary)
 
         except Exception:
             logger.exception("Depolama özeti alınamadı")
@@ -503,7 +504,7 @@ class SettingsPage(QWidget):
             return
 
         try:
-            count = backend_gateway.clear_trash()
+            deleted, failed = call_in_background(backend_gateway.clear_trash)
 
         except Exception:
             logger.exception("Çöp kutusu boşaltılamadı")
@@ -511,7 +512,11 @@ class SettingsPage(QWidget):
             return
 
         self._show_storage_status(
-            tr("settings.clear_trash_done").format(count=count)
+            tr("trash.delete_forever_bulk_failed_body").format(
+                failed=failed, total=deleted + failed
+            )
+            if failed
+            else tr("settings.clear_trash_done").format(count=deleted)
         )
         self.refresh()
 
@@ -519,7 +524,7 @@ class SettingsPage(QWidget):
         tr = self._language_manager.tr
 
         try:
-            freed = backend_gateway.clear_temp_files()
+            freed = call_in_background(backend_gateway.clear_temp_files)
 
         except Exception:
             logger.exception("Geçici dosyalar temizlenemedi")
@@ -645,6 +650,7 @@ class SettingsPage(QWidget):
         tr = self._language_manager.tr
 
         self._title_label.setText(tr("sidebar.nav.settings"))
+        self._scroll.setAccessibleName(tr("sidebar.nav.settings"))
         self._description_label.setText(tr("settings.description"))
 
         self._appearance_title.setText(tr("settings.section.appearance"))

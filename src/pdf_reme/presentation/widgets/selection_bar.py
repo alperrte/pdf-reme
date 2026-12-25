@@ -1,7 +1,5 @@
 from dataclasses import dataclass
 
-import qtawesome as qta
-
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QFrame,
@@ -32,7 +30,7 @@ class SelectionBar(QFrame):
 
     def __init__(
         self,
-        actions: list[BulkAction],
+        actions: tuple[BulkAction, ...],
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -118,9 +116,9 @@ class SelectionBar(QFrame):
             button.setEnabled(selected > 0)
 
     def retranslate_ui(self) -> None:
-        self._select_all_label.setText(
-            self._language_manager.tr("selection.select_all")
-        )
+        select_all = self._language_manager.tr("selection.select_all")
+        self._select_all_label.setText(select_all)
+        self._select_all_check.setAccessibleName(select_all)
 
         for action in self._actions:
             self._action_buttons[action.key].setText(
@@ -137,12 +135,9 @@ class SelectionBar(QFrame):
         self._select_all_check.apply_theme()
 
         for action in self._actions:
-            color = (
-                "#E5484D"
-                if action.danger
-                else self._theme_manager.accent_hex("blue")
-            )
-
             self._action_buttons[action.key].setIcon(
-                qta.icon(action.icon_name, color=color)
+                self._theme_manager.control_icon(
+                    action.icon_name,
+                    accent="red" if action.danger else "blue",
+                )
             )

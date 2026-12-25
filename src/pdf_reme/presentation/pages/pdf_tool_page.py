@@ -1,5 +1,6 @@
 import logging
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 
 import qtawesome as qta
@@ -22,6 +23,8 @@ from pdf_reme.presentation.backend_gateway import OperationError, PdfInfo
 from pdf_reme.presentation.document_format import (
     format_document_meta,
     format_file_size,
+    page_count_text,
+    signature_note,
     type_icon,
 )
 from pdf_reme.presentation.encrypted_pdf_resolver import EncryptedPdfResolver
@@ -31,10 +34,15 @@ from pdf_reme.presentation.widgets.app_dialog import AppDialog, DialogItem
 from pdf_reme.presentation.widgets.busy_overlay import BusyOverlay
 from pdf_reme.presentation.widgets.elided_label import ElidedLabel
 from pdf_reme.presentation.widgets.file_drop_area import DropOverlay
+from pdf_reme.presentation.widgets.icon_button import icon_button
 from pdf_reme.presentation.widgets.pdf_picker_dialog import PdfPickerDialog
 from pdf_reme.presentation.widgets.reorderable_list import move_item
 from pdf_reme.presentation.widgets.selection_check import SelectionCheck
-from pdf_reme.presentation.widgets.task_runner import TaskRunner
+from pdf_reme.presentation.widgets.task_runner import (
+    SHUTDOWN_WAIT_MS,
+    TaskRunner,
+    call_in_background,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -70,6 +78,8 @@ class PdfToolPage(QWidget):
     ACCENT = "blue"
     # Şifreli PDF'in seçilmesine izin verilir mi (yalnız Şifreleme sayfası).
     ALLOW_ENCRYPTED = False
+    # İmzalı PDF'i kendisi reddeden araçta ayrıca uyarı gösterilmez.
+    REJECTS_SIGNED = False
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -159,6 +169,13 @@ class PdfToolPage(QWidget):
         layout.addWidget(self._description_label)
         layout.addSpacing(18)
 
+        self._signature_note = QLabel()
+        self._signature_note.setObjectName("opWarning")
+        self._signature_note.setWordWrap(True)
+        self._signature_note.hide()
+
+        layout.addWidget(self._signature_note)
+
         self._stack = QStackedLayout()
         self._stack.addWidget(self._build_empty_state())
         self._stack.addWidget(self._build_content())
@@ -241,6 +258,8 @@ class PdfToolPage(QWidget):
         caption = QLabel()
         caption.setObjectName("opFieldLabel")
 
+        caption.setBuddy(editor)
+
         column.addWidget(caption)
         column.addWidget(editor)
 
@@ -296,23 +315,6 @@ class PdfToolPage(QWidget):
 
         return container, caption, buttons
 
-    def _icon_button(
-        self,
-        icon_name: str,
-        callback,
-        *,
-        enabled: bool = True,
-    ) -> QPushButton:
-        button = QPushButton()
-        button.setObjectName("opIconButton")
-        button.setFixedSize(30, 30)
-        button.setCursor(Qt.CursorShape.PointingHandCursor)
-        button.setIcon(self._theme_manager.control_icon(icon_name))
-        button.setEnabled(enabled)
-        button.clicked.connect(callback)
-
-        return button
-
     def _repolish(self, widget: QWidget) -> None:
         widget.style().unpolish(widget)
         widget.style().polish(widget)
@@ -321,7 +323,7 @@ class PdfToolPage(QWidget):
         return format_file_size(size_bytes)
 
     def _info_text(self, path: str) -> str:
-        """Satır ayrıntısı: '12 sayfa · 1.2 MB' ya da 'Şifreli · 1.2 MB'."""
+        """Satır ayrıntısı: '12 sayfa · 1,2 MB' ya da 'Şifreli · 1,2 MB'."""
         tr = self._language_manager.tr
         info = self._infos.get(path)
 
@@ -333,7 +335,7 @@ class PdfToolPage(QWidget):
         if info.encrypted:
             return f"{tr('tool.encrypted_label')}  •  {size}"
 
-        return f"{tr('document.meta.pages').format(count=info.page_count)}  •  {size}"
+        return f"{page_count_text(info.page_count)}  •  {size}"
 
     def _build_file_row(
         self,
@@ -345,6 +347,8 @@ class PdfToolPage(QWidget):
         selectable: bool = False,
         on_remove=None,
     ) -> QWidget:
+        tr = self._language_manager.tr
+        file_name = Path(path).name
         icon_name, accent = type_icon("pdf")
 
         row = QFrame()
@@ -360,6 +364,7 @@ class PdfToolPage(QWidget):
 
         if selectable:
             check = SelectionCheck()
+            check.setAccessibleName(file_name)
             check.setChecked(path in self._selected_paths)
             check.toggled.connect(
                 lambda checked, p=path: self._toggle_selection(p, checked)
@@ -374,7 +379,7 @@ class PdfToolPage(QWidget):
             ).pixmap(22, 22)
         )
 
-        name_label = ElidedLabel(Path(path).name)
+        name_label = ElidedLabel(file_name)
         name_label.setObjectName("opFileName")
 
         detail = self._info_text(path)
@@ -397,24 +402,30 @@ class PdfToolPage(QWidget):
 
         if movable:
             row_layout.addWidget(
-                self._icon_button(
+                icon_button(
                     "fa5s.chevron-up",
                     lambda: self._move_file(index, -1),
+                    text=tr("tool.move_up"),
+                    subject=file_name,
                     enabled=index > 0,
                 )
             )
             row_layout.addWidget(
-                self._icon_button(
+                icon_button(
                     "fa5s.chevron-down",
                     lambda: self._move_file(index, 1),
+                    text=tr("tool.move_down"),
+                    subject=file_name,
                     enabled=index < count - 1,
                 )
             )
 
         row_layout.addWidget(
-            self._icon_button(
+            icon_button(
                 "fa5s.times",
                 on_remove or (lambda: self._remove_file(index)),
+                text=tr("tool.remove_file"),
+                subject=file_name,
             )
         )
 
@@ -466,7 +477,17 @@ class PdfToolPage(QWidget):
     def _refresh(self) -> None:
         self._selected_paths &= set(self._paths)
         self._stack.setCurrentIndex(1 if self._paths else 0)
+        self._refresh_signature_note()
         self._refresh_content()
+
+    def _refresh_signature_note(self) -> None:
+        note = signature_note(
+            self._language_manager.tr,
+            [self._infos[path] for path in self._paths if path in self._infos],
+            embedded=not self.REJECTS_SIGNED,
+        )
+        self._signature_note.setText(note)
+        self._signature_note.setVisible(bool(note))
 
     # ------------------------------------------------------------------
     # Dosya seçme / ekleme
@@ -587,7 +608,7 @@ class PdfToolPage(QWidget):
 
         if self.ALLOW_ENCRYPTED:
             try:
-                info = backend_gateway.inspect_pdf(path)
+                info = call_in_background(backend_gateway.inspect_pdf, path)
             except OperationError as error:
                 return None, tr(f"op.error.{error.reason}")
 
@@ -604,7 +625,13 @@ class PdfToolPage(QWidget):
             return None, None
 
         try:
-            self._infos[resolved] = backend_gateway.inspect_pdf(resolved)
+            # Şifresi çözülen kopyanın yanında ayrık imza bulunmaz.
+            self._infos[resolved] = replace(
+                call_in_background(backend_gateway.inspect_pdf, resolved),
+                detached_signature=backend_gateway.detached_signature_name(
+                    path
+                ),
+            )
         except OperationError as error:
             return None, tr(f"op.error.{error.reason}")
 
@@ -772,7 +799,6 @@ class PdfToolPage(QWidget):
                     detail=format_document_meta(
                         document,
                         date=document.created_at,
-                        format_size=self._format_size,
                     ),
                     icon_name=item_icon,
                     accent=accent,
@@ -817,8 +843,7 @@ class PdfToolPage(QWidget):
             )
 
     def shutdown(self) -> None:
-        self._runner.cancel()
-        self._runner.wait()
+        self._runner.stop(SHUTDOWN_WAIT_MS)
         self._resolver.clear()
 
     # ------------------------------------------------------------------

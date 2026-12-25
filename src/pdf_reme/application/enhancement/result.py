@@ -38,6 +38,8 @@ class PageResult:
     adjustments: ImageAdjustments | None = None
     # Çözünürlük siyah-beyaz için düşük: ince yazı kopabilir.
     is_coarse: bool = False
+    # Form alanı gibi dik kalan öğeler, belirgin dönen taramaya uymuyor.
+    has_upright_items: bool = False
 
     @property
     def enhanced(self) -> bool:
@@ -55,6 +57,10 @@ class EnhancementOutcome:
     original_size_bytes: int
     output_size_bytes: int
     elapsed_seconds: float
+
+    @property
+    def size_ratio(self) -> float:
+        return self.output_size_bytes / self.original_size_bytes
 
     @property
     def enhanced_count(self) -> int:

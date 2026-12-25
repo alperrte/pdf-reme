@@ -13,7 +13,6 @@ from pdf_reme.application.use_cases.import_document import (
     ImportDocumentUseCase,
 )
 from pdf_reme.infrastructure.database.base import Base
-from pdf_reme.infrastructure.database.models.document import Document
 from pdf_reme.infrastructure.database.repositories.document_repository import (
     SQLAlchemyDocumentRepository,
 )
@@ -119,7 +118,7 @@ def test_encrypted_pdf_without_password_is_rejected(
     tmp_path,
     monkeypatch,
 ):
-    engine, session, repository, paths, use_case = (
+    engine, session, _repository, paths, use_case = (
         create_test_environment(tmp_path, monkeypatch)
     )
 
@@ -141,7 +140,7 @@ def test_encrypted_pdf_with_correct_password_is_imported(
     tmp_path,
     monkeypatch,
 ):
-    engine, session, repository, paths, use_case = (
+    engine, session, _repository, paths, use_case = (
         create_test_environment(tmp_path, monkeypatch)
     )
 
@@ -167,7 +166,7 @@ def test_encrypted_pdf_with_wrong_password_is_rejected(
     tmp_path,
     monkeypatch,
 ):
-    engine, session, repository, paths, use_case = (
+    engine, session, _repository, paths, use_case = (
         create_test_environment(tmp_path, monkeypatch)
     )
 
@@ -188,7 +187,7 @@ def test_duplicate_pdf_is_not_imported_again(
     tmp_path,
     monkeypatch,
 ):
-    engine, session, repository, paths, use_case = (
+    engine, session, _repository, paths, use_case = (
         create_test_environment(tmp_path, monkeypatch)
     )
 

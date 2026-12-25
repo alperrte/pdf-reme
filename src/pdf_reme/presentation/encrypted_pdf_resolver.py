@@ -8,6 +8,7 @@ from pdf_reme.presentation import backend_gateway
 from pdf_reme.presentation.widgets.encrypted_pdf_password_dialog import (
     EncryptedPdfPasswordDialog,
 )
+from pdf_reme.presentation.widgets.task_runner import call_in_background
 
 
 class EncryptedPdfResolver:
@@ -23,7 +24,7 @@ class EncryptedPdfResolver:
         if cached is not None:
             return cached
 
-        info = backend_gateway.inspect_pdf(path)
+        info = call_in_background(backend_gateway.inspect_pdf, path)
         if not info.encrypted:
             return path
 
@@ -33,7 +34,9 @@ class EncryptedPdfResolver:
         if password is None:
             return None
 
-        resolved = backend_gateway.resolve_encrypted_copy(path, password)
+        resolved = call_in_background(
+            backend_gateway.resolve_encrypted_copy, path, password
+        )
         resolved_str = str(resolved)
         self._cache[path] = resolved_str
         self._produced.append(resolved)
