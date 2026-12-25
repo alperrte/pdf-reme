@@ -1,5 +1,6 @@
 import qtawesome as qta
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QColor, QPalette
 from PySide6.QtPdf import QPdfDocument
 from PySide6.QtPdfWidgets import QPdfView
 from PySide6.QtWidgets import (
@@ -16,6 +17,7 @@ from pdf_reme.presentation.encrypted_pdf_resolver import EncryptedPdfResolver
 from pdf_reme.presentation.i18n import get_language_manager
 from pdf_reme.presentation.theme import get_theme_manager
 from pdf_reme.presentation.widgets.app_dialog import AppDialog
+from pdf_reme.presentation.widgets.elided_label import ElidedLabel
 from pdf_reme.presentation.widgets.icon_button import describe_button
 
 _ZOOM_STEP = 0.15
@@ -115,7 +117,7 @@ class ViewerPage(QWidget):
 
         toolbar.setSpacing(10)
 
-        self._file_name_label = QLabel()
+        self._file_name_label = ElidedLabel()
 
         self._file_name_label.setObjectName("pageTitle")
 
@@ -143,13 +145,14 @@ class ViewerPage(QWidget):
 
         self._zoom_in_button.clicked.connect(self._zoom_in)
 
-        toolbar.addWidget(self._file_name_label)
-        toolbar.addStretch(1)
+        toolbar.addWidget(self._file_name_label, 1)
         toolbar.addWidget(self._page_indicator_label)
         toolbar.addWidget(self._zoom_out_button)
         toolbar.addWidget(self._zoom_in_button)
 
         self._pdf_view = QPdfView()
+
+        self._pdf_view.setObjectName("viewerPdfView")
 
         self._pdf_view.setDocument(self._document)
 
@@ -212,6 +215,14 @@ class ViewerPage(QWidget):
                 color=self._theme_manager.icon_color(),
             )
         )
+
+        # Sayfanın çevresini QPdfView paletin "Dark" rengiyle boyar.
+        palette = self._pdf_view.palette()
+        palette.setColor(
+            QPalette.ColorRole.Dark,
+            QColor(str(self._theme_manager.tokens()["border"])),
+        )
+        self._pdf_view.setPalette(palette)
 
     def load_document(
         self,

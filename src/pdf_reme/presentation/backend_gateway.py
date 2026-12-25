@@ -542,7 +542,8 @@ def import_documents(
             )
 
         # Bir dosyanın hatası kalan dosyaları durdurmamalı.
-        except Exception:  # noqa: BLE001
+        except Exception as error:  # noqa: BLE001
+            _log_failure("İçe aktarma", "save_failed", error)
             outcomes.append(ImportOutcome(raw_path, "failed", "save_failed"))
             continue
 
@@ -1118,7 +1119,7 @@ def convert_files(
                 )
 
     except Exception as error:
-        raise _operation_error_from(error) from error
+        raise _logged_failure("Dönüştürme", error) from error
 
     progress(100, "")
 
@@ -1197,7 +1198,7 @@ def apply_edit_step(
         )
 
     except Exception as error:
-        raise _operation_error_from(error) from error
+        raise _logged_failure("Düzenleme", error) from error
 
 
 def save_edit_result(
@@ -1222,7 +1223,7 @@ def save_edit_result(
             )
 
     except Exception as error:
-        raise _operation_error_from(error) from error
+        raise _logged_failure("Düzenlemeyi kaydetme", error) from error
 
 
 # ----------------------------------------------------------------------
@@ -1306,7 +1307,7 @@ def merge_pdfs(paths: list[str], name: str) -> Document:
             ).execute(list(paths), name)
 
     except Exception as error:
-        raise _operation_error_from(error) from error
+        raise _logged_failure("Birleştirme", error) from error
 
 
 @dataclass(frozen=True)
@@ -1323,6 +1324,8 @@ class SplitRequest:
     expression: str = ""
     part_count: int = 0
     keep_rest: bool = True
+    selected_suffix: str = "_secili"
+    rest_suffix: str = "_kalan"
 
 
 def _page_ranges_text(pages: list[int]) -> str:
@@ -1390,19 +1393,19 @@ def split_pdf(request: SplitRequest) -> list[Document]:
             first = use_case.extract_selected_pages(
                 request.path,
                 _page_ranges_text(selected),
-                f"{name}_secili",
+                f"{name}{request.selected_suffix}",
             )
 
             second = use_case.extract_selected_pages(
                 request.path,
                 _page_ranges_text(rest),
-                f"{name}_kalan",
+                f"{name}{request.rest_suffix}",
             )
 
             return [first, second]
 
     except Exception as error:
-        raise _operation_error_from(error) from error
+        raise _logged_failure("Bölme", error) from error
 
 
 def compress_pdf(
@@ -1482,22 +1485,26 @@ def _compression_failure(error: Exception) -> OperationError:
 
 
 def _logged_failure(operation: str, error: Exception) -> OperationError:
-    """Hatayı koda çevirir ve teknik ayrıntıyı kaydeder. İleti ve dosya
-    adı yazılmaz: ikisi de belgenin adını taşıyabilir."""
+    """Hatayı koda çevirir ve teknik ayrıntıyı kaydeder."""
     failure = _operation_error_from(error)
 
     if failure.reason != "cancelled":
-        logger.error(
-            "%s başarısız: code=%s type=%s errno=%s winerror=%s\n%s",
-            operation,
-            failure.reason,
-            type(error).__name__,
-            getattr(error, "errno", None),
-            getattr(error, "winerror", None),
-            "".join(traceback.format_tb(error.__traceback__)),
-        )
+        _log_failure(operation, failure.reason, error)
 
     return failure
+
+
+def _log_failure(operation: str, reason: str, error: Exception) -> None:
+    """İleti ve dosya adı yazılmaz: ikisi de belgenin adını taşıyabilir."""
+    logger.error(
+        "%s başarısız: code=%s type=%s errno=%s winerror=%s\n%s",
+        operation,
+        reason,
+        type(error).__name__,
+        getattr(error, "errno", None),
+        getattr(error, "winerror", None),
+        "".join(traceback.format_tb(error.__traceback__)),
+    )
 
 
 def enhance_pdf(
@@ -1731,7 +1738,7 @@ def encrypt_pdf(
             )
 
     except Exception as error:
-        raise _operation_error_from(error) from error
+        raise _logged_failure("Şifreleme", error) from error
 
 
 def decrypt_pdf(path: str, name: str, password: str) -> Document:

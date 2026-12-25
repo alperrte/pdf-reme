@@ -28,6 +28,11 @@ QMainWindow {
     background-color: #F6F8FC;
 }
 
+/* Klavye odağını widgets/focus_ring.py çizer. */
+QAbstractButton {
+    outline: none;
+}
+
 #appRoot {
     background-color: #F6F8FC;
 }
@@ -370,6 +375,10 @@ QPushButton[navButton="true"]:pressed {
     color: #1746A2;
 
     text-decoration: underline;
+}
+
+#dashboardTextButton:disabled {
+    color: #A9B4C4;
 }
 
 #dashboardToolButton {
@@ -1008,6 +1017,41 @@ QScrollBar::sub-page:vertical {
     background: none;
 }
 
+QScrollBar:horizontal {
+    height: 6px;
+
+    background-color: transparent;
+
+    margin: 0 2px 0 2px;
+}
+
+QScrollBar::handle:horizontal {
+    min-width: 28px;
+
+    background-color: #D6DDE8;
+
+    border-radius: 3px;
+}
+
+QScrollBar::handle:horizontal:hover {
+    background-color: #BFC9D8;
+}
+
+QScrollBar::add-line:horizontal,
+QScrollBar::sub-line:horizontal {
+    width: 0px;
+    background: none;
+}
+
+QScrollBar::add-page:horizontal,
+QScrollBar::sub-page:horizontal {
+    background: none;
+}
+
+#viewerPdfView {
+    border: 1px solid #E0E7F2;
+}
+
 
 /* =========================================================
    TOOLTIP
@@ -1182,6 +1226,10 @@ QToolTip {
 
 #appRoot[theme="dark"] #dashboardTextButton:hover {
     color: #7FADFB;
+}
+
+#appRoot[theme="dark"] #dashboardTextButton:disabled {
+    color: #5A667C;
 }
 
 #appRoot[theme="dark"] #dashboardToolButton {
@@ -1561,12 +1609,18 @@ QToolTip {
     background-color: #2563EB;
 }
 
-#appRoot[theme="dark"] QScrollBar::handle:vertical {
+#appRoot[theme="dark"] QScrollBar::handle:vertical,
+#appRoot[theme="dark"] QScrollBar::handle:horizontal {
     background-color: #2B3448;
 }
 
-#appRoot[theme="dark"] QScrollBar::handle:vertical:hover {
+#appRoot[theme="dark"] QScrollBar::handle:vertical:hover,
+#appRoot[theme="dark"] QScrollBar::handle:horizontal:hover {
     background-color: #384258;
+}
+
+#appRoot[theme="dark"] #viewerPdfView {
+    border: 1px solid #232B3D;
 }
 
 #appRoot[theme="dark"] QToolTip {
@@ -2488,15 +2542,6 @@ QToolTip {
     padding: 8px 10px;
 }
 
-#enhancePage #opSegment:focus,
-#batesPage #opSegment:focus,
-#enhancePage #opIconButton:focus,
-#batesPage #opIconButton:focus,
-#enhancePage #opSecondaryButton:focus,
-#batesPage #opSecondaryButton:focus {
-    border: 1px solid #2563EB;
-}
-
 #enhancePage #opFieldLabel:disabled,
 #batesPage #opFieldLabel:disabled,
 #enhancePage #opHint:disabled,
@@ -2567,15 +2612,6 @@ QToolTip {
     border: 1px solid #F59E0B;
 
     color: #92400E;
-}
-
-#appRoot[theme="dark"] #enhancePage #opSegment:focus,
-#appRoot[theme="dark"] #batesPage #opSegment:focus,
-#appRoot[theme="dark"] #enhancePage #opIconButton:focus,
-#appRoot[theme="dark"] #batesPage #opIconButton:focus,
-#appRoot[theme="dark"] #enhancePage #opSecondaryButton:focus,
-#appRoot[theme="dark"] #batesPage #opSecondaryButton:focus {
-    border: 1px solid #60A5FA;
 }
 
 #appRoot[theme="dark"] #enhancePage #opFieldLabel:disabled,

@@ -23,6 +23,7 @@ from pdf_reme.presentation.backend_gateway import OperationError, PdfInfo
 from pdf_reme.presentation.document_format import (
     format_document_meta,
     format_file_size,
+    page_count_text,
     signature_note,
     type_icon,
 )
@@ -321,7 +322,7 @@ class PdfToolPage(QWidget):
         return format_file_size(size_bytes)
 
     def _info_text(self, path: str) -> str:
-        """Satır ayrıntısı: '12 sayfa · 1.2 MB' ya da 'Şifreli · 1.2 MB'."""
+        """Satır ayrıntısı: '12 sayfa · 1,2 MB' ya da 'Şifreli · 1,2 MB'."""
         tr = self._language_manager.tr
         info = self._infos.get(path)
 
@@ -333,7 +334,7 @@ class PdfToolPage(QWidget):
         if info.encrypted:
             return f"{tr('tool.encrypted_label')}  •  {size}"
 
-        return f"{tr('document.meta.pages').format(count=info.page_count)}  •  {size}"
+        return f"{page_count_text(info.page_count)}  •  {size}"
 
     def _build_file_row(
         self,
@@ -797,7 +798,6 @@ class PdfToolPage(QWidget):
                     detail=format_document_meta(
                         document,
                         date=document.created_at,
-                        format_size=self._format_size,
                     ),
                     icon_name=item_icon,
                     accent=accent,

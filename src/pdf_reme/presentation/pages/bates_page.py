@@ -32,7 +32,7 @@ from pdf_reme.presentation.components.before_after_view import build_pyramid
 from pdf_reme.presentation.components.overlap_check import OverlapCheck
 from pdf_reme.presentation.components.preview_session import PreviewSession
 from pdf_reme.presentation.components.preview_split import PreviewSplit
-from pdf_reme.presentation.document_format import file_version
+from pdf_reme.presentation.document_format import file_version, page_count_text
 from pdf_reme.presentation.pages.preview_tool_page import PreviewToolPage
 from pdf_reme.presentation.widgets.app_dialog import AppDialog, DialogItem
 from pdf_reme.presentation.widgets.elided_label import ElidedLabel
@@ -364,9 +364,7 @@ class BatesPage(PreviewToolPage):
         for index, (path, row) in enumerate(
             zip(self._paths, self._list.rows)
         ):
-            pages = tr("document.meta.pages").format(
-                count=self._page_count_of(path)
-            )
+            pages = page_count_text(self._page_count_of(path))
             detail = pages + _SEPARATOR + self._range_text(options, path)
             row.findChild(QLabel, "opFileDetail").setText(
                 f"{index + 1}.  {detail}" if count > 1 else detail

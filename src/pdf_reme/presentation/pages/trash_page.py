@@ -1,6 +1,5 @@
 from datetime import datetime
 
-import qtawesome as qta
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QHBoxLayout,
@@ -70,10 +69,7 @@ class TrashPage(DocumentListPage):
         super().apply_theme()
 
         self._clear_button.setIcon(
-            qta.icon(
-                "fa5s.trash-alt",
-                color=self._theme_manager.icon_color(),
-            )
+            self._theme_manager.control_icon("fa5s.trash-alt")
         )
 
     def _after_filters_applied(self) -> None:

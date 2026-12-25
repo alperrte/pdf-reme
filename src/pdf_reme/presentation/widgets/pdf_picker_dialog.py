@@ -404,6 +404,3 @@ class PdfPickerDialog(QDialog):
             return []
 
         return dialog._selected_paths
-
-
-DocumentPickerDialog = PdfPickerDialog

@@ -513,7 +513,9 @@ class ConvertPage(QWidget):
         )
 
         self._pick_button.setIcon(qta.icon("fa5s.folder-open", color="#FFFFFF"))
-        self._convert_button.setIcon(qta.icon("fa5s.sync-alt", color="#FFFFFF"))
+        self._convert_button.setIcon(
+            self._theme_manager.primary_icon("fa5s.sync-alt")
+        )
 
         icon_color = self._theme_manager.icon_color()
 

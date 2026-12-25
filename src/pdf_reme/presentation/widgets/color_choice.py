@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 )
 
 from pdf_reme.presentation.theme import get_theme_manager
+from pdf_reme.presentation.widgets.focus_ring import DRAWS_OWN_FOCUS
 
 Color = tuple[int, int, int]
 
@@ -28,6 +29,7 @@ class _Swatch(QAbstractButton):
 
         # None: henüz seçilmemiş özel renk.
         self.color = color
+        self.setProperty(DRAWS_OWN_FOCUS, True)
         self.setCheckable(True)
         self.setFixedSize(_SWATCH_SIZE, _SWATCH_SIZE)
         self.setCursor(Qt.CursorShape.PointingHandCursor)

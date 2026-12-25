@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from pdf_reme.application.enhancement.result import PreviewImage
 from pdf_reme.presentation.theme import get_theme_manager
+from pdf_reme.presentation.widgets.focus_ring import DRAWS_OWN_FOCUS
 
 MIN_ZOOM = 1.0
 MAX_ZOOM = 8.0
@@ -87,6 +88,7 @@ class BeforeAfterView(QWidget):
 
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setProperty(DRAWS_OWN_FOCUS, True)
         self.setMinimumSize(220, 220)
         self.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding

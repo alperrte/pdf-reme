@@ -324,7 +324,11 @@ long_name = "W" * 90 + ".pdf"
 page._add_paths([image_pdf(long_name)])
 wait_analysis(page)
 label = page._file_row.findChild(QLabel, "opFileName")
-assert "…" in label.text() and label.toolTip() == long_name
+assert label.text() == label.toolTip() == long_name
+assert label.width() < label.fontMetrics().horizontalAdvance(long_name)
+picture = label.grab().toImage()
+label.setText("W" * 200 + ".pdf")
+assert label.grab().toImage() == picture, "yalnızca sığan kısım çizilir"
 assert page._scroll.horizontalScrollBar().maximum() == 0
 
 # --- ayar değişikliği ve temizleme varsayılana döner ---
@@ -886,10 +890,10 @@ release.set()
 wait_run(page)
 assert done == [True]
 
-# --- diğer araçların sonuç penceresi aynı ---
+# --- diğer araçların sonuç penceresi boyutu aynı dilde yazar ---
 page._show_result(title="t", body="b", documents=[document()])
 assert dialogs[0]["details"] is None
-assert dialogs[0]["items"][0].detail == "3 sayfa  •  1.0 MB  •  02.01.2026"
+assert dialogs[0]["items"][0].detail == "3 sayfa  •  1,0 MB  •  02.01.2026"
 
 # --- ayrıntı satırları ve uzun belge adı pencereye sığar ---
 long_name = "Çok uzun bir Türkçe belge adı ğüşıöç " * 6 + ".pdf"

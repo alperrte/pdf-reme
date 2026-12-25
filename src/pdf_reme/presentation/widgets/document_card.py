@@ -34,7 +34,7 @@ _ICON_BOX_RADIUS = 12
 _MARGIN_X = 16
 _MARGIN_Y = 14
 
-_OPEN_KEYS = (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space)
+OPEN_KEYS = (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space)
 
 
 def _box_size(document: Document) -> int:
@@ -409,7 +409,7 @@ class DocumentCard(QFrame):
         targets[min(index, len(targets) - 1)].setFocus(reason)
 
     def keyPressEvent(self, event) -> None:
-        if self._opens_on_click() and event.key() in _OPEN_KEYS:
+        if self._opens_on_click() and event.key() in OPEN_KEYS:
             self.open_requested.emit(self._document_id)
             return
 

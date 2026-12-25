@@ -9,6 +9,7 @@ DARK_THEME = "dark"
 DEFAULT_THEME = LIGHT_THEME
 
 _DISABLED_ICON_OPACITY = 0.35
+_ON_ACCENT_COLOR = "#FFFFFF"
 
 # Bu tokenlar app.qss içindeki [theme="dark"] bloğuyla elle senkron
 # tutulur — QSS, Python sabitlerini okuyamadığı için tek kaynak
@@ -126,13 +127,22 @@ class ThemeManager(QObject):
             self.tokens()["icon_neutral"]
         )
 
-    def control_icon(self, name: str) -> QIcon:
+    def control_icon(self, name: str, accent: str | None = None) -> QIcon:
         """Düğme simgesi; düğme kapalıyken soluk çizilir."""
-        color = QColor(self.icon_color())
+        color = QColor(
+            self.accent_hex(accent) if accent else self.icon_color()
+        )
         disabled = QColor(color)
         disabled.setAlphaF(_DISABLED_ICON_OPACITY)
 
         return qta.icon(name, color=color, color_disabled=disabled)
+
+    @staticmethod
+    def primary_icon(name: str) -> QIcon:
+        """Dolgulu ana düğmenin simgesi; yazısı gibi hep beyazdır."""
+        return qta.icon(
+            name, color=_ON_ACCENT_COLOR, color_disabled=_ON_ACCENT_COLOR
+        )
 
     def accent_hex(
         self,

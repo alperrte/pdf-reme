@@ -1,4 +1,3 @@
-import qtawesome as qta
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
@@ -131,10 +130,7 @@ class PdfPageSelectDialog(QDialog):
         self._select_all_button.setObjectName("opSecondaryButton")
         self._select_all_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self._select_all_button.setIcon(
-            qta.icon(
-                "fa5s.check-double",
-                color=self._theme_manager.icon_color(),
-            )
+            self._theme_manager.control_icon("fa5s.check-double")
         )
         self._select_all_button.clicked.connect(self._on_select_all)
 

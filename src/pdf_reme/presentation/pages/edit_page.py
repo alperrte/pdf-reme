@@ -28,6 +28,7 @@ from pdf_reme.presentation.backend_gateway import (
 )
 from pdf_reme.presentation.document_format import (
     format_document_meta,
+    page_count_text,
     signature_note,
     type_icon,
 )
@@ -114,6 +115,7 @@ class EditPage(QWidget):
         self._language_manager = get_language_manager()
         self._theme_manager = get_theme_manager()
 
+        self._name_stem = ""
         self._source_path: str | None = None
         self._workspace: Path | None = None
         self._resolver = EncryptedPdfResolver(self)
@@ -456,6 +458,10 @@ class EditPage(QWidget):
         self._set_tool_text(self._redo_button, "edit.redo")
 
         self._save_button.setText(tr("edit.save"))
+
+        if self._source_path and not self._name_input.isModified():
+            self._set_default_name()
+
         self._name_input.setPlaceholderText(tr("edit.name_placeholder"))
         self._name_input.setAccessibleName(tr("edit.name_placeholder"))
         self._strip.setAccessibleName(tr("edit.page_list"))
@@ -466,6 +472,10 @@ class EditPage(QWidget):
 
         if hasattr(self, "_strip"):
             self._update_controls()
+
+    def _set_default_name(self) -> None:
+        suffix = self._language_manager.tr("edit.name_suffix")
+        self._name_input.setText(f"{self._name_stem}{suffix}")
 
     def _set_tool_text(
         self,
@@ -484,7 +494,6 @@ class EditPage(QWidget):
     def apply_theme(self) -> None:
         accent = self._theme_manager.accent_hex("blue")
         icon_color = self._theme_manager.icon_color()
-        danger_color = self._theme_manager.accent_hex("red")
 
         self._empty_icon_label.setPixmap(
             qta.icon("fa5s.edit", color=accent).pixmap(44, 44)
@@ -498,13 +507,15 @@ class EditPage(QWidget):
 
         self._pick_button.setIcon(qta.icon("fa5s.folder-open", color="#FFFFFF"))
         self._pick_library_button.setIcon(qta.icon("fa5s.book", color=icon_color))
-        self._save_button.setIcon(qta.icon("fa5s.save", color="#FFFFFF"))
+        self._save_button.setIcon(
+            self._theme_manager.primary_icon("fa5s.save")
+        )
 
         self._change_source_button.setIcon(
-            qta.icon("fa5s.file-medical", color=icon_color)
+            self._theme_manager.control_icon("fa5s.file-medical")
         )
         self._select_all_button.setIcon(
-            qta.icon("fa5s.check-double", color=icon_color)
+            self._theme_manager.control_icon("fa5s.check-double")
         )
 
         icons = {
@@ -523,10 +534,10 @@ class EditPage(QWidget):
         }
 
         for button, icon_name in icons.items():
-            button.setIcon(qta.icon(icon_name, color=icon_color))
+            button.setIcon(self._theme_manager.control_icon(icon_name))
 
         self._delete_button.setIcon(
-            qta.icon("fa5s.trash-alt", color=danger_color)
+            self._theme_manager.control_icon("fa5s.trash-alt", accent="red")
         )
 
         if hasattr(self, "_drop_overlay"):
@@ -627,7 +638,8 @@ class EditPage(QWidget):
         self._page_identities = initial_identities(info.page_count)
         self._notice = signature_note(tr, [info])
 
-        self._name_input.setText(f"{Path(path).stem}{tr('edit.name_suffix')}")
+        self._name_stem = Path(path).stem
+        self._set_default_name()
 
         self._stack.setCurrentIndex(1)
 
@@ -1383,7 +1395,7 @@ class EditPage(QWidget):
         if editing:
             self._source_name_label.setText(Path(self._source_path).name)
             self._source_meta_label.setText(
-                tr("document.meta.pages").format(count=self._page_count)
+                page_count_text(self._page_count)
             )
 
         self._status_label.setText(self._status_text())

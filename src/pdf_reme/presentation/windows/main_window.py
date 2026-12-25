@@ -33,6 +33,7 @@ from pdf_reme.presentation.pages.split_page import SplitPage
 from pdf_reme.presentation.pages.trash_page import TrashPage
 from pdf_reme.presentation.pages.viewer_page import ViewerPage
 from pdf_reme.presentation.theme import get_theme_manager
+from pdf_reme.presentation.widgets.focus_ring import FocusRing
 from pdf_reme.presentation.widgets.language_transition import (
     LanguageTransitionOverlay,
 )
@@ -108,6 +109,8 @@ class MainWindow(QMainWindow):
 
         self._setup_ui()
         self._connect_signals()
+
+        self._focus_ring = FocusRing(QApplication.instance(), self)
 
         self.show_page(
             "dashboard"

@@ -3,7 +3,6 @@ from dataclasses import replace
 from itertools import pairwise
 from pathlib import Path
 
-import qtawesome as qta
 from PySide6.QtCore import QLocale, QRegularExpression, Qt
 from PySide6.QtGui import QIntValidator, QRegularExpressionValidator
 from PySide6.QtWidgets import (
@@ -37,7 +36,7 @@ from pdf_reme.application.compression.selection import MIN_SAVINGS_RATIO
 from pdf_reme.application.compression.target_optimizer import TargetReachability
 from pdf_reme.presentation import app_settings, backend_gateway
 from pdf_reme.presentation.backend_gateway import OperationError
-from pdf_reme.presentation.document_format import format_file_size
+from pdf_reme.presentation.document_format import localize_number
 from pdf_reme.presentation.pages.pdf_tool_page import PdfToolPage
 from pdf_reme.presentation.widgets.option_check_box import OptionCheckBox
 from pdf_reme.presentation.widgets.task_runner import TaskRunner
@@ -51,8 +50,6 @@ _UNIT_BYTES = {"KB": 1024, "MB": 1024 * 1024}
 _UNIT_DECIMALS = {"KB": 1, "MB": 4}
 _TARGET_PATTERN = r"\d{0,9}([.,]\d{0,4})?"
 _TARGET_INPUT_WIDTH = 180
-# En küçük pencerede dosya satırına sığan ad genişliği.
-_FILE_NAME_WIDTH = 600
 _NUMBER_INPUT_MAX = 999
 # Analizi bu nedenlerle reddedilen dosya sıkıştırılamaz.
 _BLOCKING_REASONS = (
@@ -432,7 +429,7 @@ class CompressPage(PdfToolPage):
         converted = value * _UNIT_BYTES[previous] / _UNIT_BYTES[unit]
         text = f"{converted:.{_UNIT_DECIMALS[unit]}f}"
         self._target_input.setText(
-            self._localize(text.rstrip("0").rstrip("."))
+            localize_number(text.rstrip("0").rstrip("."))
         )
 
     def _target_bytes(self) -> int | None:
@@ -486,15 +483,6 @@ class CompressPage(PdfToolPage):
     # ------------------------------------------------------------------
     # Görünüm
     # ------------------------------------------------------------------
-
-    def _localize(self, number: str) -> str:
-        if self._language_manager.current_language == "tr":
-            return number.replace(".", ",")
-
-        return number
-
-    def _format_size(self, size_bytes: int) -> str:
-        return self._localize(format_file_size(size_bytes))
 
     def _format_size_range(self, minimum: int, maximum: int) -> str:
         low = self._format_size(minimum)
@@ -725,23 +713,9 @@ class CompressPage(PdfToolPage):
         if self._paths:
             self._file_row = self._build_file_row(self._paths[0])
             self._file_holder.addWidget(self._file_row)
-            self._elide_file_name()
             self._apply_tab_order()
 
         self._update_view()
-
-    def _elide_file_name(self) -> None:
-        """Uzun ad sayfayı yatayda taşırmasın; tamamı ipucunda."""
-        label = self._file_row.findChild(QLabel, "opFileName")
-        name = label.text()
-
-        label.ensurePolished()
-        label.setText(
-            label.fontMetrics().elidedText(
-                name, Qt.TextElideMode.ElideMiddle, _FILE_NAME_WIDTH
-            )
-        )
-        label.setToolTip(name)
 
     def _retranslate_content(self) -> None:
         tr = self._language_manager.tr
@@ -772,13 +746,16 @@ class CompressPage(PdfToolPage):
         self._raster_check.setText(tr("compress.raster_check"))
         self._compress_button.setText(tr("compress.action"))
 
+        if self._paths and not self._name_input.isModified():
+            self._set_default_name()
+
+    def _set_default_name(self) -> None:
+        suffix = self._language_manager.tr("compress.name_suffix")
+        self._name_input.setText(f"{Path(self._paths[0]).stem}{suffix}")
+
     def _apply_content_theme(self) -> None:
         self._compress_button.setIcon(
-            qta.icon(
-                "fa5s.compress-arrows-alt",
-                color="#FFFFFF",
-                color_disabled="#FFFFFF",
-            )
+            self._theme_manager.primary_icon("fa5s.compress-arrows-alt")
         )
 
     # ------------------------------------------------------------------
@@ -791,8 +768,7 @@ class CompressPage(PdfToolPage):
         self._color_buttons[ColorMode.ORIGINAL.value].setChecked(True)
 
         if self._paths:
-            stem = Path(self._paths[0]).stem
-            self._name_input.setText(f"{stem}_sikistirilmis")
+            self._set_default_name()
         else:
             self._name_input.clear()
             self._target_check.setChecked(False)
@@ -981,7 +957,7 @@ class CompressPage(PdfToolPage):
 
             rows.append(("target", value))
 
-        seconds = self._localize(f"{outcome.elapsed_seconds:.1f}")
+        seconds = localize_number(f"{outcome.elapsed_seconds:.1f}")
         rows.append(
             ("duration", tr("compress.result.seconds").format(value=seconds))
         )

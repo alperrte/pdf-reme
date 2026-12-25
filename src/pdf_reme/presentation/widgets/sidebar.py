@@ -590,6 +590,38 @@ class Sidebar(QFrame):
             True
         )
 
+        self._reveal_active_button()
+
+    def _reveal_active_button(
+        self,
+    ) -> None:
+        button = self._button_group.checkedButton()
+
+        if button is not None:
+            self._scroll_area.ensureWidgetVisible(
+                button
+            )
+
+    def showEvent(
+        self,
+        event,
+    ) -> None:
+        super().showEvent(
+            event
+        )
+
+        self._reveal_active_button()
+
+    def resizeEvent(
+        self,
+        event,
+    ) -> None:
+        super().resizeEvent(
+            event
+        )
+
+        self._reveal_active_button()
+
     def retranslate_ui(
         self,
     ) -> None:

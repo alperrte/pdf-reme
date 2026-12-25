@@ -21,6 +21,7 @@ from pdf_reme.presentation.document_format import (
 from pdf_reme.presentation.i18n import get_language_manager
 from pdf_reme.presentation.theme import get_theme_manager
 from pdf_reme.presentation.thumbnails import show_image_thumbnail
+from pdf_reme.presentation.widgets.document_card import OPEN_KEYS
 
 _RECENT_PANEL_LIMIT = 5
 _RECENT_THUMBNAIL_SIZE = 40
@@ -156,6 +157,8 @@ class DashboardActionCard(QFrame):
             Qt.CursorShape.PointingHandCursor
         )
 
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+
         layout.addWidget(
             icon_container
         )
@@ -184,6 +187,9 @@ class DashboardActionCard(QFrame):
                 self._description_key
             )
         )
+
+        self.setAccessibleName(self._title_label.text())
+        self.setAccessibleDescription(self._description_label.text())
 
     def apply_theme(
         self,
@@ -238,6 +244,13 @@ class DashboardActionCard(QFrame):
         self.setGraphicsEffect(
             shadow
         )
+
+    def keyPressEvent(self, event) -> None:
+        if event.key() in OPEN_KEYS:
+            self.clicked.emit(self._key)
+            return
+
+        super().keyPressEvent(event)
 
     def mousePressEvent(
         self,
@@ -375,15 +388,18 @@ class RecentDocumentRow(QFrame):
         self.setCursor(
             Qt.CursorShape.PointingHandCursor
         )
-
-        self.retranslate_ui()
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.setAccessibleName(file_name)
+        self.setAccessibleDescription(meta_text)
 
         self.apply_theme()
 
-    def retranslate_ui(
-        self,
-    ) -> None:
-        pass
+    def keyPressEvent(self, event) -> None:
+        if event.key() in OPEN_KEYS:
+            self.open_requested.emit()
+            return
+
+        super().keyPressEvent(event)
 
     def mouseReleaseEvent(
         self,

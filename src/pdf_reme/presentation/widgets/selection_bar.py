@@ -1,6 +1,5 @@
 from dataclasses import dataclass
 
-import qtawesome as qta
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QFrame,
@@ -136,12 +135,9 @@ class SelectionBar(QFrame):
         self._select_all_check.apply_theme()
 
         for action in self._actions:
-            color = (
-                "#E5484D"
-                if action.danger
-                else self._theme_manager.accent_hex("blue")
-            )
-
             self._action_buttons[action.key].setIcon(
-                qta.icon(action.icon_name, color=color)
+                self._theme_manager.control_icon(
+                    action.icon_name,
+                    accent="red" if action.danger else "blue",
+                )
             )

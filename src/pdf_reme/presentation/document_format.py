@@ -47,36 +47,44 @@ def search_key(text: str) -> str:
     return folded.replace("i\u0307", "i").replace("ı", "i")
 
 
+def localize_number(number: str) -> str:
+    """Noktalı ondalık yazımı arayüz diline çevirir."""
+    if get_language_manager().current_language == "tr":
+        return number.replace(".", ",")
+
+    return number
+
+
 def format_file_size(
     size_bytes: int,
 ) -> str:
     if size_bytes >= 1024 * 1024:
-        return f"{size_bytes / (1024 * 1024):.1f} MB"
+        return localize_number(f"{size_bytes / (1024 * 1024):.1f} MB")
 
     return f"{max(size_bytes, 0) / 1024:.0f} KB"
+
+
+def page_count_text(count: int) -> str:
+    tr = get_language_manager().tr
+
+    if count == 1:
+        return tr("document.meta.page_one")
+
+    return tr("document.meta.pages").format(count=count)
 
 
 def format_document_meta(
     document: Document,
     *,
     date: datetime | None,
-    format_size: Callable[[int], str] = format_file_size,
 ) -> str:
-    language_manager = get_language_manager()
-
     parts: list[str] = []
 
     if document.page_count:
-        parts.append(
-            language_manager.tr(
-                "document.meta.pages"
-            ).format(
-                count=document.page_count
-            )
-        )
+        parts.append(page_count_text(document.page_count))
 
     parts.append(
-        format_size(
+        format_file_size(
             document.file_size
         )
     )

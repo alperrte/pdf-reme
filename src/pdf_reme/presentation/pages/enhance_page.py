@@ -28,6 +28,7 @@ from pdf_reme.presentation.components.enhance_settings_panel import (
 )
 from pdf_reme.presentation.components.preview_session import PreviewSession
 from pdf_reme.presentation.components.preview_split import PreviewSplit
+from pdf_reme.presentation.document_format import localize_number
 from pdf_reme.presentation.pages.preview_tool_page import PreviewToolPage
 from pdf_reme.presentation.pages.split_page import _format_page_ranges
 
@@ -188,7 +189,7 @@ class EnhancePage(PreviewToolPage):
             direction = "counter" if result.angle > 0 else "clockwise"
             parts.append(
                 tr("enhance.status.deskewed").format(
-                    angle=self._localize(f"{abs(result.angle):.1f}"),
+                    angle=localize_number(f"{abs(result.angle):.1f}"),
                     direction=tr(f"enhance.angle.{direction}"),
                 )
             )
@@ -307,7 +308,7 @@ class EnhancePage(PreviewToolPage):
         if outcome.rasterized_count:
             rows.append(("rasterized", str(outcome.rasterized_count)))
 
-        seconds = self._localize(f"{outcome.elapsed_seconds:.1f}")
+        seconds = localize_number(f"{outcome.elapsed_seconds:.1f}")
         rows += [
             ("before", self._format_size(outcome.original_size_bytes)),
             ("after", self._format_size(outcome.output_size_bytes)),

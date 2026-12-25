@@ -51,12 +51,6 @@ def _ease_out(value: float) -> float:
     )
 
 
-def _ease_in(value: float) -> float:
-    return QEasingCurve(QEasingCurve.Type.InQuad).valueForProgress(
-        _clamp01(value)
-    )
-
-
 class ThemeTransitionOverlay(QWidget):
     """Tema değişirken eski ve yeni arayüzün anlık görüntüsünü karıştırır.
 
