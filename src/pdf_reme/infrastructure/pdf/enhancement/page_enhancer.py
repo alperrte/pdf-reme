@@ -232,7 +232,7 @@ def enhance_page(
         else None
     )
     content = rewrite_content(pdf, page, layout.in_overlay)
-    stream = encode_image(pdf, image, layout.source_quality)
+    stream = encode_image(pdf, image, layout.source_coding)
     size_bytes = len(stream.read_raw_bytes())
     _write_page(pdf, page, layout, geometry, content, stream)
 

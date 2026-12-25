@@ -32,6 +32,8 @@ from pdf_reme.presentation.pages.preview_tool_page import PreviewToolPage
 from pdf_reme.presentation.pages.split_page import _format_page_ranges
 
 _ROW_GAP = 12
+# Çıktı kaynağın bu katını aşınca sıkıştırma önerilir.
+_NOTABLE_GROWTH = 1.2
 
 
 def _comparison_layers(preview: PagePreview) -> tuple[tuple, tuple]:
@@ -266,10 +268,14 @@ class EnhancePage(PreviewToolPage):
         self._update_view()
 
         tr = self._language_manager.tr
+        body = tr("enhance.success_body")
+
+        if result.outcome.size_ratio > _NOTABLE_GROWTH:
+            body = f"{body}\n\n{tr('enhance.success_larger')}"
 
         self._show_result(
             title=tr("enhance.success_title"),
-            body=tr("enhance.success_body"),
+            body=body,
             documents=[result.document],
             view_on_confirm=True,
             details=self._result_details(result.outcome),

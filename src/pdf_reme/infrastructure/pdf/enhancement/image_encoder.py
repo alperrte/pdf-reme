@@ -1,5 +1,6 @@
 """İyileştirilmiş görüntünün PDF görseli olarak yazılması."""
 
+from dataclasses import dataclass
 from io import BytesIO
 
 import cv2
@@ -14,22 +15,36 @@ from pdf_reme.infrastructure.pdf.enhancement.image_filters import (
 
 JPEG_QUALITY = 85
 # Keskinleşen harf kenarlarının bozulmadığı en düşük kalite.
-_MIN_JPEG_QUALITY = 75
+_MIN_JPEG_QUALITY = 65
+# JPEG 2000 taramanın keskinleşen kenarlarına ayrılan ek yer.
+_JPX_GROWTH = 1.6
+# Boşa yakın sayfanın birkaç satır yazısına yetecek, piksel başına bit.
+_MIN_JPX_BITS = 0.05
+# OpenCV oranı, sıkıştırılmamış boyutun binde biri olarak alır.
+_JPX_RATE_UNIT = 1000
 
 _ROWS_PER_STRIP = 278
 _STRIP_OFFSETS = 273
 _STRIP_BYTE_COUNTS = 279
 
 
+@dataclass(frozen=True)
+class SourceCoding:
+    """Kaynak taramanın kayıplı kodlaması. Çıktıda ondan çok daha
+    yükseği, dosyayı büyütüp yalnızca kaynağın bozulmalarını saklar."""
+
+    jpeg_quality: int | None = None
+    # Piksel başına bit; yalnızca belirgin kayıplı JPEG 2000 taramada.
+    jpx_bits: float | None = None
+
+
 def encode_image(
     pdf: pikepdf.Pdf,
     image: FilteredImage,
-    source_quality: int | None = None,
+    source: SourceCoding,
 ) -> Stream:
-    """Gri ve renkli görüntü JPEG, siyah-beyaz görüntü CCITT G4 olur.
-
-    Kaynak düşük kaliteli JPEG ise daha yükseği yalnızca kaynağın
-    bozulmalarını saklar."""
+    """Siyah-beyaz görüntü CCITT G4; gri ve renkli görüntü, kaynağı
+    kayıplı JPEG 2000 ise JPEG 2000, değilse JPEG olur."""
     height, width = image.pixels.shape[:2]
 
     if image.is_bilevel:
@@ -39,9 +54,15 @@ def encode_image(
             DecodeParms=Dictionary(K=-1, Columns=width, Rows=height),
             BitsPerComponent=1,
         )
+    elif source.jpx_bits is not None:
+        data = _jpeg2000(
+            image.pixels, max(_MIN_JPX_BITS, source.jpx_bits * _JPX_GROWTH)
+        )
+        coding = Dictionary(Filter=Name.JPXDecode, BitsPerComponent=8)
     else:
         quality = max(
-            _MIN_JPEG_QUALITY, min(JPEG_QUALITY, source_quality or JPEG_QUALITY)
+            _MIN_JPEG_QUALITY,
+            min(JPEG_QUALITY, source.jpeg_quality or JPEG_QUALITY),
         )
         data = _jpeg(image.pixels, quality)
         coding = Dictionary(Filter=Name.DCTDecode, BitsPerComponent=8)
@@ -61,11 +82,17 @@ def encode_image(
     return stream
 
 
-def _jpeg(pixels: np.ndarray, quality: int) -> bytes:
-    if pixels.ndim == 3:
-        pixels = cv2.cvtColor(pixels, cv2.COLOR_RGB2BGR)
+def _jpeg2000(pixels: np.ndarray, bits_per_pixel: float) -> bytes:
+    raw_bits = 8 * (pixels.shape[2] if pixels.ndim == 3 else 1)
+    rate = max(1, round(bits_per_pixel / raw_bits * _JPX_RATE_UNIT))
 
-    encoded, data = cv2.imencode(
+    return _encoded(
+        ".jp2", pixels, [cv2.IMWRITE_JPEG2000_COMPRESSION_X1000, rate]
+    )
+
+
+def _jpeg(pixels: np.ndarray, quality: int) -> bytes:
+    return _encoded(
         ".jpg",
         pixels,
         [
@@ -77,6 +104,13 @@ def _jpeg(pixels: np.ndarray, quality: int) -> bytes:
             1,
         ],
     )
+
+
+def _encoded(suffix: str, pixels: np.ndarray, settings: list[int]) -> bytes:
+    if pixels.ndim == 3:
+        pixels = cv2.cvtColor(pixels, cv2.COLOR_RGB2BGR)
+
+    encoded, data = cv2.imencode(suffix, pixels, settings)
 
     if not encoded:
         raise ValueError("Görüntü kodlanamadı.")

@@ -19,6 +19,9 @@ from pdf_reme.application.enhancement.result import (
     SkipReason,
 )
 from pdf_reme.application.pdf_analysis import ImageEncoding
+from pdf_reme.infrastructure.pdf.enhancement.image_encoder import (
+    SourceCoding,
+)
 from pdf_reme.infrastructure.pdf.enhancement.page_content import (
     Mark,
     MarkKind,
@@ -72,7 +75,6 @@ _TRANSPARENCY_KEYS = (
 )
 # Piksel başına bundan az bit, belirgin kayıplı JPEG 2000 demektir.
 _LOSSY_JPX_BITS = 1
-_LOSSY_JPX_QUALITY = 50
 
 
 class PageSkipped(Exception):
@@ -100,8 +102,7 @@ class PageLayout:
     to_pixels: np.ndarray
     width: int
     height: int
-    # Çözünürlüğü belirleyen görsel kayıplı sıkıştırılmışsa JPEG kalitesi.
-    source_quality: int | None = None
+    source_coding: SourceCoding
     # Sayfada yer kaplayan görseller ve ekran uzayındaki alanları.
     images: tuple[tuple[Mark, Rect], ...] = ()
     # Taramanın arkasında kaldığı varsayılıp hiç çizilmeyenler.
@@ -245,7 +246,7 @@ def _layout(
         to_pixels=to_pixels @ translation(-left, -bottom),
         width=width,
         height=height,
-        source_quality=_source_quality(grid),
+        source_coding=_source_coding(images, grid),
         images=tuple(
             (mark, UNIT_SQUARE.transform(mark.ctm @ frame.to_display))
             for mark, ratio in images
@@ -719,20 +720,27 @@ def _is_coarse(grid: Mark | None, frame: PageFrame) -> bool:
     return grid is not None and _pixel_density(grid) * unit < _FINE_DPI**2
 
 
-def _source_quality(grid: Mark | None) -> int | None:
+def _source_coding(
+    images: list[tuple[Mark, float]],
+    grid: Mark | None,
+) -> SourceCoding:
     if grid is None or grid.image is None:
-        return None
+        return SourceCoding()
 
     support = inspect_image(grid.image)
 
     if support.encoding != ImageEncoding.JPX:
-        return support.jpeg_quality
+        return SourceCoding(jpeg_quality=support.jpeg_quality)
 
     # JPEG 2000 kalitesini yazmaz; piksel başına düşen bitten anlaşılır.
-    bits = 8 * len(grid.image.read_raw_bytes())
-    is_lossy = bits < grid.size[0] * grid.size[1] * _LOSSY_JPX_BITS
+    bits = 8 * len(grid.image.read_raw_bytes()) / (grid.size[0] * grid.size[1])
 
-    return _LOSSY_JPX_QUALITY if is_lossy else None
+    # Katmanlı taramada zemin, harfleri taşıyan maskeden bağımsız ve
+    # onun için yetersiz sıkıştırılmıştır.
+    if bits >= _LOSSY_JPX_BITS or sum(ratio > 0 for _, ratio in images) > 1:
+        return SourceCoding()
+
+    return SourceCoding(jpx_bits=bits)
 
 
 def _pixel_density(mark: Mark) -> float:

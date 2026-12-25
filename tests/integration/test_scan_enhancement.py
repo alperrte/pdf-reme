@@ -591,6 +591,38 @@ def test_low_quality_scan_does_not_grow(tmp_path):
     )
 
 
+@pytest.mark.parametrize("has_color", [False, True])
+def test_lossy_jpeg_2000_scan_stays_efficient(tmp_path, has_color):
+    """JPEG'e çevrilen verimli JPEG 2000 tarama birkaç katına çıkar."""
+    source = tmp_path / "in.pdf"
+    pixels = text_page()
+
+    if has_color:
+        pixels[60:160, 60:260] = (200, 40, 40)
+
+    data = cv2.imencode(
+        ".jp2",
+        cv2.cvtColor(pixels, cv2.COLOR_RGB2BGR),
+        [cv2.IMWRITE_JPEG2000_COMPRESSION_X1000, 20],
+    )[1]
+
+    with pikepdf.new() as pdf:
+        scan = scan_stream(pdf, pixels)
+        scan.write(data.tobytes(), filter=Name.JPXDecode)
+        add_page(pdf, scan)
+        pdf.save(source)
+
+    enhance(source)
+
+    with pikepdf.open(tmp_path / "out.pdf") as pdf:
+        image = scan_image(pdf)
+        assert image.Filter == Name.JPXDecode
+        assert len(image.read_raw_bytes()) < len(data) * 1.8
+
+    before, after = draw(source), draw(tmp_path / "out.pdf")
+    assert np.abs(before.astype(int) - after).mean() < 3
+
+
 # ----------------------------------------------------------------------
 # Taramadan başka çizim de içeren sayfalar
 # ----------------------------------------------------------------------
@@ -1559,12 +1591,12 @@ def test_wrong_picture_is_not_published(tmp_path, monkeypatch):
     monkeypatch.setattr(
         page_enhancer,
         "encode_image",
-        lambda pdf, image, quality: encode(
+        lambda pdf, image, source: encode(
             pdf,
             page_enhancer.FilteredImage(
                 np.full_like(image.pixels, 255), image.is_bilevel
             ),
-            quality,
+            source,
         ),
     )
 

@@ -632,6 +632,7 @@
     "enhance.skip.unreadable": "Okunamadı",
     "enhance.success_title": "İyileştirme tamamlandı",
     "enhance.success_body": "Yeni PDF kaydedildi; özgün dosya değiştirilmedi.",
+    "enhance.success_larger": "Sayfalar yeniden kaydedildiği için dosya büyüdü. Küçültmek isterseniz yeni PDF'i PDF Sıkıştır aracından geçirebilirsiniz.",
     "enhance.result.processed": "İşlenen sayfa",
     "enhance.result.deskewed": "Eğikliği düzeltilen",
     "enhance.result.skipped": "Atlanan sayfalar",

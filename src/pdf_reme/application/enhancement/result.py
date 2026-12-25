@@ -57,6 +57,10 @@ class EnhancementOutcome:
     elapsed_seconds: float
 
     @property
+    def size_ratio(self) -> float:
+        return self.output_size_bytes / self.original_size_bytes
+
+    @property
     def enhanced_count(self) -> int:
         return sum(page.enhanced for page in self.pages)
 

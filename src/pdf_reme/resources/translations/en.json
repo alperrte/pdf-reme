@@ -632,6 +632,7 @@
     "enhance.skip.unreadable": "Unreadable",
     "enhance.success_title": "Enhancement complete",
     "enhance.success_body": "A new PDF was saved; the original file was not changed.",
+    "enhance.success_larger": "The file grew because its pages were saved again. To make it smaller, run the new PDF through Compress PDF.",
     "enhance.result.processed": "Pages processed",
     "enhance.result.deskewed": "Pages straightened",
     "enhance.result.skipped": "Skipped pages",
