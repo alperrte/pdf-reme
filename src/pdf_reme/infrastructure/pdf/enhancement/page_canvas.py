@@ -529,6 +529,19 @@ def render_first_layer(
     return _rgba(image).copy()
 
 
+def render_layers(
+    data: bytes,
+    sizes: list[tuple[int, int]],
+) -> Iterator[np.ndarray]:
+    """Belgenin sayfaları sırayla, saydam zeminde önceden çarpılmış RGBA.
+    Her görüntü yalnızca bir sonraki istenene kadar geçerlidir."""
+    with _opened(data) as document:
+        for index, size in enumerate(sizes):
+            image = _draw_page(document, index, size)
+
+            yield _rgba(image)
+
+
 def _draw_pdf(
     data: bytes,
     size: tuple[int, int],

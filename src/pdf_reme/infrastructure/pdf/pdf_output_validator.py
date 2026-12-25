@@ -73,6 +73,11 @@ _ENCODING_KEYS = frozenset({"/Filter", "/DecodeParms"})
 _IMAGE_KEYS = frozenset(
     {"/Width", "/Height", "/BitsPerComponent", "/ColorSpace"}
 )
+# Renk dönüşümünde değişen girdiler. Küçük resim (/Thumb) silinir.
+_PAGE_COLOR_KEYS = frozenset({"/Contents", "/Resources", "/Group", "/Thumb"})
+_FIELD_COLOR_KEYS = frozenset({"/DA"})
+_ANNOTATION_COLOR_KEYS = _FIELD_COLOR_KEYS | {"/AP", "/C", "/IC", "/MK"}
+_STRUCTURE_CONTENT_KEYS = ("/Stm", "/Obj")
 _INFLATE_CHUNK_BYTES = 1024 * 1024
 # qpdf, Root /Extensions altındaki Adobe girdisini kayıtta yeniden yazar.
 _REWRITTEN_EXTENSION = "/ADBE"
@@ -138,6 +143,47 @@ class PdfOutputValidator:
         ) as error:
             raise self._invalid(
                 "Sıkıştırılmış PDF doğrulanamadı."
+            ) from error
+
+    def validate_recolored(
+        self,
+        source: Path,
+        candidate: Path,
+        cancellation: CancellationToken | None = None,
+    ) -> None:
+        """Rengi çevrilen belgede renk taşıyan girdiler dışında her şey
+        kaynaktakiyle aynı olmalı. Sayfaların görünüşünü `color_check`
+        karşılaştırır."""
+        token = cancellation or CancellationToken()
+
+        try:
+            with (
+                pikepdf.open(source) as original,
+                pikepdf.open(candidate) as output,
+            ):
+                self._compare_documents(
+                    original,
+                    output,
+                    frozenset(),
+                    token,
+                    recolored=True,
+                )
+
+            token.raise_if_cancelled()
+
+            if has_new_syntax_problems(source, candidate, token):
+                raise self._invalid(
+                    "Rengi çevrilen PDF sözdizimi denetiminden geçemedi."
+                )
+
+        except (
+            pikepdf.PdfError,
+            AttributeError,
+            TypeError,
+            ValueError,
+        ) as error:
+            raise self._invalid(
+                "Rengi çevrilen PDF doğrulanamadı."
             ) from error
 
     def validate_raster(
@@ -267,6 +313,7 @@ class PdfOutputValidator:
         output: pikepdf.Pdf,
         changed_image_ids: Collection[tuple[int, int]],
         token: CancellationToken,
+        recolored: bool = False,
     ) -> None:
         """İki nesne grafiğini birlikte, özyinelemesiz dolaşır."""
         page_pairs = self._page_pairs(original, output)
@@ -320,6 +367,7 @@ class PdfOutputValidator:
                     candidate,
                     structure,
                     changed_image_ids,
+                    recolored,
                 )
             )
 
@@ -409,6 +457,7 @@ class PdfOutputValidator:
         candidate,
         structure: _Structure,
         changed_image_ids: Collection[tuple[int, int]],
+        recolored: bool,
     ) -> list[tuple]:
         """İki değeri karşılaştırır; sırada bekleyecek alt çiftleri döner."""
         if isinstance(source, Stream):
@@ -426,11 +475,16 @@ class PdfOutputValidator:
             if not isinstance(candidate, Dictionary):
                 raise self._mismatch(structure)
 
+            ignored = self._equal_media_box(source, candidate)
+
+            if recolored:
+                ignored |= self._color_keys(source)
+
             return self._entry_pairs(
                 source,
                 candidate,
                 self._structure_of(source, structure),
-                self._equal_media_box(source, candidate),
+                ignored,
             )
 
         if isinstance(source, Array):
@@ -453,6 +507,21 @@ class PdfOutputValidator:
             raise self._mismatch(structure)
 
         return []
+
+    def _color_keys(self, source) -> frozenset[str]:
+        """Renk dönüşümünün değiştirebildiği girdiler."""
+        if source.get("/Type") in (Name.Page, Name.Pages):
+            return _PAGE_COLOR_KEYS
+
+        if "/Rect" in source:
+            return _ANNOTATION_COLOR_KEYS
+
+        # Yapı ağacı, içeriği taşıyan formun yeni hâlini gösterir.
+        return _FIELD_COLOR_KEYS | {
+            key
+            for key in _STRUCTURE_CONTENT_KEYS
+            if isinstance(source.get(key), Stream)
+        }
 
     def _equal_media_box(
         self,

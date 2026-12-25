@@ -417,6 +417,89 @@ def test_damaged_candidate_is_rejected(source, tmp_path, case):
     _assert_rejected(source, candidate, message)
 
 
+def _recolor(pdf):
+    """Renk dönüşümünün dokunabildiği her girdiyi değiştirir."""
+    first, second, _ = pdf.pages
+    first.Contents = pdf.make_stream(b"0.3 g 0 0 9 9 re f")
+    first.obj.Resources = Dictionary()
+    first.obj.Group = Dictionary(S=Name.Transparency, CS=Name.DeviceGray)
+
+    for note in (*first.Annots, second.Annots[0]):
+        note.C = Array([0.3])
+        note.MK = Dictionary(BG=Array([1]))
+        note.DA = String("/F1 12 Tf 0 g")
+        note.AP = Dictionary(N=pdf.make_stream(b"0 g 0 0 9 9 re f"))
+
+    pdf.Root.StructTreeRoot.K[0].Stm = pdf.make_stream(b"0 g")
+
+
+def _add_form_to_structure(pdf):
+    pdf.Root.StructTreeRoot.K[0].Stm = pdf.make_stream(b"1 0 0 rg")
+    pdf.pages[0].obj.Thumb = _image(pdf)
+
+
+@pytest.fixture
+def tagged(source, tmp_path):
+    return _resave(source, tmp_path / "tagged.pdf", _add_form_to_structure)
+
+
+def test_recolored_document_is_accepted(tagged, tmp_path):
+    def recolor(pdf):
+        _recolor(pdf)
+        del pdf.pages[0].obj["/Thumb"]
+
+    candidate = _resave(tagged, tmp_path / "candidate.pdf", recolor)
+
+    PdfOutputValidator().validate_recolored(tagged, candidate)
+    # Aynı değişiklikler sıkıştırmada hâlâ hatadır.
+    with pytest.raises(CompressionError):
+        _validate(tagged, candidate)
+
+
+def _change_annotation_place(pdf):
+    pdf.pages[0].Annots[0].Rect = Array([0, 0, 9, 9])
+
+
+def _drop_structure_tree(pdf):
+    del pdf.Root["/StructTreeRoot"]
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        _drop_bookmark,
+        _retarget_link,
+        _change_uri,
+        _drop_annotation,
+        _change_annotation_place,
+        _drop_form_field,
+        _change_form_value,
+        _drop_xmp,
+        _change_info,
+        _drop_attachment,
+        _hide_layer,
+        _change_structure_tree,
+        _drop_structure_tree,
+        _swap_pages,
+        _drop_page,
+        _break_content_syntax,
+    ],
+)
+def test_other_changes_of_a_recolored_document_are_rejected(
+    tagged, tmp_path, damage
+):
+    def recolor(pdf):
+        _recolor(pdf)
+        damage(pdf)
+
+    candidate = _resave(tagged, tmp_path / "candidate.pdf", recolor)
+
+    with pytest.raises(CompressionError) as error:
+        PdfOutputValidator().validate_recolored(tagged, candidate)
+
+    assert error.value.reason == CompressionErrorReason.OUTPUT_INVALID
+
+
 def _reencode(data=None, size=(100, 50), **entries):
     def damage(pdf):
         image = pdf.pages[0].Resources.XObject.Im1

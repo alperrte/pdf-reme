@@ -18,6 +18,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QLabel
 
+from pdf_reme.application.color_mode import ColorConversionSummary, ColorMode
 from pdf_reme.application.compression.options import PdfCompressionOptions
 from pdf_reme.application.compression.result import CompressionOutcome
 from pdf_reme.application.compression.selection import (
@@ -103,13 +104,15 @@ analyzed = []
 analysis_ignores_cancel = []
 
 
-def held_analyze(self, path, cancellation=None):
+def held_analyze(
+    self, path, cancellation=None, color_mode=ColorMode.ORIGINAL
+):
     analyzed.append(Path(path).name)
     while not gate.is_set():
         if cancellation.is_cancelled and not analysis_ignores_cancel:
             cancellation.raise_if_cancelled()
         time.sleep(0.01)
-    return real_analyze(self, path, None)
+    return real_analyze(self, path, None, color_mode)
 
 
 Pipeline.analyze = held_analyze
@@ -271,6 +274,7 @@ assert page._compress_options().allow_raster_fallback is True
 # --- sekme sırası görsel sıra ---
 order = [
     *page._level_buttons.values(),
+    *page._color_buttons.values(),
     page._target_check,
     page._target_input,
     *page._unit_buttons.values(),
@@ -448,7 +452,7 @@ assert not page._runner.is_running
 
 
 # --- beklenmeyen analiz hatası sıkıştırmayı engellemez ---
-def broken_analyze(self, path, cancellation=None):
+def broken_analyze(self, path, cancellation, color_mode):
     raise RuntimeError("x")
 
 
@@ -571,6 +575,128 @@ assert dict(dialog["details"]) == {
     "Target": "512 KB · 512 KB over",
     "Time": "1.2 s",
 }
+"""
+
+COLORS = r"""
+capture_dialogs()
+page = new_page()
+source = image_pdf("kaynak.pdf")
+headline = page._estimate_headline.text
+
+
+def color(mode):
+    page._color_buttons[mode].click()
+
+
+def note(key, code="tr", **values):
+    return translation(f"compress.color_note.{key}", code).format(**values)
+
+
+# --- renkler, kullanıcı istemedikçe değişmez ---
+assert page._color_mode() is ColorMode.ORIGINAL
+page._add_paths([source])
+wait_analysis(page)
+assert page._compress_options().color_mode is ColorMode.ORIGINAL
+assert page._analysis.conversion is None
+assert shown(page, page._estimate_warning) == ""
+
+# --- renk modu değişince tahmin çevrilmiş kopyadan yenilenir ---
+gate.clear()
+color("grayscale")
+assert page._compress_options().color_mode is ColorMode.GRAYSCALE
+assert page._color_hint.text() == translation("compress.color_hint.grayscale")
+assert headline() == translation("compress.estimate.converting")
+gate.set()
+wait_analysis(page)
+assert page._analysis.conversion.mode is ColorMode.GRAYSCALE
+size = page._format_size(Path(source).stat().st_size)
+assert page._estimate_info.text().startswith(size)
+
+# --- aynı moda yeniden basmak veya diğer seçenekler yeniden taramaz ---
+analyzed.clear()
+color("grayscale")
+pick(page, "strong")
+assert not analyzed
+
+# --- gerçek sıkıştırma: çıktı gri, sonuç penceresi modu yazar ---
+page._on_compress()
+wait_run(page)
+assert dict(dialogs[0]["details"])["Renk"] == "Gri tonlama"
+(output,) = (data / "library").rglob("*.pdf")
+with pikepdf.open(output) as pdf:
+    (image,) = pdf.pages[0].images.values()
+    assert image.ColorSpace == "/DeviceGray"
+
+# --- yeni dosyada seçim sıfırlanır; mod kalıcı ayara yazılmaz ---
+assert page._color_mode() is ColorMode.ORIGINAL
+page._add_paths([source])
+color("black_white")
+page._add_paths([two_page_pdf("iki-sayfa.pdf")])
+assert page._color_mode() is ColorMode.ORIGINAL
+assert not any("color" in key for key in QSettings().allKeys())
+wait_analysis(page)
+
+# --- renksiz belge açıkça söylenir ---
+color("grayscale")
+wait_analysis(page)
+assert shown(page, page._estimate_warning) == note("already")
+
+# --- çevrilemeyen sayfalar tahminde ve sonuçta bildirilir ---
+summary = ColorConversionSummary(
+    ColorMode.BLACK_WHITE, 2 * MB, True, original_color_pages=2, gray_pages=3
+)
+page._analysis = replace(page._analysis, conversion=summary)
+page._update_view()
+notes = [note("original", count=2), note("gray", count=3)]
+assert shown(page, page._estimate_warning) == " ".join(notes)
+
+page._target_check.setChecked(True)
+type_into(page._target_input, "100")
+assert headline() == translation("compress.estimate.reach.met_by_conversion")
+
+
+def result_dialog(**changes):
+    result = outcome(conversion=summary, **changes)
+    gw.compress_pdf = lambda *arguments: SimpleNamespace(
+        outcome=result, document=document()
+    )
+    dialogs.clear()
+    page._add_paths([source])
+    page._on_compress()
+    wait_run(page)
+    return dialogs[0]
+
+
+dialog = result_dialog()
+assert dialog["body"] == translation("compress.success_body")
+assert dict(dialog["details"])["Renk"] == " · ".join(["Siyah-beyaz", *notes])
+
+# --- çevrildi ama küçülmedi: kazanç varmış gibi gösterilmez ---
+for target, title in (
+    (None, "compress.success_title"),
+    (MB, "compress.target_missed_title"),
+):
+    dialog = result_dialog(
+        output_size_bytes=3 * MB, target_size_bytes=target
+    )
+    assert dialog["title"] == translation(title)
+    assert dialog["body"] == translation("compress.converted_body")
+    assert dict(dialog["details"])["Kazanç"] == "Yok"
+
+language.set_language("en")
+page.retranslate_ui()
+assert [button.text() for button in page._color_buttons.values()] == [
+    "Keep original colors",
+    "Grayscale",
+    "Black and white",
+]
+assert dict(result_dialog()["details"])["Color"] == " · ".join(
+    [
+        "Black and white",
+        note("original", "en", count=2),
+        note("gray", "en", count=3),
+    ]
+)
 """
 
 CANCEL = r"""
@@ -793,8 +919,16 @@ assert name.fontMetrics().horizontalAdvance(name.text()) <= 300
 
 @pytest.mark.parametrize(
     "scenario",
-    [FORM, ANALYSIS, RESULTS, CANCEL, SHUTDOWN, OTHER_TOOLS],
-    ids=["form", "analysis", "results", "cancel", "shutdown", "other_tools"],
+    [FORM, ANALYSIS, RESULTS, COLORS, CANCEL, SHUTDOWN, OTHER_TOOLS],
+    ids=[
+        "form",
+        "analysis",
+        "results",
+        "colors",
+        "cancel",
+        "shutdown",
+        "other_tools",
+    ],
 )
 def test_compress_page(tmp_path, scenario):
     src_dir = Path(__file__).resolve().parents[2] / "src"

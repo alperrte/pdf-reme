@@ -4,11 +4,16 @@ import itertools
 import logging
 import shutil
 import time
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import pikepdf
 
+from pdf_reme.application.color_mode import (
+    ColorConversionSummary,
+    ColorMode,
+)
 from pdf_reme.application.compression.cancellation import (
     CancellationToken,
 )
@@ -59,6 +64,9 @@ from pdf_reme.infrastructure.pdf.pdf_analysis_service import (
 from pdf_reme.infrastructure.pdf.pdf_compression_estimator import (
     PdfCompressionEstimator,
 )
+from pdf_reme.infrastructure.pdf.pdf_output_validator import (
+    PdfOutputValidator,
+)
 from pdf_reme.infrastructure.pdf.pdf_raster_compressor import (
     PdfRasterCompressor,
 )
@@ -79,8 +87,9 @@ logger = logging.getLogger(__name__)
 # Örnek sayfaların kestirdiği boyut kaynağın bu katına ulaşırsa raster
 # denenmez: metin ağırlıklı belgede görüntü kaynaktan büyük olur.
 RASTER_SKIP_RATIO = 1.5
-# İlerleme dilimleri: analiz, denemeler, yayın.
-_ANALYSIS_END = 0.1
+# İlerleme dilimleri: istenirse renk dönüşümü, analiz, denemeler, yayın.
+_CONVERSION_END = 0.5
+_ANALYSIS_SHARE = 0.1
 _ATTEMPTS_END = 0.9
 # Ardından deneme gelebiliyorsa kalan dilimin bu payı harcanır: deneme
 # sayısı önceden bilinmediği için çubuk her denemede kalanın yarısını alır.
@@ -94,7 +103,8 @@ _RASTER_FAILURES = (
 
 class PdfCompressionPipeline:
     """Kaynağı sıkıştırır; kazanç yoksa orijinali aynen yayınlar.
-    Hedef boyut verildiyse aday, denemelerle aranır."""
+    Hedef boyut verildiyse aday, denemelerle aranır. Renk dönüşümü
+    istendiyse önce o yapılır ve sıkıştırma dönüştürülen belgeden başlar."""
 
     def __init__(self) -> None:
         self._analysis_service = PdfAnalysisService()
@@ -103,6 +113,7 @@ class PdfCompressionPipeline:
         self._estimator = PdfCompressionEstimator()
         self._optimizer = TargetSizeOptimizer()
         self._raster_compressor = PdfRasterCompressor()
+        self._validator = PdfOutputValidator()
         self._publisher = OutputPublisher()
 
     def compress(
@@ -126,7 +137,6 @@ class PdfCompressionPipeline:
         token.raise_if_cancelled()
 
         fingerprint = source_fingerprint(source)
-        original_size = fingerprint[0]
 
         # Koruma denetimi: hiçbir yol bu adımı atlayarak yayınlayamaz.
         with open_compressible_source(source) as pdf:
@@ -138,11 +148,28 @@ class PdfCompressionPipeline:
             ignore_cleanup_errors=True,
         ) as directory:
             workspace = Path(directory)
+            base, conversion = source, None
+
+            if options.color_mode != ColorMode.ORIGINAL:
+                base, conversion = self._convert_colors(
+                    source,
+                    fingerprint,
+                    workspace,
+                    options.color_mode,
+                    token,
+                    tracker.step(_CONVERSION_END),
+                )
+
+            converted = conversion is not None and conversion.changed
+            base_fingerprint = (
+                source_fingerprint(base) if converted else fingerprint
+            )
+            base_size = base_fingerprint[0]
             result = selected = preserved_reason = None
             attempt_count = 0
             floor_reached = False
 
-            if is_within_target(original_size, options.target_size_bytes):
+            if is_within_target(base_size, options.target_size_bytes):
                 preserved_reason = (
                     OriginalPreservedReason.ALREADY_WITHIN_TARGET
                 )
@@ -150,8 +177,8 @@ class PdfCompressionPipeline:
                 # Yapı ve raster denemeleri süre bütçesini paylaşır.
                 deadline = self._optimizer.new_deadline()
                 search, result = self._create_candidate(
-                    source,
-                    fingerprint,
+                    base,
+                    base_fingerprint,
                     workspace,
                     options,
                     token,
@@ -164,13 +191,13 @@ class PdfCompressionPipeline:
                 )
 
                 if options.allow_raster_fallback and self._needs_raster(
-                    original_size,
+                    base_size,
                     candidates,
                     options.target_size_bytes,
                 ):
                     raster = self._create_raster_candidate(
-                        source,
-                        fingerprint,
+                        base,
+                        base_fingerprint,
                         workspace,
                         options,
                         deadline,
@@ -187,7 +214,7 @@ class PdfCompressionPipeline:
                             candidates.append(raster.candidate)
 
                 selected = select_candidate(
-                    original_size,
+                    base_size,
                     candidates,
                     options.target_size_bytes,
                 )
@@ -201,16 +228,20 @@ class PdfCompressionPipeline:
 
             ensure_source_unchanged(source, fingerprint)
 
-            if selected is None:
+            if selected is not None:
+                chosen = selected.path
+                output_size = selected.size_bytes
+            elif converted:
+                # Daha fazla küçülmese de istenen, rengi çevrilmiş belgedir.
+                chosen, output_size = base, base_size
+                preserved_reason = None
+            else:
                 # Kaynak değil, denetlenmiş kopyası yayınlanır: sonradan
                 # değişen kaynak çıktıya yansımaz.
                 chosen = workspace / "original.pdf"
                 shutil.copyfile(source, chosen)
                 ensure_source_unchanged(source, fingerprint)
-                output_size = original_size
-            else:
-                chosen = selected.path
-                output_size = selected.size_bytes
+                output_size = base_size
 
             tracker.report(CompressionStage.PUBLISHING, _ATTEMPTS_END)
             # Son iptal noktası: yayın ya tamamlanır ya hiç başlamaz.
@@ -225,7 +256,7 @@ class PdfCompressionPipeline:
         return CompressionOutcome(
             source_path=source,
             output_path=output,
-            original_size_bytes=original_size,
+            original_size_bytes=fingerprint[0],
             output_size_bytes=output_size,
             page_count=page_count,
             profile=options.profile,
@@ -246,21 +277,46 @@ class PdfCompressionPipeline:
                 0 if counted is None else counted.unsupported_image_count
             ),
             elapsed_seconds=time.perf_counter() - started,
+            conversion=conversion,
         )
 
     def analyze(
         self,
         source_path: str | Path,
         cancellation: CancellationToken | None = None,
+        color_mode: ColorMode = ColorMode.ORIGINAL,
     ) -> PdfAnalysisResult:
-        """Kaynağı sıkıştırmanın reddedeceği nedenlerle reddeder."""
+        """Kaynağı sıkıştırmanın reddedeceği nedenlerle reddeder. Renk
+        dönüşümü istendiyse dönüştürülmüş geçici bir kopya incelenir."""
         source = Path(source_path)
+        token = cancellation or CancellationToken()
         check_source_file(source)
+        fingerprint = source_fingerprint(source)
 
         with open_compressible_source(source):
             pass
 
-        return self._analyze(source, cancellation or CancellationToken())
+        if color_mode == ColorMode.ORIGINAL:
+            return self._analyze(source, token)
+
+        with TemporaryDirectory(
+            prefix="pdf-reme-",
+            ignore_cleanup_errors=True,
+        ) as directory:
+            base, conversion = self._convert_colors(
+                source,
+                fingerprint,
+                Path(directory),
+                color_mode,
+                token,
+                lambda stage, ratio: None,
+            )
+
+            return replace(
+                self._analyze(base, token),
+                source_path=source,
+                conversion=conversion,
+            )
 
     def forecast(
         self,
@@ -278,7 +334,12 @@ class PdfCompressionPipeline:
 
         return CompressionForecast(
             analysis,
-            self._estimate(analysis, options),
+            # Kazanç, dönüştürülen kopyaya değil kullanıcının dosyasına
+            # göredir.
+            replace(
+                self._estimate(analysis, options),
+                original_size_bytes=analysis.original_size_bytes,
+            ),
             reachability,
         )
 
@@ -290,6 +351,60 @@ class PdfCompressionPipeline:
         plan = self._planner.create_plan(analysis, options)
 
         return self._estimator.estimate(analysis, plan)
+
+    def _convert_colors(
+        self,
+        source: Path,
+        fingerprint: tuple[int, int],
+        workspace: Path,
+        mode: ColorMode,
+        token: CancellationToken,
+        progress: StepCallback,
+    ) -> tuple[Path, ColorConversionSummary]:
+        """Sıkıştırılacak dosyayı ve dönüşümün özetini döner. Dönüşüm
+        doğrulamadan geçmezse belge kendi renkleriyle kalır."""
+        # NumPy yalnızca renk dönüşümü istenince yüklenir.
+        from pdf_reme.infrastructure.pdf.color.color_converter import (
+            PdfColorConverter,
+        )
+
+        stage = CompressionStage.CONVERTING_COLORS
+        target = workspace / "converted.pdf"
+        progress(stage, 0.0)
+
+        try:
+            conversion = PdfColorConverter().convert(
+                source,
+                target,
+                mode,
+                token,
+                lambda ratio: progress(stage, ratio),
+            )
+
+            if conversion.changed:
+                progress(CompressionStage.VALIDATING, 1.0)
+                self._validator.validate_recolored(source, target, token)
+        except pikepdf.PdfError as error:
+            raise source_rejected(
+                CompressionErrorReason.SOURCE_CORRUPT
+            ) from error
+        except CompressionError as error:
+            if error.reason != CompressionErrorReason.OUTPUT_INVALID:
+                raise
+
+            logger.warning("Renk dönüşümü reddedildi: %s", error)
+
+            with pikepdf.open(source) as pdf:
+                conversion = ColorConversionSummary(
+                    mode,
+                    fingerprint[0],
+                    changed=False,
+                    original_color_pages=len(pdf.pages),
+                )
+
+        ensure_source_unchanged(source, fingerprint)
+
+        return (target if conversion.changed else source), conversion
 
     def _validate_paths(
         self,
@@ -321,7 +436,9 @@ class PdfCompressionPipeline:
         analysis = self._analyze(
             source,
             token,
-            tracker.step(_ANALYSIS_END),
+            tracker.step(
+                tracker.ratio + (1 - tracker.ratio) * _ANALYSIS_SHARE
+            ),
             # Tahmini yalnızca hedef boyut araması kullanır.
             measure_sizes=options.target_size_bytes is not None,
         )

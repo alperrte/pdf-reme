@@ -114,6 +114,27 @@ def open_document(path: Path) -> Iterator[QPdfDocument]:
 
 
 @contextmanager
+def open_with_widgets(path: Path) -> Iterator[QPdfDocument]:
+    """Belgeyi, form alanlarının kayıtlı görünümleri de çizilecek
+    biçimde açar."""
+    with (
+        pikepdf.open(path) as pdf,
+        TemporaryDirectory(
+            prefix="pdf-reme-",
+            ignore_cleanup_errors=True,
+        ) as directory,
+    ):
+        drawable = path
+
+        if _expose_widgets(pdf):
+            drawable = Path(directory) / "drawable.pdf"
+            pdf.save(drawable, fix_metadata_version=False)
+
+        with open_document(drawable) as document:
+            yield document
+
+
+@contextmanager
 def open_drawable_source(
     source: Path,
 ) -> Iterator[tuple[pikepdf.Pdf, QPdfDocument]]:

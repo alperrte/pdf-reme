@@ -48,14 +48,14 @@ def encode_image(
     height, width = image.pixels.shape[:2]
 
     if image.is_bilevel:
-        data = _group4(image.pixels)
+        data = encode_group4(image.pixels < 128)
         coding = Dictionary(
             Filter=Name.CCITTFaxDecode,
             DecodeParms=Dictionary(K=-1, Columns=width, Rows=height),
             BitsPerComponent=1,
         )
     elif source.jpx_bits is not None:
-        data = _jpeg2000(
+        data = encode_jpeg2000(
             image.pixels, max(_MIN_JPX_BITS, source.jpx_bits * _JPX_GROWTH)
         )
         coding = Dictionary(Filter=Name.JPXDecode, BitsPerComponent=8)
@@ -82,7 +82,7 @@ def encode_image(
     return stream
 
 
-def _jpeg2000(pixels: np.ndarray, bits_per_pixel: float) -> bytes:
+def encode_jpeg2000(pixels: np.ndarray, bits_per_pixel: float) -> bytes:
     raw_bits = 8 * (pixels.shape[2] if pixels.ndim == 3 else 1)
     rate = max(1, round(bits_per_pixel / raw_bits * _JPX_RATE_UNIT))
 
@@ -118,15 +118,15 @@ def _encoded(suffix: str, pixels: np.ndarray, settings: list[int]) -> bytes:
     return data.tobytes()
 
 
-def _group4(pixels: np.ndarray) -> bytes:
+def encode_group4(ink: np.ndarray) -> bytes:
     # TIFF'in beyaz saydığı 0 biti kâğıt olsun diye ters çevrilir;
     # PDF'in varsayılanı da mürekkebi siyah gösterir.
     buffer = BytesIO()
-    Image.fromarray(pixels < 128).save(
+    Image.fromarray(ink).save(
         buffer,
         format="TIFF",
         compression="group4",
-        tiffinfo={_ROWS_PER_STRIP: pixels.shape[0]},
+        tiffinfo={_ROWS_PER_STRIP: ink.shape[0]},
     )
 
     with Image.open(buffer) as tiff:

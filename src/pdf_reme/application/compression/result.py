@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from pathlib import Path
 
+from pdf_reme.application.color_mode import ColorConversionSummary
 from pdf_reme.application.compression.estimate import (
     PdfCompressionEstimate,
 )
@@ -45,6 +46,9 @@ class CompressionOutcome:
     unsupported_image_count: int
 
     elapsed_seconds: float
+
+    # Renk dönüşümü istenmediyse None.
+    conversion: ColorConversionSummary | None = None
 
     @property
     def original_preserved(self) -> bool:

@@ -3,6 +3,8 @@
 from dataclasses import dataclass
 from enum import Enum
 
+from pdf_reme.application.color_mode import ColorMode
+
 MIN_LEVEL = 0
 MAX_LEVEL = 100
 MIN_TONE = -100
@@ -21,12 +23,6 @@ class EnhancementProfile(str, Enum):
     FADED = "faded"
     COLOR = "color"
     CUSTOM = "custom"
-
-
-class ColorMode(str, Enum):
-    ORIGINAL = "original"
-    GRAYSCALE = "grayscale"
-    BLACK_WHITE = "black_white"
 
 
 class ThresholdMode(str, Enum):

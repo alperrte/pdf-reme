@@ -5,6 +5,7 @@ from enum import Enum
 
 
 class CompressionStage(str, Enum):
+    CONVERTING_COLORS = "converting_colors"
     ANALYZING = "analyzing"
     COMPRESSING = "compressing"
     RASTERIZING = "rasterizing"

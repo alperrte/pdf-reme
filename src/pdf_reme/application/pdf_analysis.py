@@ -2,6 +2,8 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
+from pdf_reme.application.color_mode import ColorConversionSummary
+
 
 class UnsupportedImageReason(str, Enum):
     MASK = "mask"
@@ -90,6 +92,17 @@ class PdfAnalysisResult:
     other_bytes: int | None = None
     # Flate akışlarında örneklemeyle beklenen kayıpsız kazanç.
     flate_saving_bytes: int = 0
+    # Renk dönüşümü istendiyse incelenen, dönüştürülmüş kopyadır; kaynağın
+    # boyutu buradadır.
+    conversion: ColorConversionSummary | None = None
+
+    @property
+    def original_size_bytes(self) -> int:
+        """Kullanıcının seçtiği dosyanın boyutu."""
+        if self.conversion is None:
+            return self.file_size_bytes
+
+        return self.conversion.source_size_bytes
 
     @property
     def image_count(self) -> int:

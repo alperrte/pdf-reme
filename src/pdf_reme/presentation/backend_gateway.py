@@ -1422,13 +1422,14 @@ def analyze_for_compression(
     options: PdfCompressionOptions,
     cancellation: CancellationToken | None = None,
 ) -> CompressionForecast:
-    """Belgeyi tarar ve tahmin döner. Seçenek değişince `analysis` alanı
-    `forecast_compression`a verilir; PDF yeniden taranmaz."""
+    """Belgeyi tarar ve tahmin döner. Renk modu dışında bir seçenek
+    değişince `analysis` alanı `forecast_compression`a verilir; PDF
+    yeniden taranmaz."""
     try:
         pipeline = PdfCompressionPipeline()
 
         return pipeline.forecast(
-            pipeline.analyze(path, cancellation),
+            pipeline.analyze(path, cancellation, options.color_mode),
             options,
         )
 
