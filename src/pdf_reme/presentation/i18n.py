@@ -3,7 +3,6 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, Signal
 
-
 TRANSLATIONS_DIR = (
     Path(__file__).resolve().parents[1]
     / "resources"

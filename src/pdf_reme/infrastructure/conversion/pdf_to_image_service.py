@@ -1,9 +1,8 @@
 from pathlib import Path
 
-from PIL import Image
+from pypdf import PdfReader
 from PySide6.QtCore import QSize
 from PySide6.QtPdf import QPdfDocument
-from pypdf import PdfReader
 
 
 class PdfToImageService:

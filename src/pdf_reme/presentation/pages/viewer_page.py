@@ -1,5 +1,4 @@
 import qtawesome as qta
-
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtPdf import QPdfDocument
 from PySide6.QtPdfWidgets import QPdfView

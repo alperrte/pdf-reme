@@ -22,7 +22,6 @@ from pdf_reme.presentation import app_settings
 from pdf_reme.presentation.i18n import get_language_manager
 from pdf_reme.presentation.theme import get_theme_manager
 
-
 LOGO_PATH = (
     Path(__file__).resolve().parents[2]
     / "resources"

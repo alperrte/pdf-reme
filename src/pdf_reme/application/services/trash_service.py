@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 from pdf_reme.domain.repositories.document_repository import DocumentRepository
 from pdf_reme.infrastructure.database.models.document import Document
 from pdf_reme.infrastructure.filesystem.trash_file_manager import TrashFileManager
+from pdf_reme.shared.clock import local_now
 
 
 class TrashService:
@@ -39,7 +40,7 @@ class TrashService:
         document.trashed_from_path = previous_path
         document.stored_path = str(trash_path)
         document.status = "trashed"
-        document.deleted_at = datetime.now()
+        document.deleted_at = local_now()
 
         return self.repository.update(document)
 
@@ -96,9 +97,8 @@ class TrashService:
 
         documents.sort(
             key=lambda document: (
-                document.deleted_at
-                if document.deleted_at is not None
-                else datetime.min
+                document.deleted_at is not None,
+                document.deleted_at,
             ),
             reverse=True,
         )
@@ -120,7 +120,7 @@ class TrashService:
         self,
         now: datetime | None = None,
     ) -> int:
-        current_time = now or datetime.now()
+        current_time = now or local_now()
 
         cutoff = current_time - timedelta(
             days=self.TRASH_RETENTION_DAYS

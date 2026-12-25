@@ -5,7 +5,6 @@ from pathlib import Path
 
 from sqlalchemy import create_engine, inspect
 
-
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -19,6 +18,7 @@ def run_alembic(database_url: str, *args: str) -> None:
         env=env,
         capture_output=True,
         text=True,
+        check=False,
     )
 
     assert result.returncode == 0, (

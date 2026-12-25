@@ -3,17 +3,21 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
 from pypdf import PdfReader
 
+
 class OfficeToPdfService:
-    SUPPORTED_EXTENSIONS = {
-        ".doc",
-        ".docx",
-        ".ppt",
-        ".pptx",
-        ".xls",
-        ".xlsx",
-    }
+    SUPPORTED_EXTENSIONS = frozenset(
+        {
+            ".doc",
+            ".docx",
+            ".ppt",
+            ".pptx",
+            ".xls",
+            ".xlsx",
+        }
+    )
 
     def __init__(
         self,

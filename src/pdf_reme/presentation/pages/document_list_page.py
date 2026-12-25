@@ -1,7 +1,6 @@
 from datetime import datetime
 
 import qtawesome as qta
-
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QHBoxLayout,
@@ -45,7 +44,7 @@ class DocumentListPage(QWidget):
     empty_key = ""
     card_variant = "library"
     has_type_filter = False
-    bulk_actions: list[BulkAction] = []
+    bulk_actions: tuple[BulkAction, ...] = ()
 
     def __init__(
         self,

@@ -1,8 +1,11 @@
+from collections.abc import Callable
+from contextlib import suppress
 from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
 
 from pypdf import PdfReader
+from sqlalchemy.exc import SQLAlchemyError
 
 from pdf_reme.application.services.page_selection_parser import (
     PageSelectionParser,
@@ -88,64 +91,16 @@ class SplitPdfUseCase:
         part_count: int,
         base_name: str,
     ) -> list[Document]:
-        source_path = Path(input_path)
-
-        clean_base_name = self._validate_base_name(
-            base_name
-        )
-
-        self.paths.generated_dir.mkdir(
-            parents=True,
-            exist_ok=True,
-        )
-
-        unique_base_name = self._create_unique_base_name(
-            clean_base_name
-        )
-
-        output_paths: list[Path] = []
-        saved_documents: list[Document] = []
-
-        try:
-            output_paths = self.split_service.split_into_parts(
-                input_path=source_path,
+        return self._save_all(
+            base_name,
+            "split_parts",
+            lambda unique_name: self.split_service.split_into_parts(
+                input_path=Path(input_path),
                 part_count=part_count,
                 output_dir=self.paths.generated_dir,
-                base_name=unique_base_name,
-            )
-
-            for output_path in output_paths:
-                document = self._create_document(
-                    output_path=output_path,
-                    display_name=output_path.name,
-                    generation_type="split_parts",
-                )
-
-                saved = self.repository.add(
-                    document
-                )
-
-                saved_documents.append(
-                    saved
-                )
-
-            return saved_documents
-
-        except Exception:
-            for output_path in output_paths:
-                if output_path.exists():
-                    output_path.unlink()
-
-            for document in saved_documents:
-                if document.id is not None:
-                    try:
-                        self.repository.delete(
-                            document.id
-                        )
-                    except Exception:
-                        pass
-
-            raise
+                base_name=unique_name,
+            ),
+        )
 
     def split_by_groups(
         self,
@@ -153,64 +108,54 @@ class SplitPdfUseCase:
         page_groups: list[list[int]],
         base_name: str,
     ) -> list[Document]:
-        source_path = Path(input_path)
-
-        clean_base_name = self._validate_base_name(
-            base_name
+        return self._save_all(
+            base_name,
+            "split_groups",
+            lambda unique_name: self.split_service.split_by_groups(
+                input_path=Path(input_path),
+                page_groups=page_groups,
+                output_dir=self.paths.generated_dir,
+                base_name=unique_name,
+            ),
         )
 
-        self.paths.generated_dir.mkdir(
-            parents=True,
-            exist_ok=True,
-        )
-
-        unique_base_name = self._create_unique_base_name(
-            clean_base_name
-        )
-
-        output_paths: list[Path] = []
+    def _save_all(
+        self,
+        base_name: str,
+        generation_type: str,
+        split: Callable[[str], list[Path]],
+    ) -> list[Document]:
+        """`split` benzersiz adı alıp dosyaları üretir. Bir kayıt bile
+        eklenemezse dosyaların ve kayıtların hiçbiri kalmaz."""
+        clean_base_name = self._validate_base_name(base_name)
+        self.paths.generated_dir.mkdir(parents=True, exist_ok=True)
+        output_paths = split(self._create_unique_base_name(clean_base_name))
         saved_documents: list[Document] = []
 
         try:
-            output_paths = self.split_service.split_by_groups(
-                input_path=source_path,
-                page_groups=page_groups,
-                output_dir=self.paths.generated_dir,
-                base_name=unique_base_name,
-            )
-
             for output_path in output_paths:
-                document = self._create_document(
-                    output_path=output_path,
-                    display_name=output_path.name,
-                    generation_type="split_groups",
-                )
-
-                saved = self.repository.add(
-                    document
-                )
-
                 saved_documents.append(
-                    saved
+                    self.repository.add(
+                        self._create_document(
+                            output_path=output_path,
+                            display_name=output_path.name,
+                            generation_type=generation_type,
+                        )
+                    )
                 )
-
-            return saved_documents
-
         except Exception:
+            # Temizlik hatası asıl hatayı gizlemesin.
             for output_path in output_paths:
-                if output_path.exists():
+                with suppress(OSError):
                     output_path.unlink()
 
             for document in saved_documents:
-                if document.id is not None:
-                    try:
-                        self.repository.delete(
-                            document.id
-                        )
-                    except Exception:
-                        pass
+                with suppress(SQLAlchemyError):
+                    self.repository.delete(document.id)
 
             raise
+
+        return saved_documents
 
     def _create_document(
         self,

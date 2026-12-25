@@ -10,6 +10,7 @@ from pdf_reme.infrastructure.database.models.document import Document
 from pdf_reme.infrastructure.database.repositories.document_repository import (
     SQLAlchemyDocumentRepository,
 )
+from pdf_reme.shared.clock import local_now
 
 
 def create_test_environment():
@@ -248,7 +249,7 @@ def test_get_favorites_excludes_missing_file(tmp_path):
 def test_get_recent_documents_orders_by_last_opened_at(tmp_path):
     engine, session, repository, service = create_test_environment()
 
-    now = datetime.now()
+    now = local_now()
 
     repository.add(
         create_document(
@@ -299,7 +300,7 @@ def test_get_recent_documents_orders_by_last_opened_at(tmp_path):
 def test_get_recent_documents_excludes_missing_file(tmp_path):
     engine, session, repository, service = create_test_environment()
 
-    now = datetime.now()
+    now = local_now()
 
     repository.add(
         create_document(
@@ -333,7 +334,7 @@ def test_get_recent_documents_excludes_missing_file(tmp_path):
 def test_get_recent_documents_respects_limit(tmp_path):
     engine, session, repository, service = create_test_environment()
 
-    now = datetime.now()
+    now = local_now()
 
     for index in range(5):
         repository.add(
@@ -382,7 +383,7 @@ def test_toggle_favorite_changes_favorite_state(tmp_path):
 
 
 def test_toggle_favorite_raises_error_when_document_not_found():
-    engine, session, repository, service = create_test_environment()
+    engine, session, _repository, service = create_test_environment()
 
     try:
         service.toggle_favorite("missing-document-id")
@@ -420,7 +421,7 @@ def test_mark_as_opened_updates_last_opened_at(tmp_path):
 
 
 def test_mark_as_opened_raises_error_when_document_not_found():
-    engine, session, repository, service = create_test_environment()
+    engine, session, _repository, service = create_test_environment()
 
     try:
         service.mark_as_opened("missing-document-id")

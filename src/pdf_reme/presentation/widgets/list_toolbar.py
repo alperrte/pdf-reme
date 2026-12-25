@@ -1,7 +1,6 @@
 import time
 
 import qtawesome as qta
-
 from PySide6.QtCore import QPoint, Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
@@ -19,7 +18,6 @@ from PySide6.QtWidgets import (
 from pdf_reme.presentation.document_format import TYPE_ICON_MAP
 from pdf_reme.presentation.i18n import get_language_manager
 from pdf_reme.presentation.theme import get_theme_manager
-
 
 # document_type -> (çeviri anahtarı, qtawesome ikonu, tema aksan rengi)
 # İkon/renk eşlemesi DocumentCard ile ortak (document_format.TYPE_ICON_MAP).

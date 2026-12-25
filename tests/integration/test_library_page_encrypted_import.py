@@ -164,6 +164,7 @@ def _run(scenario: str, tmp_path: Path) -> None:
         text=True,
         encoding="utf-8",
         timeout=60,
+        check=False,
     )
 
     assert result.returncode == 0, result.stdout + result.stderr

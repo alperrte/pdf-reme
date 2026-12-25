@@ -1,8 +1,12 @@
 from datetime import datetime
 from uuid import uuid4
+
 from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
+
 from pdf_reme.infrastructure.database.base import Base
+from pdf_reme.shared.clock import local_now
+
 
 class Document(Base):
     __tablename__ = "documents"
@@ -56,7 +60,7 @@ class Document(Base):
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime,
-        default=datetime.now,
+        default=local_now,
         nullable=False,
     )
     imported_at: Mapped[datetime | None] = mapped_column(
@@ -81,8 +85,7 @@ class Document(Base):
         ForeignKey("documents.id"),
         nullable=True,
     )
-    
     trashed_from_path: Mapped[str | None] = mapped_column(
-    String,
-    nullable=True,
-)
+        String,
+        nullable=True,
+    )

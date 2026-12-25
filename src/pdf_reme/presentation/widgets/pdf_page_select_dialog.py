@@ -1,6 +1,5 @@
 import qtawesome as qta
 import shiboken6
-
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor
 from PySide6.QtPdf import QPdfDocument

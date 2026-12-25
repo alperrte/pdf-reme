@@ -1,7 +1,6 @@
 from dataclasses import dataclass
 
 import qtawesome as qta
-
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QFrame,
@@ -32,7 +31,7 @@ class SelectionBar(QFrame):
 
     def __init__(
         self,
-        actions: list[BulkAction],
+        actions: tuple[BulkAction, ...],
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)

@@ -1,9 +1,10 @@
+import sys
 from logging.config import fileConfig
 from pathlib import Path
-import sys
+
+from sqlalchemy import engine_from_config, pool
 
 from alembic import context
-from sqlalchemy import engine_from_config, pool
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SRC_DIR = PROJECT_ROOT / "src"
@@ -14,7 +15,6 @@ if str(SRC_DIR) not in sys.path:
 from pdf_reme.infrastructure.database.base import Base
 from pdf_reme.infrastructure.database.connection import DATABASE_URL
 from pdf_reme.infrastructure.database.models.document import Document  # noqa: F401
-
 
 config = context.config
 config.set_main_option("sqlalchemy.url", DATABASE_URL)

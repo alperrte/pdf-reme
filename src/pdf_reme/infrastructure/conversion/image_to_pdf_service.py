@@ -4,11 +4,13 @@ from PIL import Image, ImageOps
 
 
 class ImageToPdfService:
-    SUPPORTED_EXTENSIONS = {
-        ".jpg",
-        ".jpeg",
-        ".png",
-    }
+    SUPPORTED_EXTENSIONS = frozenset(
+        {
+            ".jpg",
+            ".jpeg",
+            ".png",
+        }
+    )
 
     def create(
         self,
@@ -121,13 +123,7 @@ class ImageToPdfService:
         }:
             return True
 
-        if (
-            image.mode == "P"
-            and "transparency" in image.info
-        ):
-            return True
-
-        return False
+        return image.mode == "P" and "transparency" in image.info
 
     def _validate_source(
         self,

@@ -3,7 +3,6 @@ from pathlib import Path
 
 import qtawesome as qta
 from pypdf import PdfReader
-
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QFileDialog,
@@ -16,6 +15,7 @@ from pdf_reme.infrastructure.database.models.document import Document
 from pdf_reme.infrastructure.filesystem.file_validation import (
     SUPPORTED_EXTENSIONS,
 )
+from pdf_reme.infrastructure.pdf.pypdf_errors import PDF_READ_ERRORS
 from pdf_reme.presentation import backend_gateway
 from pdf_reme.presentation.document_format import (
     format_file_size,
@@ -39,7 +39,7 @@ def _is_encrypted_pdf(path: str) -> bool:
     try:
         return PdfReader(path).is_encrypted
 
-    except Exception:
+    except PDF_READ_ERRORS:
         # Gerçekten bozuksa asıl hata normal içe aktarma akışında (validate_file)
         # yakalanıp gösterilecek; burada yalnızca "şifreli mi" sorusuna bakılır.
         return False
@@ -68,10 +68,10 @@ class LibraryPage(DocumentListPage):
     description_key = "placeholder.library.description"
     empty_key = "library.empty"
     has_type_filter = True
-    bulk_actions = [
+    bulk_actions = (
         BulkAction("favorite", "bulk.favorite", "fa5s.star"),
         BulkAction("trash", "bulk.trash", "fa5s.trash-alt", danger=True),
-    ]
+    )
 
     def __init__(
         self,

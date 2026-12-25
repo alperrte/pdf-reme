@@ -2,12 +2,12 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
+import pdf_reme.infrastructure.database.session as session_module
 from pdf_reme.infrastructure.database.base import Base
 from pdf_reme.infrastructure.database.models.document import Document
 from pdf_reme.infrastructure.database.repositories.document_repository import (
     SQLAlchemyDocumentRepository,
 )
-import pdf_reme.infrastructure.database.session as session_module
 
 
 class TrackingSession(Session):
@@ -87,14 +87,13 @@ def test_session_scope_rolls_back_failed_transaction(test_session_factory):
         "d" * 64,
     )
 
-    with pytest.raises(RuntimeError):
-        with session_module.session_scope() as session:
-            repository = SQLAlchemyDocumentRepository(session)
-            repository.add(document)
+    with pytest.raises(RuntimeError), session_module.session_scope() as session:
+        repository = SQLAlchemyDocumentRepository(session)
+        repository.add(document)
 
-            document_id = document.id
+        document_id = document.id
 
-            raise RuntimeError("Test rollback")
+        raise RuntimeError("Test rollback")
 
     verification_session = test_session_factory()
 

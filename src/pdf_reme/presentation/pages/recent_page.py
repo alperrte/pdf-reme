@@ -12,10 +12,10 @@ class RecentPage(DocumentListPage):
     title_key = "sidebar.nav.recent"
     description_key = "placeholder.recent.description"
     empty_key = "recent.empty"
-    bulk_actions = [
+    bulk_actions = (
         BulkAction("favorite", "bulk.favorite", "fa5s.star"),
         BulkAction("trash", "bulk.trash", "fa5s.trash-alt", danger=True),
-    ]
+    )
 
     def _fetch_documents(self) -> list[Document]:
         # last_opened_at'e göre azalan (en yeni önce) sırada döner.

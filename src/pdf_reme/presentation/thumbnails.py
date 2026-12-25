@@ -4,7 +4,6 @@ from pathlib import Path
 from PySide6.QtCore import QRectF, QSize, Qt
 from PySide6.QtGui import QImageReader, QPainter, QPainterPath, QPixmap
 
-
 _CACHE_LIMIT = 200
 
 # (yol, değişim zamanı, piksel boyutu) -> QPixmap

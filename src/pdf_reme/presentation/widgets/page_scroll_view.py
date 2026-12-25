@@ -1,7 +1,6 @@
 from bisect import bisect_right
 
 import shiboken6
-
 from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QPixmap
 from PySide6.QtPdf import QPdfDocument

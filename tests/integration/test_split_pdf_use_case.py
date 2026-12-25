@@ -147,9 +147,9 @@ def test_extract_selected_pages_adds_pdf_extension(
     (
         engine,
         session,
-        repository,
+        _repository,
         use_case,
-        paths,
+        _paths,
     ) = create_test_environment(tmp_path)
 
     source = create_pdf(
@@ -176,9 +176,9 @@ def test_extract_selected_pages_does_not_overwrite_existing_output(
     (
         engine,
         session,
-        repository,
+        _repository,
         use_case,
-        paths,
+        _paths,
     ) = create_test_environment(tmp_path)
 
     source = create_pdf(
@@ -306,9 +306,9 @@ def test_split_by_groups_creates_generated_documents(
     (
         engine,
         session,
-        repository,
+        _repository,
         use_case,
-        paths,
+        _paths,
     ) = create_test_environment(tmp_path)
 
     source = create_pdf(
@@ -371,9 +371,9 @@ def test_split_into_parts_uses_unique_base_name_when_outputs_exist(
     (
         engine,
         session,
-        repository,
+        _repository,
         use_case,
-        paths,
+        _paths,
     ) = create_test_environment(tmp_path)
 
     source = create_pdf(
@@ -438,9 +438,9 @@ def test_split_rejects_base_name_with_path_components(
     (
         engine,
         session,
-        repository,
+        _repository,
         use_case,
-        paths,
+        _paths,
     ) = create_test_environment(tmp_path)
 
     source = create_pdf(

@@ -1,5 +1,4 @@
 import qtawesome as qta
-
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
@@ -18,7 +17,6 @@ from pdf_reme.presentation.i18n import get_language_manager
 from pdf_reme.presentation.theme import get_theme_manager
 from pdf_reme.presentation.thumbnails import image_thumbnail
 from pdf_reme.presentation.widgets.selection_check import SelectionCheck
-
 
 CARD_SHADOW_BLUR_REST = 20
 CARD_SHADOW_BLUR_HOVER = 34

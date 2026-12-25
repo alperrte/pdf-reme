@@ -138,7 +138,7 @@ def test_office_conversion_creates_generated_document(
         engine,
         session,
         repository,
-        paths,
+        _paths,
         use_case,
     ) = create_environment(
         tmp_path
@@ -194,8 +194,8 @@ def test_pdf_extension_is_added(
     (
         engine,
         session,
-        repository,
-        paths,
+        _repository,
+        _paths,
         use_case,
     ) = create_environment(
         tmp_path
@@ -225,8 +225,8 @@ def test_same_name_does_not_overwrite(
     (
         engine,
         session,
-        repository,
-        paths,
+        _repository,
+        _paths,
         use_case,
     ) = create_environment(
         tmp_path
@@ -279,8 +279,8 @@ def test_path_components_are_rejected(
     (
         engine,
         session,
-        repository,
-        paths,
+        _repository,
+        _paths,
         use_case,
     ) = create_environment(
         tmp_path

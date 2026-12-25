@@ -1,6 +1,8 @@
+from zipfile import ZipFile
+
 from PIL import Image
 from pypdf import PdfWriter
-from zipfile import ZipFile
+
 from pdf_reme.infrastructure.filesystem.file_validation import (
     detect_document_type,
     validate_file,

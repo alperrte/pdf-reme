@@ -4,8 +4,8 @@ from PySide6.QtCore import (
     QEasingCurve,
     QPointF,
     QRectF,
-    QVariantAnimation,
     Qt,
+    QVariantAnimation,
     Signal,
 )
 from PySide6.QtGui import (
@@ -21,7 +21,6 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QWidget
 
 from pdf_reme.presentation.widgets.sidebar import FLAGS_DIR
-
 
 _DURATION_MS = 2400
 

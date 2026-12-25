@@ -17,20 +17,26 @@ from pdf_reme.shared.paths.app_paths import AppPaths
 
 
 class ConvertOfficeToPdfUseCase:
-    WORD_EXTENSIONS = {
-        ".doc",
-        ".docx",
-    }
+    WORD_EXTENSIONS = frozenset(
+        {
+            ".doc",
+            ".docx",
+        }
+    )
 
-    POWERPOINT_EXTENSIONS = {
-        ".ppt",
-        ".pptx",
-    }
+    POWERPOINT_EXTENSIONS = frozenset(
+        {
+            ".ppt",
+            ".pptx",
+        }
+    )
 
-    EXCEL_EXTENSIONS = {
-        ".xls",
-        ".xlsx",
-    }
+    EXCEL_EXTENSIONS = frozenset(
+        {
+            ".xls",
+            ".xlsx",
+        }
+    )
 
     def __init__(
         self,

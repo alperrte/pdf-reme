@@ -136,9 +136,9 @@ def test_merge_preserves_requested_pdf_order(tmp_path):
     (
         engine,
         session,
-        repository,
+        _repository,
         use_case,
-        paths,
+        _paths,
     ) = create_test_environment(tmp_path)
 
     first = create_pdf(
@@ -188,9 +188,9 @@ def test_merge_adds_pdf_extension_when_missing(tmp_path):
     (
         engine,
         session,
-        repository,
+        _repository,
         use_case,
-        paths,
+        _paths,
     ) = create_test_environment(tmp_path)
 
     first = create_pdf(
@@ -222,9 +222,9 @@ def test_merge_does_not_overwrite_existing_generated_file(
     (
         engine,
         session,
-        repository,
+        _repository,
         use_case,
-        paths,
+        _paths,
     ) = create_test_environment(tmp_path)
 
     first = create_pdf(
@@ -276,7 +276,7 @@ def test_merge_rejects_empty_display_name(tmp_path):
     (
         engine,
         session,
-        repository,
+        _repository,
         use_case,
         paths,
     ) = create_test_environment(tmp_path)
@@ -362,9 +362,9 @@ def test_merge_rejects_display_name_with_path_components(tmp_path):
     (
         engine,
         session,
-        repository,
+        _repository,
         use_case,
-        paths,
+        _paths,
     ) = create_test_environment(tmp_path)
 
     first = create_pdf(

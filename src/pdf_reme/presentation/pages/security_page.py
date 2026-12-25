@@ -2,7 +2,6 @@ from pathlib import Path
 
 import qtawesome as qta
 from pypdf import PdfReader
-
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
@@ -17,6 +16,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from pdf_reme.infrastructure.pdf.pypdf_errors import PDF_READ_ERRORS
 from pdf_reme.presentation import backend_gateway
 from pdf_reme.presentation.pages.pdf_tool_page import PdfToolPage
 from pdf_reme.presentation.widgets.app_dialog import AppDialog
@@ -468,7 +468,7 @@ class SecurityPage(PdfToolPage):
         try:
             PdfReader(document.stored_path)
 
-        except Exception:
+        except PDF_READ_ERRORS:
             # Şifreli çıktı doğrulanamadı; hiçbir temizlik adımı çalıştırılmaz.
             return
 

@@ -166,7 +166,7 @@ def test_swap_pages_creates_generated_document(tmp_path):
         session,
         repository,
         use_case,
-        paths,
+        _paths,
     ) = create_test_environment(tmp_path)
 
     source = create_pdf(
@@ -215,7 +215,7 @@ def test_delete_pages_creates_generated_document(tmp_path):
         session,
         repository,
         use_case,
-        paths,
+        _paths,
     ) = create_test_environment(tmp_path)
 
     source = create_pdf(
@@ -266,9 +266,9 @@ def test_edit_does_not_overwrite_existing_generated_file(
     (
         engine,
         session,
-        repository,
+        _repository,
         use_case,
-        paths,
+        _paths,
     ) = create_test_environment(tmp_path)
 
     source = create_pdf(
@@ -328,9 +328,9 @@ def test_edit_adds_pdf_extension_when_missing(tmp_path):
     (
         engine,
         session,
-        repository,
+        _repository,
         use_case,
-        paths,
+        _paths,
     ) = create_test_environment(tmp_path)
 
     source = create_pdf(
@@ -361,7 +361,7 @@ def test_edit_rejects_empty_display_name(tmp_path):
     (
         engine,
         session,
-        repository,
+        _repository,
         use_case,
         paths,
     ) = create_test_environment(tmp_path)
@@ -407,9 +407,9 @@ def test_edit_rejects_display_name_with_path_components(
     (
         engine,
         session,
-        repository,
+        _repository,
         use_case,
-        paths,
+        _paths,
     ) = create_test_environment(tmp_path)
 
     source = create_pdf(
@@ -492,7 +492,7 @@ def test_edit_removes_output_when_database_save_fails(
     engine.dispose()
 
 def test_rotate_pages_creates_generated_document(tmp_path):
-    engine, session, repository, use_case, paths = (
+    engine, session, _repository, use_case, _paths = (
         create_test_environment(tmp_path)
     )
 
@@ -519,7 +519,7 @@ def test_rotate_pages_creates_generated_document(tmp_path):
 
 
 def test_duplicate_pages_creates_generated_document(tmp_path):
-    engine, session, repository, use_case, paths = (
+    engine, session, _repository, use_case, _paths = (
         create_test_environment(tmp_path)
     )
 
@@ -542,7 +542,7 @@ def test_duplicate_pages_creates_generated_document(tmp_path):
 
 
 def test_insert_pages_creates_generated_document(tmp_path):
-    engine, session, repository, use_case, paths = (
+    engine, session, _repository, use_case, _paths = (
         create_test_environment(tmp_path)
     )
 
@@ -580,7 +580,7 @@ def test_insert_pages_creates_generated_document(tmp_path):
 
 
 def test_insert_blank_page_creates_generated_document(tmp_path):
-    engine, session, repository, use_case, paths = (
+    engine, session, _repository, use_case, _paths = (
         create_test_environment(tmp_path)
     )
 

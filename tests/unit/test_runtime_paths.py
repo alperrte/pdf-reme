@@ -90,6 +90,7 @@ def _run_gateway_probe(tmp_path: Path, frozen_root: Path) -> list[str]:
         capture_output=True,
         text=True,
         timeout=120,
+        check=False,
     )
 
     assert result.returncode == 0, result.stderr

@@ -1,10 +1,10 @@
-from datetime import datetime
 from pathlib import Path
 
 from pdf_reme.domain.repositories.document_repository import (
     DocumentRepository,
 )
 from pdf_reme.infrastructure.database.models.document import Document
+from pdf_reme.shared.clock import local_now
 
 
 def _stored_file_exists(document: Document) -> bool:
@@ -85,11 +85,11 @@ class LibraryService:
 
 
     def mark_as_opened(self, document_id: str) -> Document:
-                document = self.repository.get_by_id(document_id)
+        document = self.repository.get_by_id(document_id)
 
-                if document is None:
-                    raise ValueError("Belge bulunamadı.")
+        if document is None:
+            raise ValueError("Belge bulunamadı.")
 
-                document.last_opened_at = datetime.now()
+        document.last_opened_at = local_now()
 
-                return self.repository.update(document)
+        return self.repository.update(document)

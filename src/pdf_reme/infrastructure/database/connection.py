@@ -5,7 +5,6 @@ from sqlalchemy.orm import sessionmaker
 
 from pdf_reme.shared.paths.app_paths import AppPaths
 
-
 paths = AppPaths()
 paths.ensure_directories()
 

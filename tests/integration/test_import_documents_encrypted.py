@@ -96,6 +96,7 @@ def test_import_documents_handles_encrypted_pdfs(tmp_path):
         text=True,
         encoding="utf-8",
         timeout=60,
+        check=False,
     )
 
     assert result.returncode == 0, result.stdout + result.stderr

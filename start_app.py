@@ -2,7 +2,6 @@ import ctypes
 import sys
 from pathlib import Path
 
-
 PROJECT_ROOT = Path(__file__).resolve().parent
 SRC_DIR = PROJECT_ROOT / "src"
 
@@ -23,7 +22,6 @@ if sys.platform == "win32":
 
 
 from pdf_reme.__main__ import main
-
 
 if __name__ == "__main__":
     raise SystemExit(

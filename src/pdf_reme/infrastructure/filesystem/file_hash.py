@@ -1,7 +1,6 @@
 import hashlib
 from pathlib import Path
 
-
 DEFAULT_CHUNK_SIZE = 1024 * 1024  # 1 MB
 
 

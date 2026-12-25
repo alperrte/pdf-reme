@@ -1,5 +1,4 @@
 from pypdf import PdfReader
-
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
@@ -14,6 +13,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from pdf_reme.infrastructure.pdf.pypdf_errors import PDF_READ_ERRORS
 from pdf_reme.presentation.i18n import get_language_manager
 
 _SHADOW_MARGIN = 26
@@ -171,7 +171,7 @@ class EncryptedPdfPasswordDialog(QDialog):
 
             len(reader.pages)
 
-        except Exception:
+        except PDF_READ_ERRORS:
             return False
 
         return True

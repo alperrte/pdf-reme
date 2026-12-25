@@ -155,7 +155,7 @@ def test_move_to_trash_rejects_document_already_in_trash(tmp_path):
 
 
 def test_move_to_trash_raises_when_document_not_found(tmp_path):
-    engine, session, repository, service = create_test_environment(
+    engine, session, _repository, service = create_test_environment(
         tmp_path
     )
 
@@ -330,7 +330,7 @@ def test_permanently_delete_rejects_active_document(tmp_path):
 
 
 def test_permanently_delete_raises_when_document_not_found(tmp_path):
-    engine, session, repository, service = create_test_environment(
+    engine, session, _repository, service = create_test_environment(
         tmp_path
     )
 
@@ -396,8 +396,8 @@ def test_get_trashed_documents_returns_only_trashed_documents(tmp_path):
     first_trashed = service.move_to_trash(first.id)
     second_trashed = service.move_to_trash(second.id)
 
-    first_trashed.deleted_at = datetime(2026, 9, 10, 12, 0, 0)
-    second_trashed.deleted_at = datetime(2026, 9, 11, 12, 0, 0)
+    first_trashed.deleted_at = datetime.fromisoformat("2026-09-10T12:00:00")
+    second_trashed.deleted_at = datetime.fromisoformat("2026-09-11T12:00:00")
 
     repository.update(first_trashed)
     repository.update(second_trashed)
@@ -484,7 +484,7 @@ def test_clear_trash_removes_all_trashed_documents(tmp_path):
 
 
 def test_clear_trash_returns_zero_when_empty(tmp_path):
-    engine, session, repository, service = create_test_environment(
+    engine, session, _repository, service = create_test_environment(
         tmp_path
     )
 
@@ -503,7 +503,7 @@ def test_cleanup_expired_removes_old_and_keeps_recent_documents(
         tmp_path
     )
 
-    now = datetime(2026, 9, 12, 12, 0, 0)
+    now = datetime.fromisoformat("2026-09-12T12:00:00")
 
     old_document = create_document(
         tmp_path / "library" / "old.pdf"
@@ -552,7 +552,7 @@ def test_cleanup_expired_removes_document_at_exact_30_day_boundary(
         tmp_path
     )
 
-    now = datetime(2026, 9, 12, 12, 0, 0)
+    now = datetime.fromisoformat("2026-09-12T12:00:00")
 
     document = create_document(
         tmp_path / "library" / "boundary.pdf"
@@ -589,7 +589,7 @@ def test_cleanup_expired_ignores_document_without_deleted_at(
         tmp_path
     )
 
-    now = datetime(2026, 9, 12, 12, 0, 0)
+    now = datetime.fromisoformat("2026-09-12T12:00:00")
 
     document = create_document(
         tmp_path / "library" / "missing-date.pdf"
@@ -626,7 +626,7 @@ def test_cleanup_expired_removes_db_record_if_file_was_manually_deleted(
         tmp_path
     )
 
-    now = datetime(2026, 9, 12, 12, 0, 0)
+    now = datetime.fromisoformat("2026-09-12T12:00:00")
 
     document = create_document(
         tmp_path / "library" / "manual.pdf"

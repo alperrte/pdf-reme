@@ -5,7 +5,6 @@ from uuid import uuid4
 
 import qtawesome as qta
 import shiboken6
-
 from PySide6.QtCore import QCoreApplication, QEvent, Qt, QTimer, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtPdf import QPdfDocument

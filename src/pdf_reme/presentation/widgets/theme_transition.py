@@ -4,8 +4,8 @@ import random
 from PySide6.QtCore import (
     QEasingCurve,
     QPointF,
-    QVariantAnimation,
     Qt,
+    QVariantAnimation,
     Signal,
 )
 from PySide6.QtGui import (
@@ -18,7 +18,6 @@ from PySide6.QtGui import (
     QRadialGradient,
 )
 from PySide6.QtWidgets import QWidget
-
 
 _DURATION_MS = 2600
 

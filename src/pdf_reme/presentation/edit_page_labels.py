@@ -4,7 +4,7 @@
 (`tr`) bağımlı olduğu için ayrı tutulur.
 """
 
-from typing import Callable
+from collections.abc import Callable
 
 from pdf_reme.presentation.edit_page_map import PageIdentity
 

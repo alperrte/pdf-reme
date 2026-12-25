@@ -1,9 +1,11 @@
 from dataclasses import dataclass
 from pathlib import Path
 from zipfile import BadZipFile, ZipFile
+
 from PIL import Image
 from pypdf import PdfReader
 
+from pdf_reme.infrastructure.pdf.pypdf_errors import PDF_READ_ERRORS
 
 SUPPORTED_EXTENSIONS = {
     ".pdf": "pdf",
@@ -17,6 +19,15 @@ SUPPORTED_EXTENSIONS = {
     ".jpeg": "image",
     ".png": "image",
 }
+
+# Paketin bu türden sayılması için bulunması gereken bölüm.
+_OOXML_MAIN_PARTS = {
+    "word": "word/document.xml",
+    "powerpoint": "ppt/presentation.xml",
+    "excel": "xl/workbook.xml",
+}
+# Pillow bozuk veride OSError ve ValueError dışında bunları da verir.
+_IMAGE_READ_ERRORS = (SyntaxError, Image.DecompressionBombError)
 
 
 @dataclass(frozen=True)
@@ -87,9 +98,9 @@ def validate_file(
             with Image.open(path) as image:
                 image.verify()
         elif extension in {".docx", ".pptx", ".xlsx"}:
-            _validate_ooxml_file(path, document_type)        
+            _validate_ooxml_file(path, document_type)
 
-    except Exception:
+    except (*PDF_READ_ERRORS, *_IMAGE_READ_ERRORS):
         return FileValidationResult(
             is_valid=False,
             document_type=document_type,
@@ -103,25 +114,15 @@ def validate_file(
         extension=extension,
     )
 
+
 def _validate_ooxml_file(path: Path, document_type: str) -> None:
     try:
         with ZipFile(path, "r") as archive:
             names = set(archive.namelist())
 
-            if "[Content_Types].xml" not in names:
-                raise ValueError("Geçersiz Office paketi.")
-
-            if document_type == "word":
-                if "word/document.xml" not in names:
-                    raise ValueError("Geçersiz DOCX dosyası.")
-
-            elif document_type == "powerpoint":
-                if "ppt/presentation.xml" not in names:
-                    raise ValueError("Geçersiz PPTX dosyası.")
-
-            elif document_type == "excel":
-                if "xl/workbook.xml" not in names:
-                    raise ValueError("Geçersiz XLSX dosyası.")
-
     except BadZipFile as exc:
         raise ValueError("Geçersiz Office paketi.") from exc
+
+    for part in ("[Content_Types].xml", _OOXML_MAIN_PARTS[document_type]):
+        if part not in names:
+            raise ValueError(f"Office paketinde {part} yok.")

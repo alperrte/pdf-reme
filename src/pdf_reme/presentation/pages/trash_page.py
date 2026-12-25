@@ -1,7 +1,6 @@
 from datetime import datetime
 
 import qtawesome as qta
-
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QHBoxLayout,
@@ -21,7 +20,7 @@ class TrashPage(DocumentListPage):
     description_key = "placeholder.trash.description"
     empty_key = "trash.empty"
     card_variant = "trash"
-    bulk_actions = [
+    bulk_actions = (
         BulkAction("restore", "bulk.restore", "fa5s.undo"),
         BulkAction(
             "delete_forever",
@@ -29,7 +28,7 @@ class TrashPage(DocumentListPage):
             "fa5s.trash",
             danger=True,
         ),
-    ]
+    )
 
     def _fetch_documents(self) -> list[Document]:
         # deleted_at'e göre azalan (en yeni önce) sırada döner.
