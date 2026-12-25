@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from pathlib import Path
 
 from pypdf import PdfReader
@@ -5,6 +6,10 @@ from PySide6.QtCore import QSize
 from PySide6.QtPdf import QPdfDocument
 
 from pdf_reme.infrastructure.pdf.page_drawing import draw_page
+from pdf_reme.infrastructure.pdf.staged_output import (
+    all_or_nothing,
+    staged_output,
+)
 
 
 class PdfToImageService:
@@ -16,7 +21,9 @@ class PdfToImageService:
         page_numbers: list[int] | None = None,
         dpi: int = 150,
         quality: int = 90,
+        on_page: Callable[[int], None] | None = None,
     ) -> list[Path]:
+        """`on_page`, her sayfadan sonra yazılan sayfa sayısıyla çağrılır."""
         source_path = Path(input_path)
         target_dir = Path(output_dir)
 
@@ -53,11 +60,6 @@ class PdfToImageService:
             total_pages=total_pages,
         )
 
-        target_dir.mkdir(
-            parents=True,
-            exist_ok=True,
-        )
-
         document = QPdfDocument()
 
         error = document.load(
@@ -70,76 +72,48 @@ class PdfToImageService:
                 f"PDF görüntülenemedi: {source_path.name}"
             )
 
-        output_paths: list[Path] = []
+        scale = dpi / 72.0
 
         try:
-            for page_number in selected_pages:
-                page_index = page_number - 1
-
-                point_size = document.pagePointSize(
-                    page_index
-                )
-
-                scale = dpi / 72.0
-
-                image_size = QSize(
-                    max(
-                        1,
-                        round(
-                            point_size.width()
-                            * scale
+            with all_or_nothing() as output_paths:
+                for page_number in selected_pages:
+                    page_index = page_number - 1
+                    point_size = document.pagePointSize(page_index)
+                    image = draw_page(
+                        document,
+                        page_index,
+                        QSize(
+                            max(1, round(point_size.width() * scale)),
+                            max(1, round(point_size.height() * scale)),
                         ),
-                    ),
-                    max(
-                        1,
-                        round(
-                            point_size.height()
-                            * scale
-                        ),
-                    ),
-                )
-
-                image = draw_page(
-                    document,
-                    page_index,
-                    image_size,
-                )
-
-                if image.isNull():
-                    raise RuntimeError(
-                        "PDF sayfası görüntüye "
-                        f"dönüştürülemedi: {page_number}"
                     )
 
-                output_path = (
-                    target_dir
-                    / (
-                        f"{clean_base_name}"
-                        f"_page_{page_number}.jpg"
+                    if image.isNull():
+                        raise RuntimeError(
+                            "PDF sayfası görüntüye "
+                            f"dönüştürülemedi: {page_number}"
+                        )
+
+                    output_path = (
+                        target_dir
+                        / f"{clean_base_name}_page_{page_number}.jpg"
                     )
-                )
 
-                self._save_image(
-                    image=image,
-                    output_path=output_path,
-                    quality=quality,
-                )
+                    with staged_output(output_path) as candidate:
+                        self._save_image(
+                            image=image,
+                            output_path=candidate,
+                            quality=quality,
+                        )
 
-                output_paths.append(
-                    output_path
-                )
+                    output_paths.append(output_path)
 
-        except Exception:
-            for output_path in output_paths:
-                if output_path.exists():
-                    output_path.unlink()
+                    if on_page is not None:
+                        on_page(len(output_paths))
 
-            raise
-
+                return output_paths
         finally:
             document.close()
-
-        return output_paths
 
     def _resolve_pages(
         self,

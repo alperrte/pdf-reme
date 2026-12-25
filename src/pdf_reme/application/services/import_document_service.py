@@ -6,12 +6,12 @@ from pdf_reme.application.services.duplicate_detection_service import (
 from pdf_reme.application.services.file_inspection_service import (
     FileInspectionService,
 )
+from pdf_reme.application.services.generated_documents import (
+    adding_documents,
+)
 from pdf_reme.application.use_cases.import_document import (
     ImportDocumentResult,
     ImportDocumentUseCase,
-)
-from pdf_reme.infrastructure.database.repositories.document_repository import (
-    SQLAlchemyDocumentRepository,
 )
 from pdf_reme.infrastructure.database.session import session_scope
 from pdf_reme.shared.paths.app_paths import AppPaths
@@ -27,9 +27,7 @@ class ImportDocumentService:
         *,
         password: str | None = None,
     ) -> ImportDocumentResult:
-        with session_scope() as session:
-            repository = SQLAlchemyDocumentRepository(session)
-
+        with adding_documents(session_scope()) as repository:
             duplicate_service = DuplicateDetectionService(
                 repository
             )

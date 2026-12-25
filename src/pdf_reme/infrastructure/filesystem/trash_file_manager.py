@@ -1,11 +1,14 @@
 import contextlib
+import logging
 import os
 import shutil
 import time
 from pathlib import Path
-from uuid import uuid4
 
+from pdf_reme.infrastructure.filesystem.file_names import unique_path
 from pdf_reme.shared.paths.app_paths import AppPaths
+
+logger = logging.getLogger(__name__)
 
 _MOVE_RETRIES = 3
 _MOVE_RETRY_DELAY_S = 0.15
@@ -25,6 +28,8 @@ class TrashIOError(OSError):
 class TrashFileManager:
     def __init__(self, paths: AppPaths) -> None:
         self.paths = paths
+        # Bu nesnenin yaptığı (eski yol, yeni yol) taşımaları
+        self._moves: list[tuple[Path, Path]] = []
 
     def move_to_trash(self, file_path: str | Path) -> Path:
         source_path = Path(file_path)
@@ -44,16 +49,9 @@ class TrashFileManager:
             exist_ok=True,
         )
 
-        target_path = self.paths.trash_dir / source_path.name
-
-        if target_path.exists():
-            target_path = self._create_unique_trash_target(
-                source_path.name
-            )
-
-        _safe_move(source_path, target_path)
-
-        return target_path
+        return self._move(
+            source_path, unique_path(self.paths.trash_dir, source_path.name)
+        )
 
     def restore_from_trash(
         self,
@@ -78,14 +76,32 @@ class TrashFileManager:
             exist_ok=True,
         )
 
-        if target_path.exists():
-            target_path = self._create_unique_restore_target(
-                target_path
-            )
+        return self._move(
+            source_path, unique_path(target_path.parent, target_path.name)
+        )
 
-        _safe_move(source_path, target_path)
+    def undo_moves(self) -> None:
+        """Kaydı tamamlanamayan taşımaları geri alır."""
+        while self._moves:
+            source, target = self._moves.pop()
 
-        return target_path
+            # Eski yere bu arada yeni dosya geldiyse ezilmez.
+            if source.exists():
+                continue
+
+            try:
+                _safe_move(target, source)
+            except OSError as error:
+                # Asıl hatayı gölgelememek için yalnızca loglanır.
+                logger.warning(
+                    "Taşıma geri alınamadı (%s)", type(error).__name__
+                )
+
+    def _move(self, source: Path, target: Path) -> Path:
+        _safe_move(source, target)
+        self._moves.append((source, target))
+
+        return target
 
     def permanently_delete(
         self,
@@ -113,32 +129,6 @@ class TrashFileManager:
         file_path.unlink()
 
         return True
-
-    def _create_unique_trash_target(
-        self,
-        file_name: str,
-    ) -> Path:
-        file_path = Path(file_name)
-
-        unique_name = (
-            f"{file_path.stem}_"
-            f"{uuid4().hex[:8]}"
-            f"{file_path.suffix}"
-        )
-
-        return self.paths.trash_dir / unique_name
-
-    def _create_unique_restore_target(
-        self,
-        target_path: Path,
-    ) -> Path:
-        unique_name = (
-            f"{target_path.stem}_"
-            f"{uuid4().hex[:8]}"
-            f"{target_path.suffix}"
-        )
-
-        return target_path.parent / unique_name
 
 
 def _safe_move(source: Path, target: Path) -> None:

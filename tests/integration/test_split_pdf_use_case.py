@@ -450,7 +450,7 @@ def test_split_rejects_base_name_with_path_components(
 
     with pytest.raises(
         ValueError,
-        match="Çıktı adı klasör yolu içeremez",
+        match="Dosya adı klasör yolu içeremez",
     ):
         use_case.split_into_parts(
             input_path=source,

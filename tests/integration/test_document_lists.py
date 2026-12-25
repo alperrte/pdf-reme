@@ -372,8 +372,7 @@ from pdf_reme import __main__ as program
 old, recent = add_documents(["eski.pdf", "yeni.pdf"])
 now = local_now()
 
-with gw._scope() as session:
-    service = gw._trash_service(session)
+with gw._trash() as service:
     service.move_to_trash(old).deleted_at = now - timedelta(days=200)
     service.move_to_trash(recent).deleted_at = now - timedelta(days=29)
 

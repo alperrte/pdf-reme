@@ -194,7 +194,7 @@
     "op.error.timeout": "İşlem çok uzun sürdüğü için durduruldu. Daha küçük bir dosyayla tekrar deneyin.",
     "op.error.encrypted": "Bu PDF şifreli. Önce şifresini kaldırmanız gerekir.",
     "op.error.not_found": "Dosya bulunamadı. Taşınmış ya da silinmiş olabilir.",
-    "op.error.invalid_name": "Geçerli bir dosya adı girin (klasör yolu içermemeli).",
+    "op.error.invalid_name": "Geçerli bir dosya adı girin. Şu karakterler kullanılamaz: \\ / : * ? \" < > |",
     "op.error.invalid_input": "Girilen değerler geçersiz. Seçimlerinizi kontrol edin.",
     "op.error.invalid_range": "Sayfa aralığı geçersiz. Örnek: 1-3, 5",
     "op.error.corrupt_pdf": "PDF dosyası okunamadı; bozuk olabilir.",

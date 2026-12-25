@@ -194,7 +194,7 @@
     "op.error.timeout": "The operation took too long and was stopped. Try again with a smaller file.",
     "op.error.encrypted": "This PDF is encrypted. Remove its password first.",
     "op.error.not_found": "File not found. It may have been moved or deleted.",
-    "op.error.invalid_name": "Enter a valid file name (it must not contain a folder path).",
+    "op.error.invalid_name": "Enter a valid file name. These characters are not allowed: \\ / : * ? \" < > |",
     "op.error.invalid_input": "The values entered are invalid. Check your selections.",
     "op.error.invalid_range": "Invalid page range. Example: 1-3, 5",
     "op.error.corrupt_pdf": "The PDF couldn't be read; it may be corrupted.",

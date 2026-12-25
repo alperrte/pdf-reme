@@ -7,8 +7,8 @@ import sys
 import threading
 import time
 import traceback
-from collections.abc import Callable, Sequence
-from contextlib import contextmanager, suppress
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from datetime import timedelta
 from pathlib import Path
@@ -65,6 +65,9 @@ from pdf_reme.application.enhancement.result import (
     PagePreview,
 )
 from pdf_reme.application.pdf_analysis import PdfAnalysisResult
+from pdf_reme.application.services.generated_documents import (
+    adding_documents,
+)
 from pdf_reme.application.services.import_document_service import (
     ImportDocumentService,
 )
@@ -102,6 +105,7 @@ from pdf_reme.application.use_cases.number_pdfs import (
     NumberPdfsUseCase,
 )
 from pdf_reme.application.use_cases.split_pdf import SplitPdfUseCase
+from pdf_reme.domain.repositories.document_repository import DocumentRepository
 from pdf_reme.infrastructure.conversion.image_to_pdf_service import (
     ImageToPdfService,
 )
@@ -118,6 +122,10 @@ from pdf_reme.infrastructure.database.repositories.document_repository import (
 )
 from pdf_reme.infrastructure.database.session import session_scope
 from pdf_reme.infrastructure.filesystem.file_hash import calculate_sha256
+from pdf_reme.infrastructure.filesystem.file_names import (
+    checked_file_name,
+    unique_path,
+)
 from pdf_reme.infrastructure.filesystem.file_validation import (
     SUPPORTED_EXTENSIONS,
 )
@@ -166,6 +174,23 @@ def _scope():
         yield session
 
 
+def _adding_documents() -> AbstractContextManager[DocumentRepository]:
+    return adding_documents(_scope())
+
+
+@contextmanager
+def _trash() -> Iterator[TrashService]:
+    """Kayıt commit edilemezse taşınan dosyalar eski yerine döner."""
+    files = TrashFileManager(AppPaths())
+
+    try:
+        with _scope() as session:
+            yield TrashService(SQLAlchemyDocumentRepository(session), files)
+    except Exception:
+        files.undo_moves()
+        raise
+
+
 def initialize() -> None:
     """Eksik tabloları oluşturur (ör. temiz kurulum); var olan veriye dokunmaz."""
     init_database()
@@ -174,13 +199,6 @@ def initialize() -> None:
 def _library_service(session) -> LibraryService:
     return LibraryService(
         SQLAlchemyDocumentRepository(session)
-    )
-
-
-def _trash_service(session) -> TrashService:
-    return TrashService(
-        SQLAlchemyDocumentRepository(session),
-        TrashFileManager(AppPaths()),
     )
 
 
@@ -311,17 +329,21 @@ def fetch_recent(
 
 
 def fetch_trashed() -> list[Document]:
-    with _scope() as session:
-        return _trash_service(session).get_trashed_documents()
+    with _trash() as trash:
+        return trash.get_trashed_documents()
 
 
 def toggle_favorite(
     document_id: str,
 ) -> Document:
-    with _scope() as session:
-        document = _library_service(session).toggle_favorite(
-            document_id
-        )
+    try:
+        with _scope() as session:
+            document = _library_service(session).toggle_favorite(
+                document_id
+            )
+
+    except Exception as error:
+        raise _operation_error_from(error) from error
 
     _record_favorite_state(document.id, document.is_favorite)
 
@@ -332,16 +354,19 @@ def set_favorite(
     document_id: str,
     value: bool,
 ) -> Document:
-    with _scope() as session:
-        service = _library_service(session)
+    try:
+        with _scope() as session:
+            service = _library_service(session)
+            document = service.repository.get_by_id(document_id)
 
-        document = service.repository.get_by_id(document_id)
+            if document is None:
+                raise OperationError("not_found")
 
-        if document is None:
-            raise ValueError("Belge bulunamadı.")
+            if document.is_favorite != value:
+                document = service.toggle_favorite(document_id)
 
-        if document.is_favorite != value:
-            document = service.toggle_favorite(document_id)
+    except Exception as error:
+        raise _operation_error_from(error) from error
 
     _record_favorite_state(document.id, document.is_favorite)
 
@@ -361,10 +386,8 @@ def move_to_trash(
     document_id: str,
 ) -> Document:
     try:
-        with _scope() as session:
-            return _trash_service(session).move_to_trash(
-                document_id
-            )
+        with _trash() as trash:
+            return trash.move_to_trash(document_id)
 
     except Exception as error:
         raise _operation_error_from(error) from error
@@ -374,10 +397,8 @@ def restore_from_trash(
     document_id: str,
 ) -> Document:
     try:
-        with _scope() as session:
-            return _trash_service(session).restore(
-                document_id
-            )
+        with _trash() as trash:
+            return trash.restore(document_id)
 
     except Exception as error:
         raise _operation_error_from(error) from error
@@ -387,10 +408,8 @@ def permanently_delete(
     document_id: str,
 ) -> None:
     try:
-        with _scope() as session:
-            _trash_service(session).permanently_delete(
-                document_id
-            )
+        with _trash() as trash:
+            trash.permanently_delete(document_id)
 
     except Exception as error:
         raise _operation_error_from(error) from error
@@ -398,10 +417,8 @@ def permanently_delete(
 
 def clear_trash() -> tuple[int, int]:
     """(silinen, silinemeyip çöpte kalan) belge sayısı."""
-    with _scope() as session:
-        service = _trash_service(session)
-
-        return service.clear_trash(), len(service.get_trashed_documents())
+    with _trash() as trash:
+        return trash.clear_trash(), len(trash.get_trashed_documents())
 
 
 def delete_expired_trash() -> int:
@@ -412,8 +429,8 @@ def delete_expired_trash() -> int:
     if now - app_settings.trash_retention_start(now) < retention:
         return 0
 
-    with _scope() as session:
-        return _trash_service(session).cleanup_expired(now)
+    with _trash() as trash:
+        return trash.cleanup_expired(now)
 
 
 @dataclass(frozen=True)
@@ -678,6 +695,9 @@ def _operation_error_from(error: Exception) -> OperationError:
     if isinstance(error, ValueError):
         lowered = message.lower()
 
+        if "belge bulunamadı" in lowered:
+            return OperationError("not_found", message)
+
         # Şifreleme mesajları genel "şifreli" kontrolünden önce ayrışır.
         if "zaten şifreli" in lowered:
             return OperationError("already_encrypted", message)
@@ -895,7 +915,7 @@ def _new_convert_workspace() -> Path:
 
 def _convert_images(
     request: ConvertRequest,
-    repository: SQLAlchemyDocumentRepository,
+    repository: DocumentRepository,
     progress: _Progress,
 ) -> list[Document]:
     image_paths = list(request.paths)
@@ -943,7 +963,7 @@ def _office_service() -> OfficeToPdfService:
 
 def _convert_office(
     request: ConvertRequest,
-    repository: SQLAlchemyDocumentRepository,
+    repository: DocumentRepository,
     progress: _Progress,
 ) -> list[Document]:
     paths = AppPaths()
@@ -991,7 +1011,7 @@ def _convert_office(
         for index, source in enumerate(sources):
             begin, finish = slot(index)
             label = f"{index + 1}/{total} — {Path(source).name}"
-            target = workspace / f"{index:04d}_{Path(source).stem}.pdf"
+            target = workspace / f"{index:04d}.pdf"
 
             with _estimated_progress(progress, begin, finish, label):
                 service.convert(source, target)
@@ -1013,7 +1033,7 @@ def _convert_office(
 
 def _convert_pdf_to_images(
     request: ConvertRequest,
-    repository: SQLAlchemyDocumentRepository,
+    repository: DocumentRepository,
     progress: _Progress,
 ) -> list[Document]:
     paths = AppPaths()
@@ -1044,43 +1064,23 @@ def _convert_pdf_to_images(
 
         label = Path(source).name
 
-        paths.generated_dir.mkdir(parents=True, exist_ok=True)
-        known = {item.name for item in paths.generated_dir.glob("*.jpg")}
-
-        stop = threading.Event()
-
-        def poll(
-            stop=stop,
-            known=known,
-            base=finished_pages,
-            label=label,
+        def on_page(
+            count: int,
+            base: int = finished_pages,
+            label: str = label,
         ) -> None:
-            while not stop.wait(0.2):
-                created = sum(
-                    1
-                    for item in paths.generated_dir.glob("*.jpg")
-                    if item.name not in known
-                )
+            progress(min(99, (base + count) / grand_total * 100), label)
 
-                progress(min(99, (base + created) / grand_total * 100), label)
-
-        poller = threading.Thread(target=poll, daemon=True)
-        poller.start()
-
-        try:
-            documents.extend(
-                use_case.execute(
-                    source,
-                    name,
-                    page_numbers=request.page_numbers if single else None,
-                    dpi=request.dpi,
-                    quality=request.quality,
-                )
+        documents.extend(
+            use_case.execute(
+                source,
+                name,
+                page_numbers=request.page_numbers if single else None,
+                dpi=request.dpi,
+                quality=request.quality,
+                on_page=on_page,
             )
-        finally:
-            stop.set()
-            poller.join(timeout=1)
-
+        )
         finished_pages += expected
         progress(min(99, finished_pages / grand_total * 100), label)
 
@@ -1107,9 +1107,7 @@ def convert_files(
     progress(0, "")
 
     try:
-        with _scope() as session:
-            repository = SQLAlchemyDocumentRepository(session)
-
+        with _adding_documents() as repository:
             if kind == "images_to_pdf":
                 documents = _convert_images(request, repository, progress)
             elif kind == "office_to_pdf":
@@ -1212,11 +1210,9 @@ def save_edit_result(
         raise OperationError("unknown", operation.name)
 
     try:
-        with _scope() as session:
+        with _adding_documents() as repository:
             use_case = EditPdfPagesUseCase(
-                SQLAlchemyDocumentRepository(session),
-                PdfPageEditService(),
-                AppPaths(),
+                repository, PdfPageEditService(), AppPaths()
             )
 
             return getattr(use_case, operation.name)(
@@ -1284,7 +1280,7 @@ def resolve_encrypted_copy(path: str, password: str) -> Path:
     source = Path(path)
     workspace = AppPaths().temp_dir / f"decrypted_{uuid4().hex[:10]}"
     workspace.mkdir(parents=True, exist_ok=True)
-    target = workspace / source.name
+    target = unique_path(workspace, source.name)
 
     try:
         PdfSecurityService().decrypt(source, target, password)
@@ -1304,11 +1300,9 @@ def merge_pdfs(paths: list[str], name: str) -> Document:
         raise OperationError("merge_needs_two")
 
     try:
-        with _scope() as session:
+        with _adding_documents() as repository:
             return MergePdfsUseCase(
-                SQLAlchemyDocumentRepository(session),
-                PdfMergeService(),
-                AppPaths(),
+                repository, PdfMergeService(), AppPaths()
             ).execute(list(paths), name)
 
     except Exception as error:
@@ -1352,6 +1346,7 @@ def _page_ranges_text(pages: list[int]) -> str:
 
 def split_pdf(request: SplitRequest) -> list[Document]:
     try:
+        name = checked_file_name(request.name)
         total_pages = read_pdf_page_count(request.path)
         selected: list[int] = []
 
@@ -1365,9 +1360,9 @@ def split_pdf(request: SplitRequest) -> list[Document]:
         else:
             raise OperationError("invalid_input", request.mode)
 
-        with _scope() as session:
+        with _adding_documents() as repository:
             use_case = SplitPdfUseCase(
-                SQLAlchemyDocumentRepository(session),
+                repository,
                 PdfSplitService(),
                 PageSelectionParser(),
                 AppPaths(),
@@ -1375,7 +1370,7 @@ def split_pdf(request: SplitRequest) -> list[Document]:
 
             if request.mode == "parts":
                 return use_case.split_into_parts(
-                    request.path, request.part_count, request.name
+                    request.path, request.part_count, name
                 )
 
             chosen = set(selected)
@@ -1388,29 +1383,21 @@ def split_pdf(request: SplitRequest) -> list[Document]:
             if not (request.keep_rest and rest):
                 return [
                     use_case.extract_selected_pages(
-                        request.path, request.expression, request.name
+                        request.path, request.expression, name
                     )
                 ]
 
             first = use_case.extract_selected_pages(
                 request.path,
                 _page_ranges_text(selected),
-                f"{request.name}_secili",
+                f"{name}_secili",
             )
 
-            try:
-                second = use_case.extract_selected_pages(
-                    request.path,
-                    _page_ranges_text(rest),
-                    f"{request.name}_kalan",
-                )
-
-            except Exception:
-                # İkinci çıktı üretilemezse yarım iş bırakma.
-                use_case.repository.delete(first.id)
-                Path(first.stored_path).unlink(missing_ok=True)
-
-                raise
+            second = use_case.extract_selected_pages(
+                request.path,
+                _page_ranges_text(rest),
+                f"{name}_kalan",
+            )
 
             return [first, second]
 
@@ -1435,26 +1422,13 @@ def compress_pdf(
     ) -> None:
         progress(ratio * 100, _stage_text(stage, attempt))
 
-    published = None
-
     try:
-        with _scope() as session:
-            use_case = CompressPdfUseCase(
-                SQLAlchemyDocumentRepository(session),
-                PdfCompressionPipeline(),
-                AppPaths(),
-            )
-            result = use_case.execute(
-                path, name, options, on_stage, cancellation
-            )
-            published = result.outcome.output_path
+        with _adding_documents() as repository:
+            result = CompressPdfUseCase(
+                repository, PdfCompressionPipeline(), AppPaths()
+            ).execute(path, name, options, on_stage, cancellation)
 
     except Exception as error:
-        # Kayıt commit edilemediyse yayınlanan dosya sahipsiz kalmasın.
-        if published is not None:
-            with suppress(OSError):
-                published.unlink()
-
         raise _compression_failure(error) from error
 
     progress(100, "")
@@ -1548,26 +1522,13 @@ def enhance_pdf(
             tr(f"enhance.stage.{stage.value}").format(page=page),
         )
 
-    published = None
-
     try:
-        with _scope() as session:
-            use_case = EnhancePdfUseCase(
-                SQLAlchemyDocumentRepository(session),
-                PdfEnhancementPipeline(),
-                AppPaths(),
-            )
-            result = use_case.execute(
-                path, name, options, on_step, cancellation
-            )
-            published = result.outcome.output_path
+        with _adding_documents() as repository:
+            result = EnhancePdfUseCase(
+                repository, PdfEnhancementPipeline(), AppPaths()
+            ).execute(path, name, options, on_step, cancellation)
 
     except Exception as error:
-        # Kayıt commit edilemediyse yayınlanan dosya sahipsiz kalmasın.
-        if published is not None:
-            with suppress(OSError):
-                published.unlink()
-
         raise _enhancement_failure(error) from error
 
     progress(100, "")
@@ -1647,22 +1608,13 @@ def number_pdfs(
     def on_step(stage: BatesStage, index: int, ratio: float) -> None:
         progress(ratio * 100, _bates_stage_text(stage, index, len(sources)))
 
-    result = None
-
     try:
-        with _scope() as session:
+        with _adding_documents() as repository:
             result = NumberPdfsUseCase(
-                SQLAlchemyDocumentRepository(session),
-                PdfBatesPipeline(),
-                AppPaths(),
+                repository, PdfBatesPipeline(), AppPaths()
             ).execute(sources, options, on_step, cancellation)
 
     except Exception as error:
-        # Kayıtlar commit edilemediyse yayınlanan dosyalar sahipsiz kalmasın.
-        for item in result.numbered if result else ():
-            with suppress(OSError):
-                item.outcome.output_path.unlink()
-
         raise _bates_failure(error) from error
 
     progress(100, "")
@@ -1768,11 +1720,9 @@ def encrypt_pdf(
     owner_password: str = "",
 ) -> Document:
     try:
-        with _scope() as session:
+        with _adding_documents() as repository:
             return EncryptPdfUseCase(
-                SQLAlchemyDocumentRepository(session),
-                PdfSecurityService(),
-                AppPaths(),
+                repository, PdfSecurityService(), AppPaths()
             ).execute(
                 path,
                 name,
@@ -1786,11 +1736,9 @@ def encrypt_pdf(
 
 def decrypt_pdf(path: str, name: str, password: str) -> Document:
     try:
-        with _scope() as session:
+        with _adding_documents() as repository:
             return DecryptPdfUseCase(
-                SQLAlchemyDocumentRepository(session),
-                PdfSecurityService(),
-                AppPaths(),
+                repository, PdfSecurityService(), AppPaths()
             ).execute(path, name, password)
 
     except Exception as error:

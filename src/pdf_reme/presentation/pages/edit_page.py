@@ -1,4 +1,5 @@
 import logging
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from pathlib import Path
 from uuid import uuid4
@@ -134,7 +135,6 @@ class EditPage(QWidget):
         self._job: str | None = None
         self._pending_selection: set[int] = set()
         self._pending_operation: EditOperation | None = None
-        self._pending_output = ""
         self._pending_notice = ""
         self._pending_focus: int | None = None
         self._pending_flash: tuple[int, ...] = ()
@@ -1159,7 +1159,6 @@ class EditPage(QWidget):
 
         self._job = "step"
         self._pending_operation = operation
-        self._pending_output = output_path
         self._pending_selection = set(keep_selection)
         self._pending_record = _StepRecord(
             page_map,
@@ -1240,7 +1239,9 @@ class EditPage(QWidget):
     def _commit_step(self, output_path: str) -> None:
         # Geri alındıktan sonra yeni işlem yapılırsa yinele zinciri atılır.
         for stale in self._states[self._cursor + 1:]:
-            Path(stale).unlink(missing_ok=True)
+            # Kilitli kalan dosya çalışma klasörüyle birlikte silinir.
+            with suppress(OSError):
+                Path(stale).unlink()
 
         del self._states[self._cursor + 1:]
         del self._ops[self._cursor:]
@@ -1307,7 +1308,7 @@ class EditPage(QWidget):
             self.document_open_requested.emit(document.id)
 
     def _on_job_errored(self, error) -> None:
-        job = self._finish_job()
+        self._finish_job()
 
         if isinstance(error, OperationError):
             reason = error.reason
@@ -1317,10 +1318,6 @@ class EditPage(QWidget):
                 exc_info=error,
             )
             reason = "unknown"
-
-        if job == "step":
-            # Kısmen yazılmış adım dosyası kalmasın.
-            Path(self._pending_output).unlink(missing_ok=True)
 
         self._show_error(reason)
         self._update_controls()

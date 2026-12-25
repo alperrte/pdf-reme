@@ -6,6 +6,8 @@ from pathlib import Path
 
 from pypdf import PdfReader
 
+from pdf_reme.infrastructure.pdf.output_publisher import OutputPublisher
+
 
 class OfficeToPdfService:
     SUPPORTED_EXTENSIONS = frozenset(
@@ -47,11 +49,6 @@ class OfficeToPdfService:
         )
 
         soffice_path = self._resolve_soffice()
-
-        target_path.parent.mkdir(
-            parents=True,
-            exist_ok=True,
-        )
 
         with tempfile.TemporaryDirectory(
             prefix="pdf_reme_office_"
@@ -157,17 +154,7 @@ class OfficeToPdfService:
                     "oluşturmadı."
                 ) from exc
 
-            try:
-                shutil.move(
-                    str(generated_pdf),
-                    str(target_path),
-                )
-
-            except Exception:
-                if target_path.exists():
-                    target_path.unlink()
-
-                raise
+            OutputPublisher().publish(generated_pdf, target_path)
 
         return target_path
 

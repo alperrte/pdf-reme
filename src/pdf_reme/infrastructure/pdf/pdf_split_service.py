@@ -1,6 +1,24 @@
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
+from itertools import pairwise
 from pathlib import Path
 
-from pypdf import PdfReader, PdfWriter
+from pikepdf import Pdf
+
+from pdf_reme.infrastructure.pdf.page_assembler import (
+    SourcePage,
+    write_pages,
+)
+from pdf_reme.infrastructure.pdf.pdf_sources import (
+    open_unencrypted,
+    require_different_file,
+    require_page,
+    require_pdf_file,
+)
+from pdf_reme.infrastructure.pdf.staged_output import all_or_nothing
+
+_MIN_PARTS = 2
+_SAME_FILE = "Çıktı dosyası kaynak PDF ile aynı olamaz."
 
 
 class PdfSplitService:
@@ -10,58 +28,13 @@ class PdfSplitService:
         page_numbers: list[int],
         output_path: str | Path,
     ) -> Path:
-        source_path = Path(input_path)
-        target_path = Path(output_path)
+        source = Path(input_path)
+        target = Path(output_path)
 
-        self._validate_source(source_path)
-        self._validate_output_path(
-            source_path,
-            target_path,
-        )
+        with self._open(source) as pdf:
+            require_different_file(source, target, _SAME_FILE)
 
-        if not page_numbers:
-            raise ValueError(
-                "En az bir sayfa seçilmelidir."
-            )
-
-        reader = PdfReader(str(source_path))
-
-        if reader.is_encrypted:
-            raise ValueError(
-                f"Şifreli PDF bölünemez: {source_path.name}"
-            )
-
-        total_pages = len(reader.pages)
-
-        for page_number in page_numbers:
-            if page_number < 1 or page_number > total_pages:
-                raise ValueError(
-                    f"Geçersiz sayfa numarası: {page_number}"
-                )
-
-        target_path.parent.mkdir(
-            parents=True,
-            exist_ok=True,
-        )
-
-        writer = PdfWriter()
-
-        try:
-            for page_number in page_numbers:
-                writer.add_page(
-                    reader.pages[page_number - 1]
-                )
-
-            with target_path.open("wb") as output_file:
-                writer.write(output_file)
-
-        except Exception:
-            if target_path.exists():
-                target_path.unlink()
-
-            raise
-
-        return target_path
+            return self._write(pdf, page_numbers, target)
 
     def split_into_parts(
         self,
@@ -70,81 +43,33 @@ class PdfSplitService:
         output_dir: str | Path,
         base_name: str = "split",
     ) -> list[Path]:
-        source_path = Path(input_path)
-        target_dir = Path(output_dir)
+        if part_count < _MIN_PARTS:
+            raise ValueError("PDF en az iki parçaya bölünmelidir.")
 
-        self._validate_source(source_path)
-
-        if part_count < 2:
-            raise ValueError(
-                "PDF en az iki parçaya bölünmelidir."
-            )
-
-        reader = PdfReader(str(source_path))
-
-        if reader.is_encrypted:
-            raise ValueError(
-                f"Şifreli PDF bölünemez: {source_path.name}"
-            )
-
-        total_pages = len(reader.pages)
-
-        if part_count > total_pages:
-            raise ValueError(
-                "Parça sayısı toplam sayfa sayısından büyük olamaz."
-            )
-
-        target_dir.mkdir(
-            parents=True,
-            exist_ok=True,
-        )
-
-        base_size, remainder = divmod(
-            total_pages,
-            part_count,
-        )
-
-        output_paths: list[Path] = []
-        current_page = 0
-
-        try:
-            for part_index in range(part_count):
-                part_size = base_size
-
-                if part_index < remainder:
-                    part_size += 1
-
-                writer = PdfWriter()
-
-                for _ in range(part_size):
-                    writer.add_page(
-                        reader.pages[current_page]
-                    )
-                    current_page += 1
-
-                output_path = (
-                    target_dir
-                    / f"{base_name}_part_{part_index + 1}.pdf"
+        def equal_parts(total_pages: int) -> list[Sequence[int]]:
+            if part_count > total_pages:
+                raise ValueError(
+                    "Parça sayısı toplam sayfa sayısından büyük olamaz."
                 )
 
-                self._validate_output_path(
-                    source_path,
-                    output_path,
-                )
+            size, remainder = divmod(total_pages, part_count)
+            # İlk `remainder` parça birer sayfa fazla alır.
+            starts = [
+                part * size + min(part, remainder)
+                for part in range(part_count + 1)
+            ]
 
-                with output_path.open("wb") as output_file:
-                    writer.write(output_file)
+            return [
+                range(start + 1, end + 1)
+                for start, end in pairwise(starts)
+            ]
 
-                output_paths.append(output_path)
-
-        except Exception:
-            for output_path in output_paths:
-                if output_path.exists():
-                    output_path.unlink()
-
-            raise
-
-        return output_paths
+        return self._split(
+            Path(input_path),
+            equal_parts,
+            Path(output_dir),
+            f"{base_name}_part",
+        )
 
     def split_by_groups(
         self,
@@ -153,107 +78,58 @@ class PdfSplitService:
         output_dir: str | Path,
         base_name: str = "split",
     ) -> list[Path]:
-        source_path = Path(input_path)
-        target_dir = Path(output_dir)
-
-        self._validate_source(source_path)
-
         if not page_groups:
-            raise ValueError(
-                "En az bir sayfa grubu gereklidir."
-            )
+            raise ValueError("En az bir sayfa grubu gereklidir.")
 
-        reader = PdfReader(str(source_path))
+        if not all(page_groups):
+            raise ValueError("Sayfa grupları boş olamaz.")
 
-        if reader.is_encrypted:
-            raise ValueError(
-                f"Şifreli PDF bölünemez: {source_path.name}"
-            )
-
-        total_pages = len(reader.pages)
-
-        target_dir.mkdir(
-            parents=True,
-            exist_ok=True,
+        return self._split(
+            Path(input_path),
+            lambda total_pages: page_groups,
+            Path(output_dir),
+            f"{base_name}_group",
         )
 
-        output_paths: list[Path] = []
-
-        try:
-            for group_index, page_numbers in enumerate(
-                page_groups,
-                start=1,
-            ):
-                if not page_numbers:
-                    raise ValueError(
-                        "Sayfa grupları boş olamaz."
-                    )
-
-                writer = PdfWriter()
-
-                for page_number in page_numbers:
-                    if (
-                        page_number < 1
-                        or page_number > total_pages
-                    ):
-                        raise ValueError(
-                            f"Geçersiz sayfa numarası: "
-                            f"{page_number}"
-                        )
-
-                    writer.add_page(
-                        reader.pages[page_number - 1]
-                    )
-
-                output_path = (
-                    target_dir
-                    / f"{base_name}_group_{group_index}.pdf"
-                )
-
-                self._validate_output_path(
-                    source_path,
-                    output_path,
-                )
-
-                with output_path.open("wb") as output_file:
-                    writer.write(output_file)
-
-                output_paths.append(output_path)
-
-        except Exception:
-            for output_path in output_paths:
-                if output_path.exists():
-                    output_path.unlink()
-
-            raise
-
-        return output_paths
-
-    def _validate_source(
+    def _split(
         self,
-        source_path: Path,
-    ) -> None:
-        if not source_path.exists():
-            raise FileNotFoundError(
-                f"Bölünecek PDF bulunamadı: {source_path}"
-            )
+        source: Path,
+        plan: Callable[[int], Sequence[Sequence[int]]],
+        directory: Path,
+        prefix: str,
+    ) -> list[Path]:
+        with self._open(source) as pdf, all_or_nothing() as published:
+            groups = plan(len(pdf.pages))
 
-        if not source_path.is_file():
-            raise ValueError(
-                f"PDF kaynağı bir dosya olmalıdır: {source_path}"
-            )
+            for number, page_numbers in enumerate(groups, start=1):
+                target = directory / f"{prefix}_{number}.pdf"
+                require_different_file(source, target, _SAME_FILE)
+                published.append(self._write(pdf, page_numbers, target))
 
-        if source_path.suffix.lower() != ".pdf":
-            raise ValueError(
-                f"Yalnızca PDF dosyaları bölünebilir: {source_path}"
-            )
+            return published
 
-    def _validate_output_path(
-        self,
-        source_path: Path,
-        output_path: Path,
-    ) -> None:
-        if source_path.resolve() == output_path.resolve():
-            raise ValueError(
-                "Çıktı dosyası kaynak PDF ile aynı olamaz."
-            )
+    @contextmanager
+    def _open(self, source: Path) -> Iterator[Pdf]:
+        require_pdf_file(
+            source,
+            "Bölünecek PDF bulunamadı",
+            "Yalnızca PDF dosyaları bölünebilir",
+        )
+
+        with open_unencrypted(
+            source, f"Şifreli PDF bölünemez: {source.name}"
+        ) as pdf:
+            yield pdf
+
+    def _write(
+        self, pdf: Pdf, page_numbers: Sequence[int], target: Path
+    ) -> Path:
+        if not page_numbers:
+            raise ValueError("En az bir sayfa seçilmelidir.")
+
+        for number in page_numbers:
+            require_page(number, pdf, "Geçersiz sayfa numarası")
+
+        return write_pages(
+            [SourcePage(pdf, number - 1) for number in page_numbers], target
+        )

@@ -2,6 +2,8 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 
+from pdf_reme.infrastructure.pdf.staged_output import staged_output
+
 
 class ImageToPdfService:
     SUPPORTED_EXTENSIONS = frozenset(
@@ -39,11 +41,6 @@ class ImageToPdfService:
                 source_path
             )
 
-        target_path.parent.mkdir(
-            parents=True,
-            exist_ok=True,
-        )
-
         prepared_images: list[Image.Image] = []
 
         try:
@@ -60,18 +57,13 @@ class ImageToPdfService:
             first_image = prepared_images[0]
             remaining_images = prepared_images[1:]
 
-            first_image.save(
-                target_path,
-                format="PDF",
-                save_all=True,
-                append_images=remaining_images,
-            )
-
-        except Exception:
-            if target_path.exists():
-                target_path.unlink()
-
-            raise
+            with staged_output(target_path) as candidate:
+                first_image.save(
+                    candidate,
+                    format="PDF",
+                    save_all=True,
+                    append_images=remaining_images,
+                )
 
         finally:
             for image in prepared_images:

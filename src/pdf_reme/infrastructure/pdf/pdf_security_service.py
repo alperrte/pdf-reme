@@ -7,6 +7,8 @@ from pypdf import (
     PdfWriter,
 )
 
+from pdf_reme.infrastructure.pdf.staged_output import staged_output
+
 
 @dataclass(frozen=True)
 class PdfSecurityResult:
@@ -46,12 +48,7 @@ class PdfSecurityService:
 
         page_count = len(reader.pages)
 
-        target_path.parent.mkdir(
-            parents=True,
-            exist_ok=True,
-        )
-
-        try:
+        with staged_output(target_path) as candidate:
             writer = PdfWriter(
                 clone_from=reader
             )
@@ -68,22 +65,16 @@ class PdfSecurityService:
                 ),
             )
 
-            with target_path.open(
+            with candidate.open(
                 "wb"
             ) as file:
                 writer.write(file)
 
             self._validate_encrypted_output(
-                target_path,
+                candidate,
                 password,
                 page_count,
             )
-
-        except Exception:
-            if target_path.exists():
-                target_path.unlink()
-
-            raise
 
         return PdfSecurityResult(
             output_path=target_path,
@@ -130,31 +121,20 @@ class PdfSecurityService:
 
         page_count = len(reader.pages)
 
-        target_path.parent.mkdir(
-            parents=True,
-            exist_ok=True,
-        )
-
-        try:
+        with staged_output(target_path) as candidate:
             writer = PdfWriter(
                 clone_from=reader
             )
 
-            with target_path.open(
+            with candidate.open(
                 "wb"
             ) as file:
                 writer.write(file)
 
             self._validate_decrypted_output(
-                target_path,
+                candidate,
                 page_count,
             )
-
-        except Exception:
-            if target_path.exists():
-                target_path.unlink()
-
-            raise
 
         return PdfSecurityResult(
             output_path=target_path,
