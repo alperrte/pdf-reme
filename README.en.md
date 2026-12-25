@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-v1.2.0-2563EB" alt="Version 1.2.0" />
+  <img src="https://img.shields.io/badge/Version-v1.3.0-2563EB" alt="Version 1.3.0" />
   <img src="https://img.shields.io/badge/Platform-Windows%20x64-0078D4?logo=windows11&amp;logoColor=white" alt="Windows x64" />
   <img src="https://img.shields.io/badge/Document%20Processing-Local-059669" alt="Local document processing" />
   <img src="https://img.shields.io/badge/Python-3776AB?logo=python&amp;logoColor=white" alt="Python" />
@@ -96,6 +96,17 @@ Measurements: [V1.1 compression report (Turkish)](docs/benchmarks/v1.1.md). Rele
 
 Enhancement is not text recognition (OCR) and does not invent missing detail. Limits and measurements: [V1.2 enhancement report (Turkish)](docs/benchmarks/v1.2.md).
 
+### Bates numbering (V1.3)
+
+- Add sequential numbers such as `ZETA-000001` or `CASE-000001-2026` to one or more PDFs
+- Prefix, suffix, starting number, number of digits, and increment
+- Continue across documents or restart in each one; the list shows every document's number range
+- Nine positions, margins, font, size, color, background, and opacity
+- All, odd, even, or selected pages
+- Live preview on the real page
+
+The numbers are selectable text. Each document is saved as a new PDF and the source files are not changed. Limits and measurements: [V1.3 Bates report (Turkish)](docs/benchmarks/v1.3.md).
+
 ### Document management
 
 - Local library for imported and generated documents
@@ -158,6 +169,10 @@ Enhancement is not text recognition (OCR) and does not invent missing detail. Li
       <img src="src/pdf_reme/resources/images/app_images/enhance.png" alt="PDF-REME scan enhancement screen" width="100%" />
       <br /><strong>Enhance Scans</strong> (V1.2) — Clean up scanned pages and compare before and after.
     </td>
+    <td width="50%" valign="top">
+      <img src="src/pdf_reme/resources/images/app_images/bates.png" alt="PDF-REME Bates numbering screen" width="100%" />
+      <br /><strong>Bates Numbering</strong> (V1.3) — Add continuous numbers across several PDFs.
+    </td>
   </tr>
 </table>
 
@@ -188,7 +203,7 @@ Document viewing and processing workflows run on the local machine; files are no
   <img src="src/pdf_reme/resources/images/git_images/yol-haritasi.png" alt="PDF-REME roadmap" width="100%" />
 </p>
 
-V1.1 brought advanced PDF compression and V1.2 added scan and image enhancement. Bates numbering (V1.3) is next. The development plan continues with content-level editing and PDF → Office conversion in V2, translation and digital signatures in V3, and local AI features in V4. These capabilities are not part of V1.
+V1.1.0 brought advanced PDF compression, V1.2.0 added scan and image enhancement, and V1.3.0 added Bates numbering. This completes the V1.1 column in the image ([item-by-item review, Turkish](docs/roadmap/v1.3.md#ilk-yol-haritası-sütununun-kapanış-denetimi)). The development plan continues with content-level editing and PDF → Office conversion in V2, translation and digital signatures in V3, and local AI features in V4. These capabilities are not part of V1.
 
 ## 💻 System requirements
 

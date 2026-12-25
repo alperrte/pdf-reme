@@ -219,7 +219,7 @@ class Sidebar(QFrame):
             0,
             0,
             0,
-            8,
+            2,
         )
 
         navigation_layout.setSpacing(
@@ -317,6 +317,12 @@ class Sidebar(QFrame):
             layout=navigation_layout,
             key="enhance",
             icon="fa5s.magic",
+        )
+
+        self._add_nav_button(
+            layout=navigation_layout,
+            key="bates",
+            icon="fa5s.sort-numeric-down",
         )
 
         self._add_nav_button(
@@ -523,7 +529,7 @@ class Sidebar(QFrame):
         )
 
         button.setMinimumHeight(
-            40
+            38
         )
 
         button.setIconSize(

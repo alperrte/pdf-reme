@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 
 from pdf_reme.presentation import app_settings, backend_gateway
 from pdf_reme.presentation.i18n import get_language_manager
+from pdf_reme.presentation.pages.bates_page import BatesPage
 from pdf_reme.presentation.pages.compress_page import CompressPage
 from pdf_reme.presentation.pages.convert_page import ConvertPage
 from pdf_reme.presentation.pages.dashboard_page import DashboardPage
@@ -51,6 +52,7 @@ TOOL_PAGES = (
     ("split", SplitPage),
     ("compress", CompressPage),
     ("enhance", EnhancePage),
+    ("bates", BatesPage),
     ("security", SecurityPage),
 )
 

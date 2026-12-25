@@ -24,6 +24,8 @@ _DIALOG_WIDTH = 440
 _ITEMS_MAX_HEIGHT = 230
 # Liste satırında ada kalan genişlik; daha uzun ad ortadan kısaltılır.
 _ITEM_NAME_WIDTH = 300
+_ITEM_MIN_HEIGHT = 52
+_ITEM_PADDING = 16
 
 # Ana pencerenin üzerini örten yarı saydam arka plan; kartın dışına
 # tıklamak pencereyi kapatır. (Tam saydam pikseller Windows'ta tıklamayı
@@ -262,10 +264,8 @@ class AppDialog(QDialog):
         scroll.setWidget(container)
 
         # Az öğede liste içeriği kadar, çok öğede sabit yükseklikte kaydırılır.
-        row_height = 52 + 6
-        scroll.setFixedHeight(
-            min(len(items) * row_height + 2, _ITEMS_MAX_HEIGHT)
-        )
+        content_height = container_layout.sizeHint().height()
+        scroll.setFixedHeight(min(content_height, _ITEMS_MAX_HEIGHT))
 
         return scroll
 
@@ -275,7 +275,6 @@ class AppDialog(QDialog):
     ) -> QWidget:
         row = QFrame()
         row.setObjectName("appDialogItemRow")
-        row.setFixedHeight(52)
 
         row_layout = QHBoxLayout(row)
         row_layout.setContentsMargins(12, 0, 12, 0)
@@ -309,9 +308,23 @@ class AppDialog(QDialog):
         if item.detail:
             detail_label = QLabel(item.detail)
             detail_label.setObjectName("appDialogItemDetail")
+            detail_label.setWordWrap(True)
+            detail_label.setFixedWidth(_ITEM_NAME_WIDTH)
+            detail_label.ensurePolished()
+            detail_label.setFixedHeight(
+                detail_label.heightForWidth(_ITEM_NAME_WIDTH)
+            )
             text_column.addWidget(detail_label)
 
         text_column.addStretch(1)
+
+        # Tek satıra sığmayan açıklama satırı yükseltir.
+        row.setFixedHeight(
+            max(
+                _ITEM_MIN_HEIGHT,
+                text_column.sizeHint().height() + _ITEM_PADDING,
+            )
+        )
 
         row_layout.addWidget(icon_label)
         row_layout.addLayout(text_column, 1)

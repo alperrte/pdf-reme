@@ -3,6 +3,36 @@
 Biçim [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/) düzenini izler; sürümler
 [Semantic Versioning](https://semver.org/lang/tr/) kuralına uyar.
 
+## [1.3.0] - 2026-12-25
+
+### Eklendi
+
+- **Bates Numaralandırma** aracı: bir veya birden çok PDF'in sayfalarına ön ek, son ek, başlangıç,
+  basamak sayısı ve artış miktarı seçilebilen sıra numarası yazar.
+- Birden çok belgede kesintisiz devam veya her belgede baştan başlama. Listede her belgenin sayfa
+  sayısı ve numara aralığı görünür; sıra değişince aralıklar yenilenir.
+- Dokuz konum, kenar boşlukları, üç yazı tipi, kalın yazı, boyut, renk, zemin ve opaklık.
+- Tüm, tek, çift veya seçili sayfalar. Seçilmeyen sayfalar varsayılan olarak numara tüketmez.
+- Gerçek sayfa üzerinde canlı önizleme, ilerleme ve İptal.
+- Liberation yazı tipleri (OFL 1.1) pakete eklendi.
+
+### Değişti
+
+- Sıkıştırma ve tarama iyileştirmede son denetim sırasında istenen iptal daha hızlı sonuçlanır.
+- Sonuç kütüphaneye kaydedilemezse bunu açıkça söyleyen bir ileti gösterilir.
+
+### Düzeltildi
+
+- Birleştirme sürerken dosya listesi artık temizlenemez veya yeniden sıralanamaz.
+
+### Güvenlik
+
+- Numaralandırma kaynak dosyayı değiştirmez ve var olan dosyanın üzerine yazmaz. İptal veya hatada
+  yarım dosya ya da kütüphane kaydı kalmaz. Parola korumalı ve dijital imzalı PDF'ler işlenmez.
+- Kaydetmeden önce her numara çıktıdan geri okunur ve belgenin yapısı kaynakla karşılaştırılır.
+
+Bilinen sınırlamalar ve ölçümler: [docs/benchmarks/v1.3.md](docs/benchmarks/v1.3.md).
+
 ## [1.2.0] - 2026-12-25
 
 ### Eklendi

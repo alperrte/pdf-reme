@@ -141,7 +141,7 @@ class PageFrame:
             visible,
             width,
             height,
-            float(page.obj.get("/UserUnit", 1)),
+            _user_unit(page),
             to_display,
         )
 
@@ -152,6 +152,16 @@ class PageFrame:
     @property
     def to_user(self) -> np.ndarray:
         return np.linalg.inv(self.to_display)
+
+
+def _user_unit(page: pikepdf.Page) -> float:
+    """Geçersiz değer, görüntüleyicilerdeki gibi 1 sayılır."""
+    try:
+        unit = float(page.obj.get("/UserUnit", 1))
+    except (TypeError, ValueError):
+        return 1.0
+
+    return unit if math.isfinite(unit) and unit > 0 else 1.0
 
 
 def _rect(box) -> Rect:

@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-v1.2.0-2563EB" alt="Sürüm 1.2.0" />
+  <img src="https://img.shields.io/badge/Version-v1.3.0-2563EB" alt="Sürüm 1.3.0" />
   <img src="https://img.shields.io/badge/Platform-Windows%20x64-0078D4?logo=windows11&amp;logoColor=white" alt="Windows x64" />
   <img src="https://img.shields.io/badge/Document%20Processing-Local-059669" alt="Yerel belge işleme" />
   <img src="https://img.shields.io/badge/Python-3776AB?logo=python&amp;logoColor=white" alt="Python" />
@@ -96,6 +96,17 @@ Sıkıştırma sınırları:
 
 İyileştirme, yazı tanıma (OCR) değildir ve eksik ayrıntı üretmez. Sınırlar ve ölçümler: [V1.2 iyileştirme raporu](docs/benchmarks/v1.2.md).
 
+### Bates numaralandırma (V1.3)
+
+- Bir veya birden çok PDF'e `ZETA-000001` ya da `DOSYA-000001-2026` biçiminde sıra numarası ekleme
+- Ön ek, son ek, başlangıç numarası, basamak sayısı ve artış miktarı
+- Belgeler arasında kesintisiz devam veya her belgede baştan başlama; her belgenin numara aralığı listede görünür
+- Dokuz konum, kenar boşluğu, yazı tipi, boyut, renk, zemin ve opaklık
+- Tüm, tek, çift veya seçili sayfalar
+- Gerçek sayfa üzerinde canlı önizleme
+
+Numaralar seçilebilir metindir. Her belge yeni bir PDF olarak kaydedilir, kaynak dosyalar değişmez. Sınırlar ve ölçümler: [V1.3 Bates raporu](docs/benchmarks/v1.3.md).
+
 ### Belge yönetimi
 
 - İçe aktarılan ve oluşturulan belgeler için yerel kütüphane
@@ -158,6 +169,10 @@ Sıkıştırma sınırları:
       <img src="src/pdf_reme/resources/images/app_images/enhance.png" alt="PDF-REME tarama iyileştirme ekranı" width="100%" />
       <br /><strong>Tarama İyileştirme</strong> (V1.2) — Taranmış sayfaları temizleme ve önce/sonra karşılaştırması.
     </td>
+    <td width="50%" valign="top">
+      <img src="src/pdf_reme/resources/images/app_images/bates.png" alt="PDF-REME Bates numaralandırma ekranı" width="100%" />
+      <br /><strong>Bates Numaralandırma</strong> (V1.3) — Birden çok PDF'e kesintisiz sıra numarası ekleme.
+    </td>
   </tr>
 </table>
 
@@ -188,7 +203,7 @@ Belge görüntüleme ve işleme akışları yerel makinede çalışır; belgeler
   <img src="src/pdf_reme/resources/images/git_images/yol-haritasi.png" alt="PDF-REME yol haritası" width="100%" />
 </p>
 
-V1.1 gelişmiş PDF sıkıştırmayı, V1.2 tarama ve görüntü iyileştirmeyi getirdi. Sırada Bates numaralandırma (V1.3) var. Geliştirme planı; V2’de içerik düzeyinde düzenleme ve PDF → Office, V3’te çeviri ve dijital imza, V4’te ise yerel yapay zekâ özellikleriyle devam eder. Bu yetenekler V1’in parçası değildir.
+V1.1.0 gelişmiş PDF sıkıştırmayı, V1.2.0 tarama ve görüntü iyileştirmeyi, V1.3.0 Bates numaralandırmayı getirdi; görseldeki V1.1 sütunu böylece tamamlandı ([madde madde denetim](docs/roadmap/v1.3.md#ilk-yol-haritası-sütununun-kapanış-denetimi)). Geliştirme planı; V2’de içerik düzeyinde düzenleme ve PDF → Office, V3’te çeviri ve dijital imza, V4’te ise yerel yapay zekâ özellikleriyle devam eder. Bu yetenekler V1’in parçası değildir.
 
 ## 💻 Sistem gereksinimleri
 

@@ -1,7 +1,7 @@
 # PDF-REME geliştirme kuralları
 
-Bu dosya repoda çalışan herkes ve her ajan için geçerlidir. V1.2'nin durumu ve sıradaki iş
-[docs/roadmap/v1.2.md](docs/roadmap/v1.2.md) dosyasındadır; çalışmaya oradan başla.
+Bu dosya repoda çalışan herkes ve her ajan için geçerlidir. V1.3'ün durumu ve sıradaki iş
+[docs/roadmap/v1.3.md](docs/roadmap/v1.3.md) dosyasındadır; çalışmaya oradan başla.
 
 ## Ortam
 

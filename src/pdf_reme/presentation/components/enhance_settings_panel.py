@@ -6,14 +6,11 @@ from collections.abc import Callable
 import qtawesome as qta
 from PySide6.QtCore import QLocale, Qt, Signal
 from PySide6.QtWidgets import (
-    QButtonGroup,
     QDoubleSpinBox,
     QFrame,
-    QGridLayout,
     QHBoxLayout,
     QLabel,
     QPushButton,
-    QSlider,
     QVBoxLayout,
     QWidget,
 )
@@ -37,6 +34,14 @@ from pdf_reme.application.enhancement.options import (
 from pdf_reme.application.enhancement.presets import PROFILE_ADJUSTMENTS
 from pdf_reme.presentation import backend_gateway
 from pdf_reme.presentation.backend_gateway import OperationError
+from pdf_reme.presentation.components.settings_widgets import (
+    ChoiceGrid,
+    Slider,
+    SliderRow,
+    checked_key,
+    hint_label,
+    settings_card,
+)
 from pdf_reme.presentation.i18n import get_language_manager
 from pdf_reme.presentation.pages.split_page import _format_page_ranges
 from pdf_reme.presentation.theme import get_theme_manager
@@ -57,23 +62,6 @@ _TONE_SLIDERS = ("brightness", "contrast")
 _PAGE_MODES = ("all", "selected")
 
 
-class _Slider(QSlider):
-    """Sayfa kaydırılırken tekerlek değeri değiştirmez."""
-
-    def __init__(self, minimum: int, maximum: int) -> None:
-        super().__init__(Qt.Orientation.Horizontal)
-
-        self.setObjectName("opSlider")
-        self.setRange(minimum, maximum)
-        # Sol uçtan dolgu, iki yönlü (±) aralıkta yanıltır.
-        self.setProperty("filled", minimum >= 0)
-        self.setPageStep(max(1, (maximum - minimum) // 10))
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-
-    def wheelEvent(self, event) -> None:
-        event.ignore()
-
-
 class _AngleSpinBox(QDoubleSpinBox):
     def __init__(self) -> None:
         super().__init__()
@@ -89,118 +77,6 @@ class _AngleSpinBox(QDoubleSpinBox):
 
     def wheelEvent(self, event) -> None:
         event.ignore()
-
-
-class _SliderRow(QWidget):
-    """Başlık, anlık değer ve kaydırıcı."""
-
-    changed = Signal()
-
-    def __init__(self, minimum: int, maximum: int) -> None:
-        super().__init__()
-
-        column = QVBoxLayout(self)
-        column.setContentsMargins(0, 0, 0, 0)
-        column.setSpacing(2)
-
-        self.caption = QLabel()
-        self.caption.setObjectName("opFieldLabel")
-
-        self.value_label = QLabel()
-        self.value_label.setObjectName("opHint")
-
-        header = QHBoxLayout()
-        header.addWidget(self.caption, 1)
-        header.addWidget(self.value_label)
-
-        self.slider = _Slider(minimum, maximum)
-        self.slider.valueChanged.connect(self._on_changed)
-        self.caption.setBuddy(self.slider)
-
-        column.addLayout(header)
-        column.addWidget(self.slider)
-
-        self.value_label.setText(str(self.slider.value()))
-
-    def value(self) -> int:
-        return self.slider.value()
-
-    def set_value(self, value: int) -> None:
-        """Değişiklik sinyali vermez."""
-        self.slider.blockSignals(True)
-        self.slider.setValue(value)
-        self.slider.blockSignals(False)
-        self.value_label.setText(str(value))
-
-    def set_title(self, title: str) -> None:
-        self.caption.setText(title)
-        self.slider.setAccessibleName(title)
-
-    def _on_changed(self, value: int) -> None:
-        self.value_label.setText(str(value))
-        self.changed.emit()
-
-
-class _ChoiceGrid(QWidget):
-    """Metinleri kesilmesin diye ızgaraya dizilen tek seçimli düğmeler."""
-
-    chosen = Signal(str)
-
-    def __init__(self, keys: tuple[str, ...], columns: int) -> None:
-        super().__init__()
-
-        grid = QGridLayout(self)
-        grid.setContentsMargins(0, 0, 0, 0)
-        grid.setSpacing(6)
-
-        group = QButtonGroup(self)
-        self.buttons: dict[str, QPushButton] = {}
-
-        for index, key in enumerate(keys):
-            button = QPushButton()
-            button.setObjectName("opSegment")
-            button.setProperty("segmentPosition", "single")
-            button.setCheckable(True)
-            button.setCursor(Qt.CursorShape.PointingHandCursor)
-            button.clicked.connect(
-                lambda _checked=False, choice=key: self.chosen.emit(choice)
-            )
-            group.addButton(button)
-            grid.addWidget(button, index // columns, index % columns)
-            self.buttons[key] = button
-
-        self.set_value(keys[0])
-
-    def value(self) -> str:
-        return next(
-            key for key, button in self.buttons.items() if button.isChecked()
-        )
-
-    def set_value(self, key: str) -> None:
-        self.buttons[key].setChecked(True)
-
-
-def _checked_key(buttons: dict[str, QPushButton]) -> str:
-    return next(key for key, button in buttons.items() if button.isChecked())
-
-
-def _hint_label(object_name: str = "opHint") -> QLabel:
-    label = QLabel()
-    label.setObjectName(object_name)
-    label.setWordWrap(True)
-
-    return label
-
-
-def _card() -> tuple[QFrame, QVBoxLayout]:
-    card = QFrame()
-    card.setObjectName("opCard")
-
-    layout = QVBoxLayout(card)
-    layout.setContentsMargins(16, 16, 16, 16)
-    layout.setSpacing(12)
-
-    return card, layout
 
 
 class EnhanceSettingsPanel(QWidget):
@@ -245,17 +121,17 @@ class EnhanceSettingsPanel(QWidget):
     # ------------------------------------------------------------------
 
     def _build_profile_card(self) -> QFrame:
-        card, layout = _card()
+        card, layout = settings_card()
 
         self.profile_caption = QLabel()
         self.profile_caption.setObjectName("opFieldLabel")
 
-        self.profile_grid = _ChoiceGrid(
+        self.profile_grid = ChoiceGrid(
             tuple(profile.value for profile in EnhancementProfile), 2
         )
         self.profile_grid.chosen.connect(self._on_profile_chosen)
 
-        self.profile_hint = _hint_label()
+        self.profile_hint = hint_label()
 
         self.advanced_toggle = QPushButton()
         self.advanced_toggle.setObjectName("opSecondaryButton")
@@ -289,10 +165,10 @@ class EnhanceSettingsPanel(QWidget):
         )
         layout.addWidget(color_field)
 
-        self.sliders: dict[str, _SliderRow] = {}
+        self.sliders: dict[str, SliderRow] = {}
 
         for key, minimum, maximum in _LEVEL_SLIDERS:
-            row = _SliderRow(minimum, maximum)
+            row = SliderRow(minimum, maximum)
             row.changed.connect(self._on_value_changed)
             layout.addWidget(row)
             self.sliders[key] = row
@@ -313,7 +189,7 @@ class EnhanceSettingsPanel(QWidget):
         layout.addWidget(deskew_field)
         layout.addWidget(self._build_angle_box())
 
-        self.edges_grid = _ChoiceGrid(tuple(mode.value for mode in EdgeMode), 1)
+        self.edges_grid = ChoiceGrid(tuple(mode.value for mode in EdgeMode), 1)
         self.edges_grid.set_value(EdgeMode.CLEAN.value)
         self.edges_grid.chosen.connect(self._on_layout_option_changed)
         edges_field, self.edges_caption = self._make_field(self.edges_grid)
@@ -321,7 +197,7 @@ class EnhanceSettingsPanel(QWidget):
 
         self.raster_check = OptionCheckBox()
         self.raster_check.toggled.connect(self._on_layout_option_changed)
-        self.raster_info = _hint_label("opWarning")
+        self.raster_info = hint_label("opWarning")
         layout.addWidget(self.raster_check)
         layout.addWidget(self.raster_info)
 
@@ -341,7 +217,7 @@ class EnhanceSettingsPanel(QWidget):
         for button in self.threshold_buttons.values():
             button.clicked.connect(self._on_value_changed)
 
-        self.threshold_row = _SliderRow(MIN_THRESHOLD, MAX_THRESHOLD)
+        self.threshold_row = SliderRow(MIN_THRESHOLD, MAX_THRESHOLD)
         self.threshold_row.changed.connect(self._on_value_changed)
 
         column.addWidget(mode_field)
@@ -362,19 +238,19 @@ class EnhanceSettingsPanel(QWidget):
         self.angle_caption.setBuddy(self.angle_input)
 
         limit = round(MAX_SKEW_ANGLE * _ANGLE_SCALE)
-        self.angle_slider = _Slider(-limit, limit)
+        self.angle_slider = Slider(-limit, limit)
         self.angle_slider.valueChanged.connect(self._on_angle_slid)
 
         # Sol uç saat yönü (negatif), sağ uç tersi (pozitif).
-        self.clockwise_label = _hint_label()
-        self.counter_label = _hint_label()
+        self.clockwise_label = hint_label()
+        self.counter_label = hint_label()
         self.counter_label.setAlignment(Qt.AlignmentFlag.AlignRight)
 
         ends = QHBoxLayout()
         ends.addWidget(self.clockwise_label, 1)
         ends.addWidget(self.counter_label, 1)
 
-        self.angle_hint = _hint_label()
+        self.angle_hint = hint_label()
 
         column.addWidget(angle_field)
         column.addWidget(self.angle_slider)
@@ -384,7 +260,7 @@ class EnhanceSettingsPanel(QWidget):
         return self.angle_box
 
     def _build_output_card(self) -> QFrame:
-        card, layout = _card()
+        card, layout = settings_card()
 
         pages_field, self.pages_caption, self.page_buttons = self._make_segment(
             _PAGE_MODES
@@ -400,8 +276,8 @@ class EnhanceSettingsPanel(QWidget):
 
         self.pages_input = self._make_line_edit()
         self.pages_input.textChanged.connect(self._on_selection_changed)
-        self.pages_hint = _hint_label()
-        self.pages_error = _hint_label("opWarning")
+        self.pages_hint = hint_label()
+        self.pages_error = hint_label("opWarning")
 
         self.page_toggle_button = QPushButton()
         self.page_toggle_button.setObjectName("opSecondaryButton")
@@ -438,9 +314,9 @@ class EnhanceSettingsPanel(QWidget):
         levels = {key: row.value() for key, row in self.sliders.items()}
 
         return ImageAdjustments(
-            color_mode=ColorMode(_checked_key(self.color_buttons)),
+            color_mode=ColorMode(checked_key(self.color_buttons)),
             threshold_mode=ThresholdMode(
-                _checked_key(self.threshold_buttons)
+                checked_key(self.threshold_buttons)
             ),
             threshold=self.threshold_row.value(),
             **levels,
@@ -449,7 +325,7 @@ class EnhanceSettingsPanel(QWidget):
     def options(self) -> ScanEnhancementOptions:
         """Sayfa seçimi hariç seçenekler (bkz. `selected_pages`)."""
         profile = self.profile()
-        deskew = DeskewMode(_checked_key(self.deskew_buttons))
+        deskew = DeskewMode(checked_key(self.deskew_buttons))
 
         return ScanEnhancementOptions(
             profile=profile,
@@ -470,7 +346,7 @@ class EnhanceSettingsPanel(QWidget):
 
     def selected_pages(self) -> tuple[bool, tuple[int, ...] | None]:
         """(geçerli mi, sayfalar); bütün sayfalar için sayfalar None."""
-        if _checked_key(self.page_buttons) == "all":
+        if checked_key(self.page_buttons) == "all":
             return True, None
 
         try:
@@ -591,13 +467,13 @@ class EnhanceSettingsPanel(QWidget):
 
     def _sync_visibility(self) -> None:
         black_white = (
-            _checked_key(self.color_buttons) == ColorMode.BLACK_WHITE.value
+            checked_key(self.color_buttons) == ColorMode.BLACK_WHITE.value
         )
         tr = self._language_manager.tr
 
         self.threshold_box.setVisible(black_white)
         self.threshold_row.setVisible(
-            _checked_key(self.threshold_buttons) == ThresholdMode.MANUAL.value
+            checked_key(self.threshold_buttons) == ThresholdMode.MANUAL.value
         )
 
         for key in _TONE_SLIDERS:
@@ -606,10 +482,10 @@ class EnhanceSettingsPanel(QWidget):
             row.setToolTip(tr("enhance.tone_disabled") if black_white else "")
 
         self.angle_box.setVisible(
-            _checked_key(self.deskew_buttons) == DeskewMode.MANUAL.value
+            checked_key(self.deskew_buttons) == DeskewMode.MANUAL.value
         )
         self.pages_box.setVisible(
-            _checked_key(self.page_buttons) == "selected"
+            checked_key(self.page_buttons) == "selected"
         )
 
     # ------------------------------------------------------------------
