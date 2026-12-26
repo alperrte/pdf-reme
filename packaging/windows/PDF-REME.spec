@@ -54,7 +54,6 @@ from pdf_reme.presentation.app_info import APP_VERSION  # noqa: E402
 EXCLUDED_RESOURCES = {
     RESOURCES_DIR / "images" / "app_images",
     RESOURCES_DIR / "images" / "git_images",
-    RESOURCES_DIR / "images" / "pdf-reme-logo-tr.png",
     RESOURCES_DIR / "images" / "pdf-reme-logo.jpeg",
 }
 

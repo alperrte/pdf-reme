@@ -3,8 +3,8 @@ import os
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Qt
-from PySide6.QtGui import QFontDatabase, QIcon, QPixmap
+from PySide6.QtCore import QObject
+from PySide6.QtGui import QFontDatabase, QIcon
 from PySide6.QtWidgets import QApplication, QWidget
 
 from pdf_reme.presentation.icons import use_only_app_icon_fonts
@@ -34,64 +34,13 @@ _THREAD_SWITCH_SECONDS = 0.001
 
 
 def get_app_icon() -> QIcon:
-    icon_path = (
-        BASE_DIR
-        / "resources"
-        / "images"
-        / "icon.png"
-    )
-
-    original = QPixmap(
-        str(icon_path)
-    )
-
-    if original.isNull():
-        print(
-            f"UYARI: Uygulama ikonu bulunamadı: {icon_path}"
-        )
-
-        return QIcon()
-
-    # Taskbar üzerinde ikonun biraz daha büyük
-    # görünmesi için tasarımı bozmadan kırpıyoruz.
-    crop_ratio = 0.12
-
-    crop_x = int(
-        original.width()
-        * crop_ratio
-    )
-
-    crop_y = int(
-        original.height()
-        * crop_ratio
-    )
-
-    cropped_width = (
-        original.width()
-        - (crop_x * 2)
-    )
-
-    cropped_height = (
-        original.height()
-        - (crop_y * 2)
-    )
-
-    cropped = original.copy(
-        crop_x,
-        crop_y,
-        cropped_width,
-        cropped_height,
-    )
-
-    zoomed = cropped.scaled(
-        256,
-        256,
-        Qt.AspectRatioMode.KeepAspectRatio,
-        Qt.TransformationMode.SmoothTransformation,
-    )
-
     return QIcon(
-        zoomed
+        str(
+            BASE_DIR
+            / "resources"
+            / "images"
+            / "icon.png"
+        )
     )
 
 

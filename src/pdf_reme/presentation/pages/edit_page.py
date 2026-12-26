@@ -1442,6 +1442,12 @@ class EditPage(QWidget):
 
         return "   •   ".join(parts)
 
+    def has_running_work(self) -> bool:
+        return self._runner.is_running
+
+    def has_unsaved_changes(self) -> bool:
+        return self._is_dirty()
+
     def shutdown(self) -> None:
         # Süren iş çalışma klasörünü kullanır; klasör ondan sonra silinir.
         self._runner.finish()

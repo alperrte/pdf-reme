@@ -44,43 +44,63 @@ AppPublisher={#AppPublisher}
 VersionInfoVersion={#AppVersion}
 DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}
-; Akis: Hos Geldiniz > Ozellikler > Kurulum Konumu > Ek Gorevler > Kuruluma Hazir > Kurulum > Tamamlandi
+; Yeni kurulum: Hos Geldiniz > Konum > Kisayol > Hazir > Kurulum > Tamamlandi
+; Guncelleme: Hos Geldiniz > Hazir > Kurulum > Tamamlandi (onceki secimler korunur)
+DisableWelcomePage=no
 DisableProgramGroupPage=yes
-DisableDirPage=no
+DisableDirPage=auto
 DisableReadyPage=no
 UninstallDisplayName={#AppName}
 UninstallDisplayIcon={app}\{#AppExeName}
 SetupIconFile=PDF-REME.ico
-WizardImageFile=assets\wizard-image.bmp
-WizardSmallImageFile=assets\wizard-small-image.bmp
+; Gorseller scripts\build_brand.py ile brand\ altindaki SVG'lerden uretilir.
+WizardImageFile=assets\wizard-164.png,assets\wizard-246.png,assets\wizard-328.png,assets\wizard-410.png
+WizardImageFileDynamicDark=assets\wizard-164.png,assets\wizard-246.png,assets\wizard-328.png,assets\wizard-410.png
+WizardSmallImageFile=assets\wizard-icon-58.png,assets\wizard-icon-92.png,assets\wizard-icon-119.png,assets\wizard-icon-147.png
+WizardSmallImageFileDynamicDark=assets\wizard-icon-58.png,assets\wizard-icon-92.png,assets\wizard-icon-119.png,assets\wizard-icon-147.png
 OutputDir=..\..\dist\installers
 OutputBaseFilename=PDF-REME-v{#AppVersion}-Setup
 Compression=lzma2/ultra64
 LZMAUseSeparateProcess=yes
 SolidCompression=yes
-WizardStyle=modern
+WizardStyle=modern dynamic windows11 hidebevels
+; Uygulamanin acik ve koyu tema zeminleri.
+WizardBackColor=#ffffff
+WizardBackColorDynamicDark=#0f1420
+WizardSmallImageBackColor=#ffffff
+WizardSmallImageBackColorDynamicDark=#0f1420
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=admin
 CloseApplications=yes
+; Kurulum sonunda Windows'a haber verir; kisayollarda eski simge onbellekte kalmaz.
+ChangesAssociations=yes
 
 [Languages]
 Name: "turkish"; MessagesFile: "compiler:Languages\Turkish.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Messages]
-turkish.WelcomeLabel2=PDF-REME — PDF belgelerini görüntülemek, düzenlemek, birleştirmek, bölmek, dönüştürmek, sıkıştırmak ve korumak için yerel çalışan masaüstü PDF aracı.%n%nKuruluma devam etmek için İleri'yi tıklayın.
-english.WelcomeLabel2=PDF-REME is a local desktop tool for viewing, editing, merging, splitting, converting, compressing and protecting PDF documents.%n%nClick Next to continue.
-turkish.FinishedLabel=PDF-REME başarıyla kuruldu.
-english.FinishedLabel=PDF-REME has been successfully installed.
+turkish.WelcomeLabel1=PDF-REME {#AppVersion}
+english.WelcomeLabel1=PDF-REME {#AppVersion}
+turkish.WelcomeLabel2=PDF belgelerinizi birleştirin, bölün, sıkıştırın, dönüştürün ve düzenleyin.%n%nBelgeleriniz bilgisayarınızda işlenir, hiçbir yere gönderilmez.
+english.WelcomeLabel2=Merge, split, compress, convert and edit your PDF documents.%n%nYour documents are processed on your computer and are not sent anywhere.
+turkish.FinishedHeadingLabel=PDF-REME hazır
+english.FinishedHeadingLabel=PDF-REME is ready
+turkish.FinishedLabel=PDF-REME {#AppVersion} bilgisayarınıza kuruldu.
+turkish.FinishedLabelNoIcons=PDF-REME {#AppVersion} bilgisayarınıza kuruldu.
+english.FinishedLabel=PDF-REME {#AppVersion} has been installed on your computer.
+english.FinishedLabelNoIcons=PDF-REME {#AppVersion} has been installed on your computer.
+turkish.ReadyLabel2a=Kurulumu başlatmak için Kur düğmesine, seçimlerinizi değiştirmek için Önceki düğmesine tıklayın.
+turkish.ReadyLabel2b=Kurulumu başlatmak için Kur düğmesine tıklayın.
+turkish.SelectDirBrowseLabel=Farklı bir klasör seçmek için Göz at düğmesini kullanın.
+english.SelectDirBrowseLabel=Use Browse to choose a different folder.
 
 [CustomMessages]
-turkish.FeaturesPageCaption=PDF-REME ile neler yapabilirsiniz?
-turkish.FeaturesPageSubCaption=Kuruluma devam etmeden önce öne çıkan özelliklere göz atın.
-turkish.FeaturesPageBody=• PDF görüntüleme ve sayfa düzenleme%n• PDF birleştirme ve bölme%n• Görsel ve Office belgelerini PDF'ye dönüştürme%n• PDF sıkıştırma%n• Taranmış sayfaları iyileştirme%n• Bates numaralandırma%n• Parola ile koruma ve şifre kaldırma%n• Yerel kütüphane (dosyalarınız cihazınızda kalır)%n• Türkçe / İngilizce dil desteği%n• Açık / Koyu tema
-english.FeaturesPageCaption=What can you do with PDF-REME?
-english.FeaturesPageSubCaption=A quick look at the main features before you continue.
-english.FeaturesPageBody=• View PDFs and edit pages%n• Merge and split PDFs%n• Convert images and Office documents to PDF%n• Compress PDFs%n• Clean up scanned pages%n• Bates numbering%n• Password-protect PDFs and remove passwords%n• Local library (your files stay on your device)%n• Turkish / English language support%n• Light / Dark theme
+turkish.UpdateWelcome=Bilgisayarınızda PDF-REME %1 kurulu. Bu kurulum onu {#AppVersion} sürümüne günceller.%n%nBelgeleriniz, kütüphaneniz ve ayarlarınız olduğu gibi kalır.
+english.UpdateWelcome=PDF-REME %1 is installed on your computer. This will update it to version {#AppVersion}.%n%nYour documents, library and settings stay as they are.
+turkish.RepairWelcome=PDF-REME {#AppVersion} bilgisayarınızda zaten kurulu. Devam ederseniz program dosyaları yenilenir.%n%nBelgeleriniz, kütüphaneniz ve ayarlarınız olduğu gibi kalır.
+english.RepairWelcome=PDF-REME {#AppVersion} is already installed on your computer. Continuing will refresh the program files.%n%nYour documents, library and settings stay as they are.
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
@@ -107,28 +127,53 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; WorkingDir: "
 Filename: "{app}\{#AppExeName}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
 
 [Code]
+const
+  { Iki ad da presentation\update_installer.py ile aynidir. }
+  InstallingMutex = 'PDF-REME-Setup-Installing';
+  WaitingMutex = 'PDF-REME-Update-Waiting';
+  AppCloseStepMs = 100;
+  AppCloseSteps = 150;
+  UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{6F0B7C52-3D1A-4E0F-9B6A-8C2E5A41D7F3}_is1';
+
 function IsUpgrade: Boolean;
 begin
   Result := FileExists(ExpandConstant('{app}\unins000.exe'))
     and FileExists(ExpandConstant('{app}\{#AppExeName}'));
 end;
 
-procedure InitializeWizard();
-var
-  FeaturesPage: TWizardPage;
-  Body: TNewStaticText;
+function InstalledVersion: String;
 begin
-  FeaturesPage := CreateCustomPage(wpWelcome,
-    CustomMessage('FeaturesPageCaption'),
-    CustomMessage('FeaturesPageSubCaption'));
+  if not RegQueryStringValue(HKA, UninstallKey, 'DisplayVersion', Result) then
+    Result := '';
+end;
 
-  Body := TNewStaticText.Create(WizardForm);
-  Body.Parent := FeaturesPage.Surface;
-  Body.AutoSize := False;
-  Body.WordWrap := True;
-  Body.Left := 0;
-  Body.Top := 0;
-  Body.Width := FeaturesPage.SurfaceWidth;
-  Body.Height := FeaturesPage.SurfaceHeight;
-  Body.Caption := CustomMessage('FeaturesPageBody');
+procedure InitializeWizard();
+begin
+  if InstalledVersion = '{#AppVersion}' then
+    WizardForm.WelcomeLabel2.Caption := CustomMessage('RepairWelcome')
+  else if InstalledVersion <> '' then
+    WizardForm.WelcomeLabel2.Caption :=
+      FmtMessage(CustomMessage('UpdateWelcome'), [InstalledVersion]);
+end;
+
+{ Guncellemeyi baslatan uygulama, kurulum gercekten baslayinca kapanir. }
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Step: Integer;
+begin
+  CreateMutex(InstallingMutex);
+
+  for Step := 1 to AppCloseSteps do
+  begin
+    if not CheckForMutexes(WaitingMutex) then
+      Break;
+    Sleep(AppCloseStepMs);
+  end;
+
+  Result := '';
+end;
+
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  Result := (PageID = wpSelectTasks) and (InstalledVersion <> '');
 end;

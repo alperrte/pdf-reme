@@ -1,223 +1,122 @@
 <p align="center">
-  <a href="README.md">🇹🇷 Türkçe</a> &nbsp;|&nbsp; 🇬🇧 English
+  <a href="README.md">Türkçe</a> &nbsp;|&nbsp; English
 </p>
 
 <p align="center">
-  <img src="src/pdf_reme/resources/images/git_images/banner.png" alt="PDF-REME" width="100%" />
+  <a href="https://alperrte.github.io/pdf-reme/en/"><img src="docs/images/banner-en.png" alt="PDF-REME: your PDFs stay on your computer" width="100%" /></a>
+</p>
+
+<h1 align="center">PDF-REME</h1>
+
+<p align="center">
+  Merge, split, edit and compress PDFs, clean up scans, add Bates numbers and convert Office files.<br />
+  Free and open source, for Windows. Your documents never leave your computer.
 </p>
 
 <p align="center">
-  A locally operated desktop tool that brings PDF viewing, page editing, merging, splitting, conversion,<br />
-  compression, and security into one modern application.
+  <a href="https://github.com/alperrte/pdf-reme/releases/latest"><img src="https://img.shields.io/badge/Download%20for%20Windows-1F52E0?style=for-the-badge" alt="Download for Windows" height="40" /></a>
+  &nbsp;
+  <a href="https://alperrte.github.io/pdf-reme/en/"><img src="https://img.shields.io/badge/Website-0F1A36?style=for-the-badge" alt="Website" height="40" /></a>
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-v1.4.0-2563EB" alt="Version 1.4.0" />
-  <img src="https://img.shields.io/badge/Platform-Windows%20x64-0078D4?logo=windows11&amp;logoColor=white" alt="Windows x64" />
-  <img src="https://img.shields.io/badge/Document%20Processing-Local-059669" alt="Local document processing" />
-  <img src="https://img.shields.io/badge/Python-3776AB?logo=python&amp;logoColor=white" alt="Python" />
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-D22128" alt="Apache License 2.0" /></a>
+  <a href="https://github.com/alperrte/pdf-reme/releases/latest"><img src="https://img.shields.io/github/v/release/alperrte/pdf-reme?label=version&amp;color=1F52E0" alt="Latest version" /></a>
+  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011%20x64-1F52E0" alt="Windows 10 and 11, 64-bit" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-E3242B" alt="Apache License 2.0" /></a>
 </p>
 
-## 📥 Download
+![Compress screen: level selection and estimated result](website/public/screens/en/compress-1600.webp)
 
-PDF-REME is published for Windows in two package formats on [GitHub Releases](https://github.com/alperrte/pdf-reme/releases).
+## Features
 
-| Package | Best for | How to use it |
-| --- | --- | --- |
-| **Windows Setup** — `PDF-REME-vX.X.X-Setup.exe` | Users who prefer a standard Windows installation | Run the setup wizard, then use PDF-REME like a regular installed app through the Start menu or the optional desktop shortcut. |
-| **Portable** — `PDF-REME-vX.X.X-Portable.zip` | Users who do not want to install the app | Download the ZIP, extract it to a folder, and run `PDF-REME.exe`. |
-
-<p align="center">
-  <a href="https://github.com/alperrte/pdf-reme/releases"><strong>Open GitHub Releases →</strong></a>
-</p>
-
-The Setup and Portable packages provide the same application features in each release. The Portable package keeps settings and application data in the Windows user documents area; only the program files are portable.
-
-## What is PDF-REME?
-
-PDF-REME is an open-source Windows application that brings everyday PDF and document tasks into a single PySide6 desktop interface. Documents are not uploaded to a web service for processing: viewing, editing, conversion, compression, and security operations run on the user’s own computer.
-
-Its local library provides one place to manage imported and generated documents, favorites, recent files, and the trash. Editing in V1 is page-based; direct editing of text and objects inside a PDF is planned for a future release.
-
-## ✨ V1 features
-
-### PDF tools
-
-- View PDF documents
-- Merge multiple PDFs while preserving their selected order
-- Split a PDF by page selection, custom groups, or number of parts
-- Reorder, swap, delete, rotate, and duplicate pages
-- Insert pages from another PDF or add a new blank page
-- Export selected pages as a new PDF
-- Undo and redo page-editing operations
-
-### Conversion
-
-- Convert JPG, JPEG, and PNG images to PDF
-- Export all or selected PDF pages as JPG images
-- Convert DOC and DOCX documents to PDF
-- Convert PPT and PPTX presentations to PDF
-- Convert XLS and XLSX workbooks to PDF
-
-Office → PDF conversion runs locally through the LibreOffice Runtime included with the distribution packages.
-
-### Compression and security
-
-- Light, Balanced, Strong, and Custom PDF compression profiles
-- Optional target size, estimated result, and cancellable compression
-- Color mode: original colors, grayscale, or black and white
-- Compression that preserves text, links, bookmarks, and forms; pages are converted to images only with your permission
-- Protect a PDF with a user password
-- Create an unlocked copy of a protected PDF when the password is known
-- AES-256-based PDF encryption
-
-| Profile | Image resolution | Image quality |
-| --- | --- | --- |
-| Light | 150–220 DPI | 85 |
-| Balanced | 96–144 DPI | 72 |
-| Strong | 72–100 DPI | 52 |
-| Custom | 36–600 DPI | 10–100 |
-
-Compression limits:
-
-- Savings depend on the document. PDFs with photos and color scans shrink the most; text-heavy or already compressed PDFs shrink little, or the original is kept.
-- Digitally signed and password-protected PDFs are not compressed.
-- Not every document can reach a target size; in that case you get the smallest result and see how far over it is.
-
-Measurements (Turkish): [V1.4 report](docs/benchmarks/v1.4.md), [V1.1 compression report](docs/benchmarks/v1.1.md). Release changes: [CHANGELOG.md (Turkish)](CHANGELOG.md).
-
-### Scan and image enhancement (V1.2)
-
-- Automatic, Text Document, Black and White, Faded Document, Color Document, and Custom profiles
-- Deskew, background and shadow cleanup, noise reduction, contrast, brightness, and sharpness
-- Before/after comparison with a draggable divider before you save
-- All pages or selected pages, with progress and cancel
-- Pages that are not scans stay as they are; OCR text stays aligned with the corrected image
-
-Enhancement is not text recognition (OCR) and does not invent missing detail. Limits and measurements: [V1.2 enhancement report (Turkish)](docs/benchmarks/v1.2.md).
-
-### Bates numbering (V1.3)
-
-- Add sequential numbers such as `ZETA-000001` or `CASE-000001-2026` to one or more PDFs
-- Prefix, suffix, starting number, number of digits, and increment; Latin, Arabic, Chinese, and other scripts
-- Continue across documents or restart in each one; the list shows every document's number range
-- Nine positions, margins, font, size, color, background, and opacity
-- All, odd, even, or selected pages
-- Live preview on the real page
-- A warning and a better position when the number covers existing content
-
-The numbers are selectable text. Each document is saved as a new PDF and the source files are not changed. Limits and measurements: [V1.3 Bates report (Turkish)](docs/benchmarks/v1.3.md).
-
-### Document management
-
-- Local library for imported and generated documents
-- Favorites and recent files
-- Move to trash, restore, and permanently delete; documents in the trash are deleted after 30 days
-- Generate new outputs without modifying source files
-
-### User experience
-
-- Turkish and English interface
-- Light and dark themes
-- Modern desktop interface with quick access to common tasks
-- Offline use for core document operations
-
-## 🖥️ Product screenshots
-
-<table>
-  <tr>
-    <td width="50%" valign="top">
-      <img src="src/pdf_reme/resources/images/app_images/arayuz.png" alt="PDF-REME dashboard" width="100%" />
-      <br /><strong>Dashboard</strong> — Quick access to common tools and recent documents.
-    </td>
-    <td width="50%" valign="top">
-      <img src="src/pdf_reme/resources/images/app_images/kutuphane.png" alt="PDF-REME library" width="100%" />
-      <br /><strong>Library</strong> — Manage imported and generated documents in one place.
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <img src="src/pdf_reme/resources/images/app_images/edit.png" alt="PDF-REME page editor" width="100%" />
-      <br /><strong>Edit PDF</strong> — Reorder, delete, rotate, duplicate, and insert pages.
-    </td>
-    <td width="50%" valign="top">
-      <img src="src/pdf_reme/resources/images/app_images/convert.png" alt="PDF-REME conversion screen" width="100%" />
-      <br /><strong>Convert</strong> — Local workflows for images and Office documents.
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <img src="src/pdf_reme/resources/images/app_images/merge.png" alt="PDF-REME merge screen" width="100%" />
-      <br /><strong>Merge PDFs</strong> — Combine multiple files into one PDF in the chosen order.
-    </td>
-    <td width="50%" valign="top">
-      <img src="src/pdf_reme/resources/images/app_images/split.png" alt="PDF-REME split screen" width="100%" />
-      <br /><strong>Split PDF</strong> — Separate pages or sections into individual PDF files.
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <img src="src/pdf_reme/resources/images/app_images/compress.png" alt="PDF-REME compression screen" width="100%" />
-      <br /><strong>Compress PDF</strong> — Four profiles, a target size, and an estimated result.
-    </td>
-    <td width="50%" valign="top">
-      <img src="src/pdf_reme/resources/images/app_images/encrypt.png" alt="PDF-REME encryption screen" width="100%" />
-      <br /><strong>Encrypt PDF</strong> — Protect documents with a password and AES-256 encryption.
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <img src="src/pdf_reme/resources/images/app_images/enhance.png" alt="PDF-REME scan enhancement screen" width="100%" />
-      <br /><strong>Enhance Scans</strong> (V1.2) — Clean up scanned pages and compare before and after.
-    </td>
-    <td width="50%" valign="top">
-      <img src="src/pdf_reme/resources/images/app_images/bates.png" alt="PDF-REME Bates numbering screen" width="100%" />
-      <br /><strong>Bates Numbering</strong> (V1.3) — Add continuous numbers across several PDFs.
-    </td>
-  </tr>
-</table>
-
-## 📁 Supported formats
-
-| Operation | Formats |
+| Tool | What it does |
 | --- | --- |
-| Viewing and PDF tools | PDF |
-| Image → PDF | JPG, JPEG, PNG → PDF |
-| PDF → Image | PDF → JPG |
-| Word → PDF | DOC, DOCX → PDF |
-| PowerPoint → PDF | PPT, PPTX → PDF |
-| Excel → PDF | XLS, XLSX → PDF |
+| **Merge, split** | Joins files in your order; extracts selected pages, groups or equal parts. |
+| **Edit pages** | Reorder, rotate, delete, duplicate, add a blank page or pages from another PDF; undo and redo. |
+| **Compress** | Light, Balanced, Strong and Custom levels, target size, estimated result, grayscale or black and white. |
+| **Enhance scans** | Fixes skew, shadows, noise and faded text, with a before/after view. It is not OCR. |
+| **Bates numbers** | Continuous numbers across documents, nine positions, live preview and an overlap warning. |
+| **Convert** | Word, PowerPoint, Excel and images to PDF; PDF to JPG. No Office installation needed. |
+| **Encrypt** | Adds an AES-256 password; unlocks a PDF when you know its password. |
+| **Library** | Search, favorites, recent files and a trash that keeps documents for 30 days. |
 
-## 🔒 Local processing
+Turkish and English interface, light and dark theme.
 
-Document viewing and processing workflows run on the local machine; files are not sent to a remote service for conversion or editing. The application may use a network connection only to check GitHub releases when requested by the user or enabled in settings.
+![Enhance Scans screen: the same page before and after](website/public/screens/en/enhance-1600.webp)
 
-## 🧰 Technology stack
+![Bates Numbering screen: number ranges and live preview](website/public/screens/en/bates-1600.webp)
 
-<p align="center">
-  <img src="src/pdf_reme/resources/images/git_images/tech-stack.png" alt="PDF-REME technology stack" width="100%" />
-</p>
+![Edit pages screen in the dark theme](website/public/screens/en/edit-dark-1600.webp)
 
-## 🗺️ Roadmap
+### Good to know
 
-<p align="center">
-  <img src="src/pdf_reme/resources/images/git_images/yol-haritasi.png" alt="PDF-REME roadmap" width="100%" />
-</p>
+- Your source file never changes; every result is a new file.
+- Compression gains depend on the document. PDFs with photos and scans shrink a lot, text-heavy ones only a little.
+- Encrypted and digitally signed PDFs are not compressed.
+- Editing works on pages; changing the text inside a document is planned for V2.
 
-V1.1.0 brought advanced PDF compression, V1.2.0 added scan and image enhancement, and V1.3.0 added Bates numbering. V1.4.0 added the missing color mode and completed the V1 column in the image ([item-by-item test, Turkish](docs/roadmap/v1.4.md#v1-sütununun-işlevsel-denemesi)). The development plan continues with content-level editing and PDF → Office conversion in V2, translation and digital signatures in V3, and local AI features in V4. These capabilities are not part of V1.
+Measurements and limits: [V1.4](docs/benchmarks/v1.4.md) · [Bates](docs/benchmarks/v1.3.md) · [Scan enhancement](docs/benchmarks/v1.2.md) · [Compression](docs/benchmarks/v1.1.md) (in Turkish)
 
-## 💻 System requirements
+## Supported formats
 
-- 64-bit Windows
-- Windows Setup or Portable distribution package
-- No separate LibreOffice installation is required for Office → PDF conversion; the necessary Runtime is included
+| From | To |
+| --- | --- |
+| DOC, DOCX, PPT, PPTX, XLS, XLSX | PDF |
+| JPG, JPEG, PNG | PDF |
+| PDF | PDF, JPG |
 
-## 📄 License
+## Installation
 
-PDF-REME is licensed under the [Apache License 2.0](LICENSE). Licenses of the bundled components: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+Download a package from the [latest release](https://github.com/alperrte/pdf-reme/releases/latest). Both have the same features.
 
-## 👨‍💻 Developer
+| Package | How to use it |
+| --- | --- |
+| **Setup.exe** | Run it. A new version installs over the old one and keeps your documents and settings. |
+| **Portable.zip** | Extract it to a new folder and open `PDF-REME.exe`. Settings and the library live in your Windows user folder. |
 
-**PDF-REME**<br />
-Developed by [Alper Temiz](https://github.com/alperrte).
+The packages are not code-signed yet, so Windows may show an “Unknown publisher” warning. You can compare your download with `SHA256SUMS.txt` on the same page.
+
+**Requirements:** 64-bit Windows 10 or 11. The LibreOffice component used for Office conversion is included.
+
+## Local processing and updates
+
+Every tool works without the internet, and documents are not sent to any service. The app goes online only for updates:
+
+- If you allow it, the app asks GitHub at most once a day whether there is a new version. You can turn this off in Settings.
+- When there is one, it shows the release notes and the size. If you choose “Download now”, it downloads the official package from this repository and verifies its SHA-256 hash.
+- Nothing is downloaded or installed without your approval.
+
+## Roadmap
+
+![Roadmap: V1 complete; V2 PDF editor, V3 translation and digital signatures, V4 local AI planned](docs/images/roadmap-en.png)
+
+| Version | Status | What it brings |
+| --- | --- | --- |
+| V1.0.0 | Complete | PDF tools, Office conversion, encryption and the library |
+| V1.1.0 | Complete | Advanced compression with a target size |
+| V1.2.0 | Complete | Scan enhancement |
+| V1.3.0 | Complete | Bates numbering |
+| V1.4.0 | Complete | Color mode, faster start, smaller packages |
+| V2 | Planned | A real PDF editor and PDF to Office conversion |
+| V3 | Planned | Translation and digital signatures |
+| V4 | Planned | AI that works offline |
+
+All changes: [CHANGELOG.md](CHANGELOG.md) (in Turkish)
+
+## Development
+
+Written with Python 3.10, PySide6, pikepdf and OpenCV; conversions use LibreOffice.
+
+```powershell
+python -m venv venv
+venv\Scripts\python.exe -m pip install -r requirements.txt
+venv\Scripts\python.exe start_app.py
+```
+
+Rules and tests: [AGENTS.md](AGENTS.md). Website: [website/](website).
+
+## Reporting problems and licence
+
+Report bugs and ideas on [GitHub Issues](https://github.com/alperrte/pdf-reme/issues). Please do not attach personal documents.
+
+PDF-REME is developed by [Alper Temiz](https://github.com/alperrte) and licensed under the [Apache License 2.0](LICENSE). Licences of the bundled components: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

@@ -76,6 +76,14 @@ def wait_for_abandoned_tasks() -> None:
         _abandoned.pop().wait()
 
 
+# Sonucu beklenen `call_in_background` işleri.
+_active_calls: list[QThread] = []
+
+
+def is_call_in_progress() -> bool:
+    return bool(_active_calls)
+
+
 def call_in_background(function: Callable[..., object], *args, **kwargs):
     """İşlevi iş parçacığında çalıştırıp sonucunu bekler; hatası çağırana iletilir.
 
@@ -101,11 +109,13 @@ def call_in_background(function: Callable[..., object], *args, **kwargs):
     thread.finished.connect(loop.quit)
     thread.start()
     cursor_timer.start(_WAIT_CURSOR_DELAY_MS)
+    _active_calls.append(thread)
 
     loop.exec(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
 
     # Uygulama kapanırken döngü işten önce biter.
     thread.wait()
+    _active_calls.remove(thread)
 
     if cursor_timer.isActive():
         cursor_timer.stop()

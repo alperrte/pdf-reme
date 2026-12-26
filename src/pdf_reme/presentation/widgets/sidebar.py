@@ -136,7 +136,7 @@ class Sidebar(QFrame):
             Path(__file__).resolve().parents[2]
             / "resources"
             / "images"
-            / "sidebar-icon.png"
+            / "icon.png"
         )
 
         pixmap = QPixmap(

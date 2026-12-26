@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from PySide6.QtCore import QSettings
 
@@ -6,6 +6,7 @@ from pdf_reme.presentation.i18n import DEFAULT_LANGUAGE, SUPPORTED_LANGUAGES
 from pdf_reme.presentation.theme import DEFAULT_THEME, THEMES
 
 COMPRESS_LEVELS = ("light", "balanced", "strong")
+UPDATE_CHECK_INTERVAL = timedelta(hours=24)
 
 _KEY_STARTUP_ANIMATION = "startup/animation"
 _KEY_THEME_ANIMATION = "appearance/theme_animation"
@@ -13,6 +14,8 @@ _KEY_LANGUAGE_ANIMATION = "appearance/language_animation"
 _KEY_COMPRESS_LEVEL = "defaults/compress_level"
 _KEY_SPLIT_KEEP_REST = "defaults/split_keep_rest"
 _KEY_AUTO_UPDATE_CHECK = "updates/auto_check"
+_KEY_SKIPPED_VERSION = "updates/skipped_version"
+_KEY_LAST_UPDATE_CHECK = "updates/last_check"
 _KEY_TRASH_RETENTION_START = "trash/retention_start"
 
 # Kalıcı başlangıç varsayılanları: mevcut anahtar adları (geriye uyumluluk
@@ -84,11 +87,46 @@ def set_split_keep_rest(enabled: bool) -> None:
 
 
 def auto_update_check() -> bool:
-    return _as_bool(_settings().value(_KEY_AUTO_UPDATE_CHECK), False)
+    return _as_bool(_settings().value(_KEY_AUTO_UPDATE_CHECK), True)
 
 
 def set_auto_update_check(enabled: bool) -> None:
     _settings().setValue(_KEY_AUTO_UPDATE_CHECK, bool(enabled))
+
+
+def auto_update_check_chosen() -> bool:
+    """Kullanıcı (ya da eski bir sürüm) bu ayarı hiç yazdıysa True."""
+    return _settings().value(_KEY_AUTO_UPDATE_CHECK) is not None
+
+
+def skipped_update_version() -> str:
+    return str(_settings().value(_KEY_SKIPPED_VERSION) or "")
+
+
+def set_skipped_update_version(version: str) -> None:
+    _settings().setValue(_KEY_SKIPPED_VERSION, version)
+
+
+def update_check_due(now: datetime) -> bool:
+    """Son başarılı otomatik denetimin üzerinden süre geçtiyse True.
+
+    `now` saat dilimlidir; gelecekteki bir kayıt (saat geri alınmış)
+    süresi dolmuş sayılır.
+    """
+    try:
+        elapsed = now - datetime.fromisoformat(
+            str(_settings().value(_KEY_LAST_UPDATE_CHECK))
+        )
+
+    # Kayıt yok, bozuk ya da saat dilimsiz.
+    except (ValueError, TypeError):
+        return True
+
+    return not timedelta() <= elapsed < UPDATE_CHECK_INTERVAL
+
+
+def record_update_check(now: datetime) -> None:
+    _settings().setValue(_KEY_LAST_UPDATE_CHECK, now.isoformat())
 
 
 def trash_retention_start(now: datetime) -> datetime:

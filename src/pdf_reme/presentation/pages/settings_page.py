@@ -44,6 +44,8 @@ class SettingsPage(QWidget):
 
     # Araç sayfalarının varsayılanlarını yeniden okuması için.
     defaults_changed = Signal()
+    # Yeni sürüm penceresi istendi (UpdateResult).
+    update_requested = Signal(object)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -51,8 +53,6 @@ class SettingsPage(QWidget):
         self._language_manager = get_language_manager()
         self._theme_manager = get_theme_manager()
 
-        self._update_url = ""
-        self._silent_check = False
         self._last_update_result: UpdateResult | None = None
 
         self._checker = UpdateChecker(self)
@@ -334,7 +334,7 @@ class SettingsPage(QWidget):
         self._check_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self._check_button.clicked.connect(self._on_check_clicked)
 
-        self._download_button = self._button(self._on_open_download)
+        self._download_button = self._button(self._on_show_update)
         self._download_button.hide()
 
         update_row = QHBoxLayout()
@@ -351,7 +351,9 @@ class SettingsPage(QWidget):
         layout.addWidget(self._update_status)
 
         self._auto_update_check = OptionCheckBox()
-        self._auto_update_check.toggled.connect(
+        # `toggled` değil: değeri programdan yüklemek seçim sayılıp
+        # saklanmasın (ilk açılış sorusu buna bakar).
+        self._auto_update_check.clicked.connect(
             app_settings.set_auto_update_check
         )
 
@@ -384,7 +386,7 @@ class SettingsPage(QWidget):
             app_settings.language_animation()
         )
         self._keep_rest_check.setChecked(app_settings.split_keep_rest())
-        self._auto_update_check.setChecked(app_settings.auto_update_check())
+        self.sync_auto_update()
 
         self._level_buttons[app_settings.default_compress_level()].setChecked(
             True
@@ -405,6 +407,9 @@ class SettingsPage(QWidget):
         if language in self._language_buttons:
             self._language_buttons[language].setChecked(True)
 
+    def sync_auto_update(self) -> None:
+        self._auto_update_check.setChecked(app_settings.auto_update_check())
+
     def refresh(self) -> None:
         """Sayfa her açıldığında görünüm segmentlerini ve depolama özetini
         tazeler (kenar çubuğundan yapılan anlık değişiklikler kalıcı
@@ -412,6 +417,7 @@ class SettingsPage(QWidget):
         tr = self._language_manager.tr
 
         self._sync_appearance()
+        self.sync_auto_update()
 
         try:
             summary = call_in_background(backend_gateway.storage_summary)
@@ -551,57 +557,35 @@ class SettingsPage(QWidget):
     def _on_open_github(self) -> None:
         QDesktopServices.openUrl(QUrl(GITHUB_URL))
 
-    def _on_open_download(self) -> None:
-        if self._update_url:
-            QDesktopServices.openUrl(QUrl(self._update_url))
-
     # ------------------------------------------------------------------
     # Güncelleme denetimi
     # ------------------------------------------------------------------
 
     def _on_check_clicked(self) -> None:
-        self._start_check(silent=False)
-
-    def run_startup_check(self) -> None:
-        """'Açılışta denetle' açıksa sessizce sorgular; yalnız yeni sürümde uyarır."""
-        if app_settings.auto_update_check():
-            self._start_check(silent=True)
-
-    def _start_check(self, *, silent: bool) -> None:
         if self._checker.is_running:
             return
 
-        tr = self._language_manager.tr
-
-        self._silent_check = silent
         self._last_update_result = None
-
-        if not silent:
-            self._check_button.setEnabled(False)
-            self._download_button.hide()
-            self._update_status.setText(tr("settings.checking"))
-            self._update_status.show()
+        self._check_button.setEnabled(False)
+        self._download_button.hide()
+        self._update_status.setText(
+            self._language_manager.tr("settings.checking")
+        )
+        self._update_status.show()
 
         self._checker.check()
 
     def _on_update_result(self, result: UpdateResult) -> None:
         self._last_update_result = result
         self._check_button.setEnabled(True)
-
-        if self._silent_check:
-            self._silent_check = False
-
-            if result.status == STATUS_UPDATE_AVAILABLE:
-                self._prompt_update(result)
-
-            return
-
         self._show_update_result(result)
+
+    def _on_show_update(self) -> None:
+        self.update_requested.emit(self._last_update_result)
 
     def _show_update_result(self, result: UpdateResult) -> None:
         tr = self._language_manager.tr
 
-        self._update_url = result.url
         self._download_button.setVisible(
             result.status == STATUS_UPDATE_AVAILABLE
         )
@@ -621,26 +605,6 @@ class SettingsPage(QWidget):
 
         self._update_status.setText(text)
         self._update_status.show()
-
-    def _prompt_update(self, result: UpdateResult) -> None:
-        tr = self._language_manager.tr
-
-        self._show_update_result(result)
-
-        opened = AppDialog.ask(
-            self,
-            title=tr("settings.update_available").format(
-                version=result.version
-            ),
-            body=tr("settings.version").format(version=APP_VERSION),
-            confirm_text=tr("settings.update_download"),
-            cancel_text=tr("settings.update_later"),
-            variant="info",
-            icon_name="fa5s.download",
-        )
-
-        if opened:
-            self._on_open_download()
 
     # ------------------------------------------------------------------
     # Çeviri / tema
@@ -693,7 +657,7 @@ class SettingsPage(QWidget):
             tr("settings.version").format(version=APP_VERSION)
         )
         self._check_button.setText(tr("settings.check_updates"))
-        self._download_button.setText(tr("settings.update_download"))
+        self._download_button.setText(tr("settings.update_show"))
         self._auto_update_check.setText(tr("settings.auto_update"))
         self._auto_update_hint.setText(tr("settings.auto_update_hint"))
         self._open_logs_button.setText(tr("settings.open_logs"))
@@ -714,4 +678,4 @@ class SettingsPage(QWidget):
         pass
 
     def shutdown(self) -> None:
-        pass
+        self._checker.abort()

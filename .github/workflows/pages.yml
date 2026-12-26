@@ -1,0 +1,56 @@
+name: website
+
+# Site yalnızca depo değişkeni PUBLISH_WEBSITE "true" ise yayınlanır.
+on:
+  push:
+    branches: [main]
+    paths: ["website/**", ".github/workflows/pages.yml"]
+  release:
+    types: [released]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # Yayın olayı etikette çalışır, Pages ise yalnızca main'den yayın kabul eder.
+  refresh-after-release:
+    if: github.event_name == 'release' && vars.PUBLISH_WEBSITE == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - run: gh workflow run pages.yml --repo "$GITHUB_REPOSITORY" --ref main
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  publish:
+    if: >-
+      github.event_name != 'release' && github.ref == 'refs/heads/main'
+      && vars.PUBLISH_WEBSITE == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: node website/build.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: website/dist
+      - id: deployment
+        uses: actions/deploy-pages@v5

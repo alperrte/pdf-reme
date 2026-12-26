@@ -26,7 +26,7 @@ LOGO_PATH = (
     Path(__file__).resolve().parents[2]
     / "resources"
     / "images"
-    / "pdf-reme-icon.png"
+    / "icon.png"
 )
 
 WORD_ITEMS = (

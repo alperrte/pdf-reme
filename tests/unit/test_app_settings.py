@@ -1,6 +1,6 @@
 """Uygulama ayarları — QSettings gerçek kayıt defteri yerine tmp'ye yönlendirilir."""
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from PySide6.QtCore import QCoreApplication, QSettings
@@ -40,7 +40,49 @@ def test_defaults():
     assert app_settings.language_animation() is True
     assert app_settings.default_compress_level() == "balanced"
     assert app_settings.split_keep_rest() is True
+    assert app_settings.auto_update_check() is True
+    assert app_settings.auto_update_check_chosen() is False
+    assert app_settings.skipped_update_version() == ""
+
+
+def test_stored_update_opt_out_stays_off():
+    app_settings.set_auto_update_check(False)
+
     assert app_settings.auto_update_check() is False
+    assert app_settings.auto_update_check_chosen() is True
+
+
+def test_skipped_version_is_stored():
+    app_settings.set_skipped_update_version("1.5.0")
+
+    assert app_settings.skipped_update_version() == "1.5.0"
+
+
+@pytest.mark.parametrize(
+    ("age", "due"),
+    [
+        (timedelta(hours=1), False),
+        (timedelta(hours=23, minutes=59), False),
+        (timedelta(hours=24), True),
+        (timedelta(days=30), True),
+        # Saat geri alınmışsa kayıt gelecekte kalır.
+        (timedelta(hours=-1), True),
+    ],
+)
+def test_automatic_check_runs_once_a_day(age, due):
+    now = datetime(2026, 12, 26, 12, tzinfo=timezone.utc)
+    assert app_settings.update_check_due(now) is True
+
+    app_settings.record_update_check(now - age)
+
+    assert app_settings.update_check_due(now) is due
+
+
+@pytest.mark.parametrize("stored", ["bozuk", "2026-12-26T12:00:00"])
+def test_unreadable_last_check_counts_as_due(stored):
+    QSettings().setValue("updates/last_check", stored)
+
+    assert app_settings.update_check_due(datetime.now(timezone.utc)) is True
 
 
 def test_round_trip():
