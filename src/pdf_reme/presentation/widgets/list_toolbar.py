@@ -1,7 +1,7 @@
 import time
 
 import qtawesome as qta
-from PySide6.QtCore import QPoint, Qt, Signal
+from PySide6.QtCore import QPoint, QSize, Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QButtonGroup,
@@ -16,21 +16,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from pdf_reme.presentation.document_format import TYPE_ICON_MAP
+from pdf_reme.presentation.document_icons import DOCUMENT_TYPES, document_icon
 from pdf_reme.presentation.i18n import get_language_manager
 from pdf_reme.presentation.theme import get_theme_manager
-
-# document_type -> (çeviri anahtarı, qtawesome ikonu, tema aksan rengi)
-# İkon/renk eşlemesi DocumentCard ile ortak (document_format.TYPE_ICON_MAP).
-_TYPE_FILTER_DEFS = [
-    (
-        document_type,
-        f"filter.type.{document_type}",
-        TYPE_ICON_MAP[document_type][0],
-        TYPE_ICON_MAP[document_type][1],
-    )
-    for document_type in ("pdf", "word", "powerpoint", "excel", "image")
-]
+from pdf_reme.presentation.widgets.flow_layout import FlowLayout
 
 _POPUP_SHADOW_MARGIN = 14
 
@@ -176,8 +165,7 @@ class SortOrderCombo(QPushButton):
 
         self.setObjectName("pageSortCombo")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFixedHeight(38)
-        self.setMinimumWidth(170)
+        self.setMinimumHeight(44)
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(12, 0, 12, 0)
@@ -203,6 +191,12 @@ class SortOrderCombo(QPushButton):
 
         self.retranslate_ui()
         self.apply_theme()
+
+    def sizeHint(self) -> QSize:
+        return self.layout().sizeHint().expandedTo(QSize(170, 0))
+
+    def minimumSizeHint(self) -> QSize:
+        return self.sizeHint()
 
     @property
     def is_ascending(self) -> bool:
@@ -297,32 +291,22 @@ class TypeFilterBar(QWidget):
         self._button_group = QButtonGroup(self)
         self._button_group.setExclusive(True)
 
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(8)
+        layout = FlowLayout(self, spacing=8)
 
-        self._add_chip(layout, None, "filter.type.all", "fa5s.th-large", None)
-
-        for document_type, label_key, icon_name, accent in _TYPE_FILTER_DEFS:
-            self._add_chip(layout, document_type, label_key, icon_name, accent)
-
-        layout.addStretch(1)
+        for document_type in (None, *DOCUMENT_TYPES):
+            self._add_chip(layout, document_type)
 
         self.retranslate_ui()
         self.apply_theme()
 
     def _add_chip(
         self,
-        layout: QHBoxLayout,
+        layout: FlowLayout,
         document_type: str | None,
-        label_key: str,
-        icon_name: str,
-        accent: str | None,
     ) -> None:
         button = QPushButton()
 
         button.setObjectName("typeFilterChip")
-        button.setProperty("accentColor", accent or "neutral")
         button.setCheckable(True)
         button.setCursor(Qt.CursorShape.PointingHandCursor)
 
@@ -337,11 +321,11 @@ class TypeFilterBar(QWidget):
             button.setChecked(True)
 
     def retranslate_ui(self) -> None:
-        self._buttons[None].setText(self._language_manager.tr("filter.type.all"))
-
-        for document_type, label_key, _icon_name, _accent in _TYPE_FILTER_DEFS:
-            self._buttons[document_type].setText(
-                self._language_manager.tr(label_key)
+        for document_type, button in self._buttons.items():
+            button.setText(
+                self._language_manager.tr(
+                    f"filter.type.{document_type or 'all'}"
+                )
             )
 
     def apply_theme(self) -> None:
@@ -349,10 +333,8 @@ class TypeFilterBar(QWidget):
             qta.icon("fa5s.th-large", color=self._theme_manager.icon_color())
         )
 
-        for document_type, _label_key, icon_name, accent in _TYPE_FILTER_DEFS:
-            self._buttons[document_type].setIcon(
-                qta.icon(icon_name, color=self._theme_manager.accent_hex(accent))
-            )
+        for document_type in DOCUMENT_TYPES:
+            self._buttons[document_type].setIcon(document_icon(document_type))
 
     @property
     def selected_type(self) -> str | None:

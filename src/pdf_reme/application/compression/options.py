@@ -25,6 +25,8 @@ class PdfCompressionOptions:
     target_size_bytes: int | None = None
     allow_raster_fallback: bool = False
     color_mode: ColorMode = ColorMode.ORIGINAL
+    # Hedef boyut için Custom'da girilen kalitenin altına inilebilir.
+    allow_quality_reduction: bool = False
 
     def __post_init__(self) -> None:
         if not MIN_DPI <= self.min_dpi <= MAX_DPI:

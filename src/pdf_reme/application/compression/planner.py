@@ -2,6 +2,7 @@ from pdf_reme.application.compression.options import (
     PdfCompressionOptions,
 )
 from pdf_reme.application.compression.plan import (
+    WITHIN_DPI_LIMIT,
     ImageCompressionAction,
     ImageCompressionPlan,
     PdfCompressionPlan,
@@ -91,7 +92,7 @@ class AdaptiveCompressionPlanner:
             reason=(
                 "effective_dpi_unknown"
                 if source_dpi is None
-                else "already_within_dpi_limit"
+                else WITHIN_DPI_LIMIT
             ),
             source_dpi=source_dpi,
         )

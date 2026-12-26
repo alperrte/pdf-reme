@@ -27,6 +27,7 @@ from pdf_reme.presentation.update_checker import (
     UpdateResult,
 )
 from pdf_reme.presentation.widgets.app_dialog import AppDialog
+from pdf_reme.presentation.widgets.elided_label import ElidedLabel
 from pdf_reme.presentation.widgets.option_check_box import OptionCheckBox
 from pdf_reme.presentation.widgets.task_runner import call_in_background
 
@@ -46,6 +47,7 @@ class SettingsPage(QWidget):
     defaults_changed = Signal()
     # Yeni sürüm penceresi istendi (UpdateResult).
     update_requested = Signal(object)
+    text_size_changed = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -232,6 +234,11 @@ class SettingsPage(QWidget):
         self._appearance_restart_notice = self._hint()
         layout.addWidget(self._appearance_restart_notice)
 
+        text_size_field, self._text_size_caption, self._text_size_buttons = (
+            self._segment(app_settings.TEXT_SIZES, self._on_text_size_chosen)
+        )
+        layout.addWidget(text_size_field)
+
         self._animation_check = OptionCheckBox()
         self._animation_check.toggled.connect(
             app_settings.set_startup_animation
@@ -274,12 +281,8 @@ class SettingsPage(QWidget):
 
         self._data_caption = self._caption()
 
-        self._data_path_label = QLabel()
+        self._data_path_label = ElidedLabel()
         self._data_path_label.setObjectName("settingsValue")
-        self._data_path_label.setWordWrap(True)
-        self._data_path_label.setTextInteractionFlags(
-            Qt.TextInteractionFlag.TextSelectableByMouse
-        )
 
         self._open_data_button = self._button(self._on_open_data_folder)
 
@@ -407,6 +410,8 @@ class SettingsPage(QWidget):
         if language in self._language_buttons:
             self._language_buttons[language].setChecked(True)
 
+        self._text_size_buttons[app_settings.text_size()].setChecked(True)
+
     def sync_auto_update(self) -> None:
         self._auto_update_check.setChecked(app_settings.auto_update_check())
 
@@ -462,6 +467,10 @@ class SettingsPage(QWidget):
         dilini (kenar çubuğu anlık geçişi) değiştirmez -- bu yüzden
         `LanguageManager` değil `app_settings` çağrılır."""
         app_settings.set_startup_language(language)
+
+    def _on_text_size_chosen(self, size: str) -> None:
+        app_settings.set_text_size(size)
+        self.text_size_changed.emit()
 
     def _on_level_chosen(self, level: str) -> None:
         app_settings.set_default_compress_level(level)
@@ -626,6 +635,11 @@ class SettingsPage(QWidget):
 
         for key, button in self._language_buttons.items():
             button.setText(tr(f"settings.language.{key}"))
+
+        self._text_size_caption.setText(tr("settings.text_size"))
+
+        for key, button in self._text_size_buttons.items():
+            button.setText(tr(f"settings.text_size.{key}"))
 
         self._appearance_restart_notice.setText(
             tr("settings.appearance_restart_notice")

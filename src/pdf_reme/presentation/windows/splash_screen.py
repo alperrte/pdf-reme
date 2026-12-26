@@ -8,7 +8,7 @@ from PySide6.QtCore import (
     QTimer,
     Signal,
 )
-from PySide6.QtGui import QKeyEvent, QMouseEvent, QPixmap
+from PySide6.QtGui import QIcon, QKeyEvent, QMouseEvent
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
@@ -26,19 +26,20 @@ LOGO_PATH = (
     Path(__file__).resolve().parents[2]
     / "resources"
     / "images"
-    / "icon.png"
+    / "logo-dark.png"
 )
 
-WORD_ITEMS = (
-    ("splash.word.read", "blue"),
-    ("splash.word.edit", "red"),
-    ("splash.word.merge", "purple"),
-    ("splash.word.easily", "green"),
+WORD_KEYS = (
+    "splash.word.read",
+    "splash.word.edit",
+    "splash.word.merge",
+    "splash.word.easily",
 )
 
 _CARD_WIDTH = 440
 _CARD_HEIGHT = 300
 _CARD_MARGIN = 40
+_LOGO_SIZE = 96
 
 _LOGO_FADE_DELAY_MS = 60
 _LOGO_FADE_MS = 360
@@ -119,8 +120,7 @@ class SplashScreen(QWidget):
 
         self._card.setStyleSheet(
             "#splashCard {"
-            f"background-color: {tokens['surface']};"
-            f"border: 1px solid {tokens['border']};"
+            f"background-color: {tokens['sidebar_bg']};"
             "border-radius: 22px;"
             "}"
         )
@@ -148,22 +148,12 @@ class SplashScreen(QWidget):
             Qt.AlignmentFlag.AlignCenter
         )
 
-        pixmap = QPixmap(
-            str(LOGO_PATH)
+        self._logo_label.setPixmap(
+            QIcon(str(LOGO_PATH)).pixmap(_LOGO_SIZE, _LOGO_SIZE)
         )
 
-        if not pixmap.isNull():
-            self._logo_label.setPixmap(
-                pixmap.scaled(
-                    88,
-                    88,
-                    Qt.AspectRatioMode.KeepAspectRatio,
-                    Qt.TransformationMode.SmoothTransformation,
-                )
-            )
-
         self._logo_label.setFixedHeight(
-            88
+            _LOGO_SIZE
         )
 
         self._logo_effect = QGraphicsOpacityEffect(
@@ -195,9 +185,9 @@ class SplashScreen(QWidget):
         )
 
         self._title_label.setStyleSheet(
-            f"color: {tokens['text']};"
+            "color: #FFFFFF;"
             "font-family: 'Plus Jakarta Sans';"
-            "font-size: 22px;"
+            "font-size: 26px;"
             "font-weight: 700;"
             "background: transparent;"
         )
@@ -225,7 +215,7 @@ class SplashScreen(QWidget):
         self._words_container = QWidget()
 
         self._words_container.setFixedHeight(
-            24
+            28
         )
 
         card_layout.addWidget(
@@ -250,9 +240,11 @@ class SplashScreen(QWidget):
 
         spacing = 16
 
+        color = self._theme_manager.tokens()["sidebar_icon"]
+
         widths: list[int] = []
 
-        for key, accent in WORD_ITEMS:
+        for key in WORD_KEYS:
             label = QLabel(
                 self._words_container
             )
@@ -261,15 +253,11 @@ class SplashScreen(QWidget):
                 self._language_manager.tr(key)
             )
 
-            color = self._theme_manager.accent_hex(
-                accent
-            )
-
             label.setStyleSheet(
                 f"color: {color};"
                 "font-family: 'Plus Jakarta Sans';"
                 "font-weight: 600;"
-                "font-size: 13px;"
+                "font-size: 15px;"
                 "background: transparent;"
             )
 

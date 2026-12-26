@@ -16,9 +16,9 @@ from pdf_reme.presentation.widgets.page_image_loader import PageImageLoader
 
 _MARGIN = 22
 _SPACING = 20
-_LABEL_HEIGHT = 22
+_LABEL_HEIGHT = 28
 _LABEL_GAP = 4
-_IDENTITY_HEIGHT = 16
+_IDENTITY_HEIGHT = 24
 # Sayfa görüntüsünün altındaki iki yazı satırı
 _CAPTION_HEIGHT = _LABEL_GAP + _LABEL_HEIGHT + _LABEL_GAP + _IDENTITY_HEIGHT
 

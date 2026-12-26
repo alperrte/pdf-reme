@@ -20,7 +20,6 @@ _TRANSLATIONS = (
 _PREFIXES = (
     "bates.",
     "sidebar.nav.bates",
-    "dashboard.card.bates.",
     "op.error.nothing_to_number",
     "op.error.unsupported_character",
     "op.error.bates_failed",

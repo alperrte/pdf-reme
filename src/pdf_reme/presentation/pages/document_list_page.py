@@ -138,7 +138,7 @@ class DocumentListPage(QWidget):
         toolbar_row.setSpacing(10)
 
         self._search_input = SearchInput()
-        self._search_input.setFixedHeight(38)
+        self._search_input.setMinimumHeight(44)
         self._search_input.textChanged.connect(self._apply_filters)
 
         toolbar_row.addWidget(self._search_input, 1)
@@ -151,7 +151,7 @@ class DocumentListPage(QWidget):
         self._selection_toggle = QPushButton()
         self._selection_toggle.setObjectName("selectionToggleButton")
         self._selection_toggle.setCheckable(True)
-        self._selection_toggle.setFixedHeight(38)
+        self._selection_toggle.setMinimumHeight(44)
         self._selection_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
         self._selection_toggle.toggled.connect(self._set_selection_mode)
 

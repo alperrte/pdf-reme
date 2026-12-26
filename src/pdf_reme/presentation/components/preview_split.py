@@ -3,13 +3,9 @@
 from PySide6.QtCore import QEvent, QSize, Qt
 from PySide6.QtWidgets import QBoxLayout, QScrollArea, QVBoxLayout, QWidget
 
-from pdf_reme.presentation.components.preview_panel import PreviewPanel
+from pdf_reme.presentation.stylesheet import scaled_text
 
-_SETTINGS_WIDTH = 360
-_PREVIEW_MIN_WIDTH = 400
 _COLUMN_GAP = 12
-# Bundan dar sayfada ayarlar önizlemenin altına iner.
-_STACK_BELOW_WIDTH = _PREVIEW_MIN_WIDTH + _COLUMN_GAP + _SETTINGS_WIDTH
 _VIEW_MIN_HEIGHT = 170
 _STACKED_VIEW_MIN_HEIGHT = 360
 # Qt'nin QWIDGETSIZE_MAX değeri: sabit genişliği geri alır.
@@ -19,11 +15,12 @@ _UNBOUNDED_WIDTH = 16_777_215
 class _SettingsScroll(QScrollArea):
     """Yan sütunda kendi içinde kayar; alta inince içeriği kadar yer ister."""
 
-    def __init__(self, content: QWidget) -> None:
+    def __init__(self, content: QWidget, width: int) -> None:
         super().__init__()
 
         # setWidget olay süzgecini hemen çağırır.
         self._stacked = False
+        self._column_width = width
         self.setObjectName("dashboardScrollArea")
         self.setWidgetResizable(True)
         self.setFrameShape(QScrollArea.Shape.NoFrame)
@@ -33,6 +30,9 @@ class _SettingsScroll(QScrollArea):
         )
         self.setWidget(content)
 
+    def column_width(self) -> int:
+        return scaled_text(self._column_width)
+
     def set_stacked(self, stacked: bool) -> None:
         self._stacked = stacked
 
@@ -40,7 +40,7 @@ class _SettingsScroll(QScrollArea):
             self.setMinimumWidth(0)
             self.setMaximumWidth(_UNBOUNDED_WIDTH)
         else:
-            self.setFixedWidth(_SETTINGS_WIDTH)
+            self.setFixedWidth(self.column_width())
 
         self.updateGeometry()
 
@@ -68,15 +68,20 @@ class _SettingsScroll(QScrollArea):
 class PreviewSplit(QScrollArea):
     def __init__(
         self,
-        preview: PreviewPanel,
+        preview: QWidget,
+        view: QWidget,
         settings: QWidget,
         header: QWidget | None = None,
+        *,
+        preview_min_width: int = 400,
+        settings_width: int = 360,
     ) -> None:
-        """`header`, önizlemenin üstünde durur."""
+        """`view`, önizlemenin büyüyen alanıdır; `header` üstünde durur."""
         super().__init__()
 
-        self._preview = preview
-        self._settings_scroll = _SettingsScroll(settings)
+        self._view = view
+        self._preview_min_width = preview_min_width
+        self._settings_scroll = _SettingsScroll(settings, settings_width)
 
         body = QWidget()
         body.setObjectName("dashboardContent")
@@ -101,10 +106,26 @@ class PreviewSplit(QScrollArea):
         self.setFrameShape(QScrollArea.Shape.NoFrame)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setWidget(body)
-        self.fit_to(_STACK_BELOW_WIDTH)
+        self._arrange()
 
-    def fit_to(self, width: int) -> None:
-        stacked = width < _STACK_BELOW_WIDTH
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._arrange()
+
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+
+        # Yazı boyutu değişince sütun genişliği de değişir.
+        if event.type() == QEvent.Type.StyleChange:
+            self._arrange()
+
+    def _arrange(self) -> None:
+        """Yan yana sığmayan ayarları önizlemenin altına indirir."""
+        stacked = self.width() < (
+            self._preview_min_width
+            + _COLUMN_GAP
+            + self._settings_scroll.column_width()
+        )
 
         self._body_layout.setDirection(
             QBoxLayout.Direction.TopToBottom
@@ -112,6 +133,6 @@ class PreviewSplit(QScrollArea):
             else QBoxLayout.Direction.LeftToRight
         )
         self._settings_scroll.set_stacked(stacked)
-        self._preview.view.setMinimumHeight(
+        self._view.setMinimumHeight(
             _STACKED_VIEW_MIN_HEIGHT if stacked else _VIEW_MIN_HEIGHT
         )

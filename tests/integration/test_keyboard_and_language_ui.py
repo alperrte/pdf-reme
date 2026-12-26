@@ -103,7 +103,6 @@ card = DashboardActionCard(
     title_key="sidebar.nav.merge",
     description_key="merge.description",
     icon_name="fa5s.object-group",
-    accent="red",
 )
 row = RecentDocumentRow(file_name="rapor.pdf", meta_text="2 sayfa")
 opened = []

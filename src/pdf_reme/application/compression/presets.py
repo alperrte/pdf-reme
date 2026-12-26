@@ -85,9 +85,14 @@ def raster_options(
 def quality_floor(
     options: PdfCompressionOptions,
 ) -> int:
-    """Custom'da girilen kalite tabandır. Taban, girilen kaliteyi
-    hiçbir profilde yükseltmez."""
-    return min(
-        options.image_quality,
-        _QUALITY_FLOORS.get(options.profile, options.image_quality),
-    )
+    """Custom'da taban, kullanıcı düşürülmesine izin vermedikçe girilen
+    kalitedir. Taban, girilen kaliteyi hiçbir profilde yükseltmez."""
+    floor = _QUALITY_FLOORS.get(options.profile, options.image_quality)
+
+    if (
+        options.profile == CompressionProfile.CUSTOM
+        and options.allow_quality_reduction
+    ):
+        floor = STRONG_QUALITY_FLOOR
+
+    return min(options.image_quality, floor)

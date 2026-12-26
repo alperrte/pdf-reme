@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <title>Excel</title>
+  <path fill="#FFFFFF" stroke="#13784A" stroke-width="14" stroke-linejoin="round" d="M56 16 H152 L216 80 V224 A16 16 0 0 1 200 240 H56 A16 16 0 0 1 40 224 V32 A16 16 0 0 1 56 16 Z"/>
+  <path fill="#13784A" d="M150 14 L218 82 H166 A16 16 0 0 1 150 66 Z"/>
+  <path fill="none" stroke="#13784A" stroke-width="22" stroke-linecap="round" stroke-linejoin="round" d="M88 116 L168 204 M168 116 L88 204"/>
+</svg>

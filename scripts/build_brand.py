@@ -14,13 +14,18 @@ from PySide6.QtSvg import QSvgRenderer
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "brand" / "pdf-reme.svg"
-APP_ICON = ROOT / "src" / "pdf_reme" / "resources" / "images" / "icon.png"
+DARK_SOURCE = ROOT / "brand" / "pdf-reme-dark.svg"
+FILE_TYPE_SOURCES = ROOT / "brand" / "file-types"
+APP_IMAGES = ROOT / "src" / "pdf_reme" / "resources" / "images"
+APP_ICON = APP_IMAGES / "icon.png"
 WINDOWS_ICON = ROOT / "packaging" / "windows" / "PDF-REME.ico"
 WIZARD_SOURCE = ROOT / "brand" / "installer.svg"
 WIZARD_ASSETS = ROOT / "packaging" / "windows" / "assets"
 WEBSITE_ASSETS = ROOT / "website" / "public"
 
 APP_ICON_SIZE = 512
+# Uygulama içinde en çok 64 px çizilir; %250 ekran ölçeğinde de net kalır.
+INTERFACE_IMAGE_SIZE = 192
 # Görev çubuğu ve başlık çubuğu küçük boyutları, masaüstü büyükleri kullanır.
 # Masaüstü zemini her renkte olabildiği için orada ince beyaz kontur vardır.
 PLAIN_SIZES = (16, 20, 24, 32, 40)
@@ -106,7 +111,25 @@ def main() -> None:
             WIZARD_ASSETS / f"wizard-icon-{size}.png", optimize=True
         )
 
+    build_interface_images()
     build_website_icons(outlined(svg))
+
+
+def build_interface_images() -> None:
+    """Lacivert menünün logosu ve belge türü simgeleri."""
+    targets = {DARK_SOURCE: APP_IMAGES / "logo-dark.png"}
+    targets |= {
+        source: APP_IMAGES / "file-types" / f"{source.stem}.png"
+        for source in FILE_TYPE_SOURCES.glob("*.svg")
+    }
+
+    for source, target in targets.items():
+        target.parent.mkdir(exist_ok=True)
+        render(
+            source.read_text(encoding="utf-8"),
+            INTERFACE_IMAGE_SIZE,
+            INTERFACE_IMAGE_SIZE,
+        ).save(target, optimize=True)
 
 
 def build_website_icons(svg: str) -> None:

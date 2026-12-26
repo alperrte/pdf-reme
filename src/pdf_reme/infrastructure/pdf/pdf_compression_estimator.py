@@ -11,6 +11,7 @@ from pdf_reme.application.compression.selection import (
 from pdf_reme.application.pdf_analysis import (
     ImageEncoding,
     ImageSample,
+    PageSample,
     PdfAnalysisResult,
     PdfImageAnalysis,
 )
@@ -59,6 +60,8 @@ class PdfCompressionEstimator:
     _ASSUMED_SOURCE_QUALITY = 85
     _UNKNOWN_QUALITY_SPREAD = (0.05, 1.40)
     _JPX_SPREAD = (0.50, 2.50)
+    # Örnek sayfalardan belgenin tamamına yayılan tahminin ek payı.
+    _PAGE_SAMPLE_SPREAD = (0.85, 1.20)
 
     def estimate(
         self,
@@ -83,8 +86,7 @@ class PdfCompressionEstimator:
             maximum = original_size
 
         estimated_max = max(1, round(maximum))
-
-        return PdfCompressionEstimate(
+        estimate = PdfCompressionEstimate(
             original_size_bytes=original_size,
             estimated_min_size_bytes=max(
                 1,
@@ -92,6 +94,32 @@ class PdfCompressionEstimator:
             ),
             estimated_max_size_bytes=estimated_max,
         )
+
+        if analysis.page_sample is None:
+            return estimate
+
+        return self._extrapolate(estimate, analysis.page_sample)
+
+    def _extrapolate(
+        self,
+        estimate: PdfCompressionEstimate,
+        sample: PageSample,
+    ) -> PdfCompressionEstimate:
+        """Örnek sayfaların tahminini belgenin tamamına yayar."""
+        low, high = self._PAGE_SAMPLE_SPREAD
+        original_size, minimum, maximum = (
+            min(
+                max(1, round(sample.whole_size(size) * factor)),
+                sample.source_size_bytes,
+            )
+            for size, factor in (
+                (estimate.original_size_bytes, high),
+                (estimate.estimated_min_size_bytes, low),
+                (estimate.estimated_max_size_bytes, high),
+            )
+        )
+
+        return PdfCompressionEstimate(original_size, minimum, maximum)
 
     def _estimate_other_bytes(
         self,

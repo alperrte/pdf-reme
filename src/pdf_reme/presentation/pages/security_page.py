@@ -35,7 +35,6 @@ class SecurityPage(PdfToolPage):
     KEY = "security"
     MULTIPLE = False
     ICON = "fa5s.lock"
-    ACCENT = "purple"
     ALLOW_ENCRYPTED = True
 
     def _init_state(self) -> None:
@@ -302,7 +301,7 @@ class SecurityPage(PdfToolPage):
         )
 
         self._kind_badge.setProperty(
-            "accentColor", "orange" if encrypted else "blue"
+            "accentColor", "warning" if encrypted else "blue"
         )
         self._repolish(self._kind_badge)
 
@@ -310,9 +309,9 @@ class SecurityPage(PdfToolPage):
             qta.icon(
                 "fa5s.lock" if encrypted else "fa5s.lock-open",
                 color=self._theme_manager.accent_hex(
-                    "orange" if encrypted else "blue"
+                    "warning" if encrypted else "blue"
                 ),
-            ).pixmap(16, 16)
+            ).pixmap(18, 18)
         )
         self._kind_text_label.setText(
             tr("security.badge.encrypted")

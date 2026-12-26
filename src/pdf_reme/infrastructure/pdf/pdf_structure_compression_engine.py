@@ -79,6 +79,8 @@ class _ImageOutcome(Enum):
     CHANGED = "changed"
     RESIZED = "resized"
     SKIPPED = "skipped"
+    WITHIN_LIMITS = "within_limits"
+    NO_GAIN = "no_gain"
     UNSUPPORTED = "unsupported"
 
 
@@ -193,10 +195,14 @@ class PdfStructureCompressionEngine:
             ),
             skipped_image_count=(
                 outcomes[_ImageOutcome.SKIPPED]
+                + outcomes[_ImageOutcome.WITHIN_LIMITS]
+                + outcomes[_ImageOutcome.NO_GAIN]
             ),
             unsupported_image_count=(
                 outcomes[_ImageOutcome.UNSUPPORTED]
             ),
+            within_limits_image_count=outcomes[_ImageOutcome.WITHIN_LIMITS],
+            no_gain_image_count=outcomes[_ImageOutcome.NO_GAIN],
         )
 
     def _streams_progress(
@@ -294,7 +300,11 @@ class PdfStructureCompressionEngine:
         """(görsel, kodlayıcı girdisi, açılacak piksel) veya işlenmeden
         belli olan sonuç."""
         if plan.action == ImageCompressionAction.KEEP:
-            return _ImageOutcome.SKIPPED
+            return (
+                _ImageOutcome.WITHIN_LIMITS
+                if plan.within_limits
+                else _ImageOutcome.SKIPPED
+            )
 
         try:
             number, generation, _ = plan.object_id.split()
@@ -354,7 +364,7 @@ class PdfStructureCompressionEngine:
             return _ImageOutcome.SKIPPED
 
         if not result.changed:
-            return _ImageOutcome.SKIPPED
+            return _ImageOutcome.NO_GAIN
 
         color_space = base_color_space(raw_image)
 

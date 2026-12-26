@@ -20,6 +20,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QWidget
 
+from pdf_reme.presentation.stylesheet import scaled_text
 from pdf_reme.presentation.widgets.sidebar import FLAGS_DIR
 
 _DURATION_MS = 2400
@@ -301,7 +302,7 @@ class LanguageTransitionOverlay(QWidget):
             painter.save()
 
             font = QFont(painter.font())
-            font.setPixelSize(20)
+            font.setPixelSize(scaled_text(20))
             font.setBold(True)
             painter.setFont(font)
 

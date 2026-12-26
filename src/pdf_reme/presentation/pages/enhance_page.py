@@ -45,7 +45,6 @@ class EnhancePage(PreviewToolPage):
     KEY = "enhance"
     MULTIPLE = False
     ICON = "fa5s.magic"
-    ACCENT = "sky"
     REJECTS_SIGNED = True
 
     def _init_state(self) -> None:
@@ -81,7 +80,9 @@ class EnhancePage(PreviewToolPage):
         self._settings = EnhanceSettingsPanel(
             self._make_segment, self._make_field, self._make_line_edit
         )
-        self._split = PreviewSplit(self._preview, self._settings)
+        self._split = PreviewSplit(
+            self._preview, self._preview.view, self._settings
+        )
 
         layout.addLayout(self._file_holder)
         layout.addWidget(self._split, 1)

@@ -251,7 +251,7 @@ class BeforeAfterView(QWidget):
 
         frame = QRectF(self.rect()).adjusted(1, 1, -1, -1)
         painter.setPen(QPen(QColor(str(tokens["border"])), 1))
-        painter.setBrush(QColor(str(tokens["content_bg"])))
+        painter.setBrush(QColor(str(tokens["window_bg"])))
         painter.drawRoundedRect(frame, 10, 10)
         painter.setClipRect(frame)
 

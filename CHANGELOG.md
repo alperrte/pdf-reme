@@ -3,6 +3,35 @@
 Biçim [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/) düzenini izler; sürümler
 [Semantic Versioning](https://semver.org/lang/tr/) kuralına uyar.
 
+## [Yayınlanmadı]
+
+Yenilenen arayüz, seçilebilir yazı boyutu ve ne yapacağını önceden söyleyen sıkıştırma ekranı.
+
+### Eklendi
+
+- **Yeni ana sayfa:** dosya bırakma alanı, altı araç kartı ve son kullanılan belgeler. Bırakılan
+  dosyaya uygun işlemler listelenir; görsel ve Office dosyaları doğrudan dönüştürmeye gider.
+- **Yazı boyutu:** Ayarlar'da Normal, Büyük ve Çok büyük.
+- **Hedef boyut uyarısı:** hedefe ulaşılamayacaksa en küçük olası boyut sıkıştırmadan önce yazar.
+  "Hedefe ulaşmak için kaliteyi düşür" seçeneği açılmadan kalite düşürülmez.
+- Sıkıştırma sonucu, küçülmeyen görselleri nedenine göre ayrı ayrı sayar.
+
+### Değişti
+
+- Bütün yazılar büyüdü; en küçük yazı 13 px. Soluk yazılar okunur kontrasta getirildi.
+- Renkler logoyla uyumlu: açık zemin, lacivert kenar çubuğu, mavi düğmeler. Kırmızı yalnızca silme ve
+  hatada kullanılır.
+- Kenar çubuğundaki adlar ne yaptığını söyler. "PDF'e Dönüştür" ve "PDF'i Görsele Çevir" ayrı öğelerdir.
+- PDF, Word, Excel, PowerPoint ve görsel dosyaları PDF-REME'ye özgü simgelerle gösterilir; kaydırma
+  çubukları yenilendi.
+- **Renk modu tahmini:** gri tonlama ve siyah-beyazda önce birkaç sayfaya dayanan yaklaşık sonuç gelir,
+  tam inceleme arkada sürer. Daha önce incelenen mod yeniden beklenmez.
+
+### Düzeltildi
+
+- Yazılarda bozuk harf aralığı ve bulanık görünüm.
+- Bazı sayfalar ilk açıldığında bir an görünen boş pencere.
+
 ## [1.4.1] - 2026-12-26
 
 Yeni uygulama simgesi, uygulama içinden güncelleme ve sadeleşen kurulum. PDF araçlarının davranışı
@@ -210,6 +239,7 @@ Bilinen sınırlamalar ve ölçümler: [docs/benchmarks/v1.2.md](docs/benchmarks
 İlk kararlı sürüm: PDF görüntüleme, sayfa düzenleme, birleştirme, bölme, dönüştürme, sıkıştırma,
 şifreleme ve yerel kütüphane.
 
+[Yayınlanmadı]: https://github.com/alperrte/pdf-reme/compare/v1.4.1...HEAD
 [1.4.1]: https://github.com/alperrte/pdf-reme/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/alperrte/pdf-reme/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/alperrte/pdf-reme/compare/v1.2.0...v1.3.0

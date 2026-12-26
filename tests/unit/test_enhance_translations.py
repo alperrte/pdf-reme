@@ -17,7 +17,6 @@ _TRANSLATIONS = (
 _PREFIXES = (
     "enhance.",
     "sidebar.nav.enhance",
-    "dashboard.card.enhance.",
     "op.error.nothing_to_enhance",
     "op.error.enhancement_failed",
 )

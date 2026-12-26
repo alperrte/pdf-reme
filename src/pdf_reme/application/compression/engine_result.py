@@ -15,6 +15,10 @@ class StructureCompressionResult:
     skipped_image_count: int
     unsupported_image_count: int
 
+    # Atlananlardan nedeni belli olanlar.
+    within_limits_image_count: int = 0
+    no_gain_image_count: int = 0
+
     @property
     def saved_bytes(self) -> int:
         return max(

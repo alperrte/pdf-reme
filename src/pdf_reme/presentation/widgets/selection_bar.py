@@ -3,7 +3,6 @@ from dataclasses import dataclass
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QFrame,
-    QHBoxLayout,
     QLabel,
     QPushButton,
     QWidget,
@@ -11,6 +10,7 @@ from PySide6.QtWidgets import (
 
 from pdf_reme.presentation.i18n import get_language_manager
 from pdf_reme.presentation.theme import get_theme_manager
+from pdf_reme.presentation.widgets.flow_layout import FlowLayout
 from pdf_reme.presentation.widgets.selection_check import SelectionCheck
 
 
@@ -44,9 +44,8 @@ class SelectionBar(QFrame):
 
         self.setObjectName("selectionBar")
 
-        layout = QHBoxLayout(self)
+        layout = FlowLayout(self, trailing_from=3)
         layout.setContentsMargins(14, 8, 10, 8)
-        layout.setSpacing(10)
 
         self._select_all_check = SelectionCheck()
         self._select_all_check.clicked.connect(
@@ -67,7 +66,6 @@ class SelectionBar(QFrame):
         layout.addWidget(self._select_all_check)
         layout.addWidget(self._select_all_label)
         layout.addWidget(self._count_label)
-        layout.addStretch(1)
 
         for action in actions:
             button = QPushButton()

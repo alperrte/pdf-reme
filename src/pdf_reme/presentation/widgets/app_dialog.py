@@ -2,7 +2,7 @@ from dataclasses import dataclass
 
 import qtawesome as qta
 from PySide6.QtCore import QPoint, Qt
-from PySide6.QtGui import QColor, QPainter
+from PySide6.QtGui import QColor, QIcon, QPainter
 from PySide6.QtWidgets import (
     QDialog,
     QFrame,
@@ -17,15 +17,17 @@ from PySide6.QtWidgets import (
 )
 
 from pdf_reme.presentation.i18n import get_language_manager
+from pdf_reme.presentation.stylesheet import scaled_text
 from pdf_reme.presentation.theme import get_theme_manager
 
 _SHADOW_MARGIN = 26
-_DIALOG_WIDTH = 440
-_ITEMS_MAX_HEIGHT = 230
+_DIALOG_WIDTH = 500
+_ITEMS_MAX_HEIGHT = 260
 # Liste satırında ada kalan genişlik; daha uzun ad ortadan kısaltılır.
-_ITEM_NAME_WIDTH = 300
-_ITEM_MIN_HEIGHT = 52
+_ITEM_NAME_WIDTH = 350
+_ITEM_MIN_HEIGHT = 56
 _ITEM_PADDING = 16
+_ITEM_ICON_SIZE = 28
 
 # Ana pencerenin üzerini örten yarı saydam arka plan; kartın dışına
 # tıklamak pencereyi kapatır. (Tam saydam pikseller Windows'ta tıklamayı
@@ -47,6 +49,8 @@ class DialogItem:
     detail: str = ""
     icon_name: str = "fa5s.file"
     accent: str = "blue"
+    # Verilirse (belge simgesi) `icon_name` ve `accent` kullanılmaz.
+    icon: QIcon | None = None
 
 
 class CardDialog(QDialog):
@@ -155,7 +159,7 @@ class AppDialog(CardDialog):
         details: list[tuple[str, str]] | None = None,
         cancel_action: str | None = None,
     ) -> None:
-        super().__init__(parent, _DIALOG_WIDTH)
+        super().__init__(parent, scaled_text(_DIALOG_WIDTH))
 
         self._theme_manager = get_theme_manager()
         self._chosen_action: str | None = None
@@ -342,23 +346,23 @@ class AppDialog(CardDialog):
         row_layout.setSpacing(12)
 
         icon_label = QLabel()
-        icon_label.setPixmap(
-            qta.icon(
-                item.icon_name,
-                color=self._theme_manager.accent_hex(item.accent),
-            ).pixmap(20, 20)
+        icon = item.icon or qta.icon(
+            item.icon_name,
+            color=self._theme_manager.accent_hex(item.accent),
         )
+        icon_label.setPixmap(icon.pixmap(_ITEM_ICON_SIZE, _ITEM_ICON_SIZE))
 
         text_column = QVBoxLayout()
         text_column.setContentsMargins(0, 0, 0, 0)
         text_column.setSpacing(1)
+        name_width = scaled_text(_ITEM_NAME_WIDTH)
 
         name_label = QLabel()
         name_label.setObjectName("appDialogItemName")
         name_label.ensurePolished()
         name_label.setText(
             name_label.fontMetrics().elidedText(
-                item.name, Qt.TextElideMode.ElideMiddle, _ITEM_NAME_WIDTH
+                item.name, Qt.TextElideMode.ElideMiddle, name_width
             )
         )
         name_label.setToolTip(item.name)
@@ -370,10 +374,10 @@ class AppDialog(CardDialog):
             detail_label = QLabel(item.detail)
             detail_label.setObjectName("appDialogItemDetail")
             detail_label.setWordWrap(True)
-            detail_label.setFixedWidth(_ITEM_NAME_WIDTH)
+            detail_label.setFixedWidth(name_width)
             detail_label.ensurePolished()
             detail_label.setFixedHeight(
-                detail_label.heightForWidth(_ITEM_NAME_WIDTH)
+                detail_label.heightForWidth(name_width)
             )
             text_column.addWidget(detail_label)
 
@@ -388,7 +392,8 @@ class AppDialog(CardDialog):
         )
 
         row_layout.addWidget(icon_label)
-        row_layout.addLayout(text_column, 1)
+        row_layout.addLayout(text_column)
+        row_layout.addStretch(1)
 
         return row
 

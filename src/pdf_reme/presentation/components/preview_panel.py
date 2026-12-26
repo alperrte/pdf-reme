@@ -23,7 +23,8 @@ from pdf_reme.presentation.i18n import get_language_manager
 from pdf_reme.presentation.theme import get_theme_manager
 from pdf_reme.presentation.widgets.icon_button import icon_button
 
-_PAGE_INPUT_WIDTH = 56
+_PAGE_INPUT_WIDTH = 64
+_PAGE_INPUT_MIN_HEIGHT = 32
 _PAGE_INPUT_MAX = 999_999
 # Boş durum satırı da yer tutar; önizleme zıplamaz.
 _STATUS_MIN_HEIGHT = 18
@@ -93,7 +94,8 @@ class PreviewPanel(QFrame):
 
         self.page_input = QLineEdit()
         self.page_input.setObjectName("opInput")
-        self.page_input.setFixedSize(_PAGE_INPUT_WIDTH, 30)
+        self.page_input.setFixedWidth(_PAGE_INPUT_WIDTH)
+        self.page_input.setMinimumHeight(_PAGE_INPUT_MIN_HEIGHT)
         self.page_input.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.page_input.setValidator(
             QIntValidator(1, _PAGE_INPUT_MAX, self.page_input)

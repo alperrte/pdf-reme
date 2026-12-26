@@ -143,13 +143,13 @@ SCENARIO_RESTART_NOTICE_LABEL = r"""
 page = SettingsPage()
 pump()
 
-assert page._appearance_restart_notice.text() == "Bir sonraki açılışta uygulanacaktır."
+assert page._appearance_restart_notice.text() == "Tema ve dil seçimi bir sonraki açılışta uygulanır."
 
 get_language_manager().set_language("en")
 page.retranslate_ui()
 pump()
 
-assert page._appearance_restart_notice.text() == "Applies on the next launch."
+assert page._appearance_restart_notice.text() == "Theme and language changes apply on the next launch."
 
 print("SCENARIO OK")
 """

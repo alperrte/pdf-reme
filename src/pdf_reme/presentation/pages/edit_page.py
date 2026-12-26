@@ -30,8 +30,8 @@ from pdf_reme.presentation.document_format import (
     format_document_meta,
     page_count_text,
     signature_note,
-    type_icon,
 )
+from pdf_reme.presentation.document_icons import document_icon
 from pdf_reme.presentation.edit_page_labels import identity_label
 from pdf_reme.presentation.edit_page_map import (
     PageIdentity,
@@ -46,6 +46,7 @@ from pdf_reme.presentation.theme import get_theme_manager
 from pdf_reme.presentation.widgets.app_dialog import AppDialog, DialogItem
 from pdf_reme.presentation.widgets.busy_overlay import BusyOverlay
 from pdf_reme.presentation.widgets.file_drop_area import DropOverlay
+from pdf_reme.presentation.widgets.flow_layout import FlowLayout
 from pdf_reme.presentation.widgets.icon_button import describe_button
 from pdf_reme.presentation.widgets.page_scroll_view import PageScrollView
 from pdf_reme.presentation.widgets.page_thumbnail_grid import (
@@ -191,10 +192,11 @@ class EditPage(QWidget):
         layout.addSpacing(18)
 
         self._stack = QStackedLayout()
+        # Önce sayfaya bağlanır; yoksa ilk içerik ayrı bir pencere olarak açılır.
+        layout.addLayout(self._stack, 1)
+
         self._stack.addWidget(self._build_empty_state())
         self._stack.addWidget(self._build_editor_state())
-
-        layout.addLayout(self._stack, 1)
 
     def _build_empty_state(self) -> QWidget:
         page = QWidget()
@@ -214,6 +216,7 @@ class EditPage(QWidget):
 
         self._empty_title_label = QLabel()
         self._empty_title_label.setObjectName("opDropZoneTitle")
+        self._empty_title_label.setWordWrap(True)
         self._empty_title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         self._empty_hint_label = QLabel()
@@ -258,8 +261,7 @@ class EditPage(QWidget):
         layout.setSpacing(12)
 
         # Kaynak çubuğu: dosya bilgisi, kaynak değiştir, geri al / yinele
-        source_row = QHBoxLayout()
-        source_row.setSpacing(10)
+        source_row = FlowLayout(trailing_from=2)
 
         self._source_chip = QFrame()
         self._source_chip.setObjectName("editSourceChip")
@@ -296,19 +298,28 @@ class EditPage(QWidget):
 
         source_row.addWidget(self._source_chip)
         source_row.addWidget(self._change_source_button)
-        source_row.addStretch(1)
-        source_row.addWidget(self._select_all_button)
-        source_row.addWidget(self._move_left_button)
-        source_row.addWidget(self._move_right_button)
-        source_row.addSpacing(6)
-        source_row.addWidget(self._undo_button)
-        source_row.addWidget(self._redo_button)
+
+        # Dar pencerede tek bir düğme değil, grubun tamamı alt satıra iner.
+        history_group = QWidget()
+        history_row = QHBoxLayout(history_group)
+        history_row.setContentsMargins(0, 0, 0, 0)
+        history_row.setSpacing(8)
+
+        for button in (
+            self._select_all_button,
+            self._move_left_button,
+            self._move_right_button,
+            self._undo_button,
+            self._redo_button,
+        ):
+            history_row.addWidget(button)
+
+        source_row.addWidget(history_group)
 
         layout.addLayout(source_row)
 
         # Sayfa araçları
-        tools_row = QHBoxLayout()
-        tools_row.setSpacing(6)
+        tools_row = FlowLayout(spacing=8)
 
         self._rotate_left_button = self._tool_button(
             lambda: self._rotate(-90)
@@ -330,8 +341,6 @@ class EditPage(QWidget):
             self._insert_button,
         ):
             tools_row.addWidget(button)
-
-        tools_row.addStretch(1)
 
         layout.addLayout(tools_row)
 
@@ -379,9 +388,9 @@ class EditPage(QWidget):
         bottom_card = QFrame()
         bottom_card.setObjectName("opCard")
 
-        bottom_layout = QHBoxLayout(bottom_card)
+        bottom_layout = QVBoxLayout(bottom_card)
         bottom_layout.setContentsMargins(18, 12, 18, 12)
-        bottom_layout.setSpacing(12)
+        bottom_layout.setSpacing(8)
 
         self._status_label = QLabel()
         self._status_label.setObjectName("opHint")
@@ -389,17 +398,20 @@ class EditPage(QWidget):
 
         self._name_input = QLineEdit()
         self._name_input.setObjectName("opInput")
-        self._name_input.setFixedHeight(38)
-        self._name_input.setMinimumWidth(240)
+        self._name_input.setMinimumHeight(44)
 
         self._save_button = QPushButton()
         self._save_button.setObjectName("opPrimaryButton")
         self._save_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self._save_button.clicked.connect(self._on_save_clicked)
 
-        bottom_layout.addWidget(self._status_label, 1)
-        bottom_layout.addWidget(self._name_input)
-        bottom_layout.addWidget(self._save_button)
+        save_row = QHBoxLayout()
+        save_row.setSpacing(12)
+        save_row.addWidget(self._name_input, 1)
+        save_row.addWidget(self._save_button)
+
+        bottom_layout.addWidget(self._status_label)
+        bottom_layout.addLayout(save_row)
 
         layout.addWidget(bottom_card)
 
@@ -454,8 +466,8 @@ class EditPage(QWidget):
         self._set_tool_text(self._zoom_fit_button, "edit.zoom.fit")
         self._set_tool_text(self._blank_button, "edit.tool.blank")
         self._set_tool_text(self._insert_button, "edit.tool.insert")
-        self._set_tool_text(self._undo_button, "edit.undo")
-        self._set_tool_text(self._redo_button, "edit.redo")
+        self._set_tool_text(self._undo_button, "edit.undo", icon_only=True)
+        self._set_tool_text(self._redo_button, "edit.redo", icon_only=True)
 
         self._save_button.setText(tr("edit.save"))
 
@@ -499,10 +511,7 @@ class EditPage(QWidget):
             qta.icon("fa5s.edit", color=accent).pixmap(44, 44)
         )
         self._source_icon_label.setPixmap(
-            qta.icon(
-                "fa5s.file-pdf",
-                color=self._theme_manager.accent_hex("red"),
-            ).pixmap(16, 16)
+            document_icon("pdf").pixmap(20, 20)
         )
 
         self._pick_button.setIcon(qta.icon("fa5s.folder-open", color="#FFFFFF"))
@@ -601,6 +610,11 @@ class EditPage(QWidget):
             variant="danger",
             icon_name="fa5s.exclamation-triangle",
         )
+
+    def add_files(self, paths: list[str]) -> None:
+        """Bu sayfaya bırakılan ya da ana sayfadan gönderilen PDF'i açar."""
+        if not self._runner.is_running and self._confirm_discard():
+            self._open_source(paths[0])
 
     def _open_source(self, path: str) -> None:
         tr = self._language_manager.tr
@@ -1282,8 +1296,6 @@ class EditPage(QWidget):
     def _on_saved(self, document) -> None:
         tr = self._language_manager.tr
 
-        icon_name, accent = type_icon(document.document_type)
-
         action = AppDialog.choose(
             self,
             title=tr("edit.result_title"),
@@ -1301,8 +1313,7 @@ class EditPage(QWidget):
                     detail=format_document_meta(
                         document, date=document.created_at
                     ),
-                    icon_name=icon_name,
-                    accent=accent,
+                    icon=document_icon(document.document_type),
                 )
             ],
         )
@@ -1509,5 +1520,4 @@ class EditPage(QWidget):
 
         event.acceptProposedAction()
 
-        if self._confirm_discard():
-            self._open_source(path)
+        self.add_files([path])

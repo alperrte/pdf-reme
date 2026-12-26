@@ -77,6 +77,23 @@ class PdfImageAnalysis:
 
 
 @dataclass(frozen=True)
+class PageSample:
+    """İnceleme belgenin tamamını değil, örnek sayfaları kapsıyor."""
+
+    source_size_bytes: int
+    # Örnek sayfaların renkleri çevrilmeden önceki boyutu.
+    sample_size_bytes: int
+    # Bütün sayfaların bayt toplamı / örneklenenlerinki.
+    scale: float
+
+    def whole_size(self, size_bytes: int) -> int:
+        """Örneğin yeni boyutundan belgenin tamamınınkini kestirir."""
+        saved = self.sample_size_bytes - size_bytes
+
+        return max(1, round(self.source_size_bytes - self.scale * saved))
+
+
+@dataclass(frozen=True)
 class PdfAnalysisResult:
     source_path: Path
     file_size_bytes: int
@@ -95,6 +112,8 @@ class PdfAnalysisResult:
     # Renk dönüşümü istendiyse incelenen, dönüştürülmüş kopyadır; kaynağın
     # boyutu buradadır.
     conversion: ColorConversionSummary | None = None
+    # Yalnızca hızlı ön incelemede; `images` örnek sayfalarınkidir.
+    page_sample: PageSample | None = None
 
     @property
     def original_size_bytes(self) -> int:

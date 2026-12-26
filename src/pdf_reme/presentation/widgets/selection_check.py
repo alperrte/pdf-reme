@@ -18,7 +18,7 @@ class SelectionCheck(QAbstractButton):
 
         self.setCheckable(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFixedSize(22, 22)
+        self.setFixedSize(24, 24)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
     def apply_theme(self) -> None:
