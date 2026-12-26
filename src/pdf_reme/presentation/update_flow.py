@@ -1,7 +1,6 @@
 """Açılıştaki güncelleme denetiminden kurulumu başlatmaya kadar olan akış."""
 
 import logging
-import os
 from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
@@ -28,6 +27,7 @@ from pdf_reme.presentation.update_downloader import (
     DownloadError,
     remove_leftover_downloads,
 )
+from pdf_reme.presentation.update_installer import SetupRun
 from pdf_reme.presentation.widgets.app_dialog import AppDialog
 from pdf_reme.presentation.widgets.task_runner import call_in_background
 from pdf_reme.presentation.widgets.update_dialog import UpdateDialog
@@ -35,13 +35,9 @@ from pdf_reme.presentation.widgets.update_dialog import UpdateDialog
 logger = logging.getLogger(__name__)
 
 _IDLE_RETRY_MS = 1000
+_SETUP_POLL_MS = 250
 _KEEP_ACTION = "keep"
 _OFF_ACTION = "off"
-
-
-def _launch_installer(path: Path) -> None:
-    # Kurulum yönetici izni ister; bunu ShellExecute (startfile) sağlar.
-    os.startfile(path)
 
 
 def _is_intact(path: Path, package: UpdatePackage) -> bool:
@@ -69,7 +65,7 @@ class UpdateFlow(QObject):
         self,
         window: QMainWindow,
         *,
-        launch: Callable[[Path], None] = _launch_installer,
+        launch: Callable[[Path], SetupRun] = SetupRun,
     ) -> None:
         super().__init__(window)
         self._window = window
@@ -83,6 +79,11 @@ class UpdateFlow(QObject):
         self._idle_timer.setSingleShot(True)
         self._idle_timer.setInterval(_IDLE_RETRY_MS)
         self._idle_timer.timeout.connect(self._run_when_idle)
+
+        self._setup: SetupRun | None = None
+        self._setup_timer = QTimer(self)
+        self._setup_timer.setInterval(_SETUP_POLL_MS)
+        self._setup_timer.timeout.connect(self._watch_setup)
 
         self._checker = UpdateChecker(self)
         self._checker.finished.connect(self._on_checked)
@@ -102,6 +103,7 @@ class UpdateFlow(QObject):
     def shutdown(self) -> None:
         self._closed = True
         self._idle_timer.stop()
+        self._setup_timer.stop()
         self._checker.abort()
 
         if self._dialog is not None:
@@ -224,13 +226,25 @@ class UpdateFlow(QObject):
         # değil (kurulum dosyası kod imzalı değil); kaynağa güven HTTPS'e ve
         # sabit depo adresine dayanır.
         try:
-            self._launch(path)
+            self._setup = self._launch(path)
 
         except OSError:
             logger.warning("Kurulum başlatılamadı", exc_info=True)
             dialog.show_launch_failed()
             return
 
-        dialog.accept()
-        # Pencere olağan yoldan kapanır; sayfalar işlerini toparlar.
-        QTimer.singleShot(0, self._window.close)
+        dialog.set_waiting_for_setup(True)
+        self._setup_timer.start()
+
+    def _watch_setup(self) -> None:
+        """Uygulama ancak kurulum gerçekten başlayınca kapanır."""
+        if self._setup.is_installing():
+            self._setup_timer.stop()
+            self._dialog.accept()
+            # Pencere olağan yoldan kapanır; sayfalar işlerini toparlar.
+            QTimer.singleShot(0, self._window.close)
+
+        elif self._setup.has_ended():
+            self._setup_timer.stop()
+            self._setup.release()
+            self._dialog.show_setup_ended()

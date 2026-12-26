@@ -384,13 +384,28 @@ launched = []
 refuse = []
 
 
-def launch(path):
-    if refuse:
-        raise OSError("reddedildi")
-    launched.append(path)
+class FakeSetup:
+    def __init__(self, path):
+        if refuse:
+            raise OSError("reddedildi")
+        self.installing = self.ended = self.released = False
+        launched.append(path)
+        setups.append(self)
+
+    def is_installing(self):
+        return self.installing
+
+    def has_ended(self):
+        return self.ended
+
+    def release(self):
+        self.released = True
 
 
-flow = update_flow.UpdateFlow(window, launch=launch)
+setups = []
+
+
+flow = update_flow.UpdateFlow(window, launch=FakeSetup)
 
 
 def downloaded(dialog):
@@ -442,6 +457,44 @@ scenario(refused)
 assert not launched and not window.closed
 
 
+# İzin reddedilince ya da sihirbazdan vazgeçilince uygulama açık kalır.
+def declined(dialog):
+    downloaded(dialog)
+    button(dialog, "update.start_setup").click()
+    spin(600)
+    assert len(launched) == 1 and not window.closed
+    assert language.tr("update.waiting_for_setup") in shown(dialog)
+    assert not [
+        item
+        for item in dialog.findChildren(QPushButton)
+        if item.isVisibleTo(dialog)
+    ]
+
+    # Beklerken Esc pencereyi kapatmaz, ikinci kurulum başlamaz.
+    QTest.keyClick(dialog, Qt.Key.Key_Escape)
+    assert dialog.isVisible()
+
+    setups[-1].ended = True
+    spin(600)
+    assert dialog.isVisible() and not window.closed
+    assert setups[-1].released
+    assert language.tr("update.setup_ended") in shown(dialog)
+    assert language.tr("update.ready_installed") in shown(dialog)
+
+    # Yeniden denenebilir.
+    button(dialog, "update.start_setup").click()
+    assert len(launched) == 2
+    assert language.tr("update.setup_ended") not in shown(dialog)
+    setups[-1].ended = True
+    spin(600)
+    button(dialog, "update.later").click()
+
+
+scenario(declined)
+assert len(launched) == 2 and not window.closed and window.isVisible()
+launched.clear()
+
+
 def unsaved(dialog):
     downloaded(dialog)
     window.unsaved = True
@@ -458,12 +511,32 @@ def unsaved(dialog):
         lambda question: button(question, "update.busy_continue").click()
     )
     button(dialog, "update.start_setup").click()
+    spin(600)
+    assert not window.closed
+    setups[-1].installing = True
 
 
 scenario(unsaved)
-spin(100)
+spin(600)
 assert launched == [data / "updates" / "PDF-REME-v9.9.9-Setup.exe"]
 assert window.closed == 1
+assert not setups[-1].released
+
+# Beklerken uygulama kapatılırsa izleme durur.
+window = Window()
+flow = update_flow.UpdateFlow(window, launch=FakeSetup)
+
+
+def closed_while_waiting(dialog):
+    downloaded(dialog)
+    button(dialog, "update.start_setup").click()
+    flow.shutdown()
+
+
+scenario(closed_while_waiting)
+setups[-1].installing = True
+spin(600)
+assert not window.closed
 """
 
 MAIN_WINDOW = r"""

@@ -114,6 +114,7 @@ class UpdateDialog(CardDialog):
         self._language = get_language_manager().current_language
         self._tr = get_language_manager().tr
         self._package_path: Path | None = None
+        self._waiting_for_setup = False
 
         self._downloader = downloader or UpdateDownloader(self)
         self._downloader.progressed.connect(self._on_progress)
@@ -347,17 +348,11 @@ class UpdateDialog(CardDialog):
         package = self._result.package
         installs = package is not None and package.is_setup
 
-        message = _label(
-            "appDialogBody",
-            self._tr(
-                "update.ready_installed"
-                if installs
-                else "update.ready_portable"
-            ),
+        self._ready_text = self._tr(
+            "update.ready_installed" if installs else "update.ready_portable"
         )
-        self._launch_message = _label(
-            "updateDialogWarning", self._tr("update.launch_failed")
-        )
+        self._ready_label = _label("appDialogBody", self._ready_text)
+        self._launch_message = _label("updateDialogWarning")
         self._launch_message.setContentsMargins(0, 8, 0, 0)
         self._launch_message.hide()
 
@@ -373,13 +368,12 @@ class UpdateDialog(CardDialog):
             )
 
         self._primary[_State.READY] = primary
+        self._ready_close_button = _secondary_button(close_text, self.reject)
 
-        layout.addWidget(message)
+        layout.addWidget(self._ready_label)
         layout.addWidget(self._launch_message)
         layout.addSpacing(20)
-        layout.addLayout(
-            _button_row(_secondary_button(close_text, self.reject), primary)
-        )
+        layout.addLayout(_button_row(self._ready_close_button, primary))
 
         return panel
 
@@ -445,6 +439,28 @@ class UpdateDialog(CardDialog):
         self._set_state(_State.ERROR)
 
     def show_launch_failed(self) -> None:
+        self._show_launch_message("update.launch_failed")
+
+    def show_setup_ended(self) -> None:
+        """Kurulum, izin verilmediği ya da vazgeçildiği için başlamadı."""
+        self.set_waiting_for_setup(False)
+        self._show_launch_message("update.setup_ended")
+
+    def set_waiting_for_setup(self, waiting: bool) -> None:
+        self._waiting_for_setup = waiting
+        self._ready_label.setText(
+            self._tr("update.waiting_for_setup")
+            if waiting
+            else self._ready_text
+        )
+        self._ready_close_button.setVisible(not waiting)
+        self._primary[_State.READY].setVisible(not waiting)
+
+        if not waiting:
+            self._primary[_State.READY].setFocus()
+
+    def _show_launch_message(self, key: str) -> None:
+        self._launch_message.setText(self._tr(key))
         self._launch_message.show()
 
     def _request_install(self) -> None:
@@ -471,6 +487,10 @@ class UpdateDialog(CardDialog):
     # ------------------------------------------------------------------
 
     def reject(self) -> None:
+        # Kurulum başlayana ya da kapanana kadar pencere bekler.
+        if self._waiting_for_setup:
+            return
+
         # İndirme sürerken Esc önce yalnız indirmeyi iptal eder.
         if self._downloader.is_running:
             self._cancel_download()

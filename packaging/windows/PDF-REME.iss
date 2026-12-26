@@ -128,6 +128,11 @@ Filename: "{app}\{#AppExeName}"; Description: "{cm:LaunchProgram,{#AppName}}"; F
 
 [Code]
 const
+  { Iki ad da presentation\update_installer.py ile aynidir. }
+  InstallingMutex = 'PDF-REME-Setup-Installing';
+  WaitingMutex = 'PDF-REME-Update-Waiting';
+  AppCloseStepMs = 100;
+  AppCloseSteps = 150;
   UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{6F0B7C52-3D1A-4E0F-9B6A-8C2E5A41D7F3}_is1';
 
 function IsUpgrade: Boolean;
@@ -149,6 +154,23 @@ begin
   else if InstalledVersion <> '' then
     WizardForm.WelcomeLabel2.Caption :=
       FmtMessage(CustomMessage('UpdateWelcome'), [InstalledVersion]);
+end;
+
+{ Guncellemeyi baslatan uygulama, kurulum gercekten baslayinca kapanir. }
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Step: Integer;
+begin
+  CreateMutex(InstallingMutex);
+
+  for Step := 1 to AppCloseSteps do
+  begin
+    if not CheckForMutexes(WaitingMutex) then
+      Break;
+    Sleep(AppCloseStepMs);
+  end;
+
+  Result := '';
 end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;

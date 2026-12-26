@@ -13,8 +13,9 @@ değişmedi.
 - **Uygulama içinden güncelleme:** yeni sürüm bulununca sürüm notu, dosya boyutu ve indirme düğmesi
   olan bir pencere açılır. İndirme arka planda sürer ve iptal edilebilir. Dosya yalnızca bu deponun
   resmî yayınından alınır, SHA-256 değeri doğrulanmadan açılmaz.
-- Kurulu sürüm doğrulanan kurulum dosyasını onayınızla başlatır. Portable sürüm yeni ZIP'i
-  İndirilenler klasörüne kaydeder; var olan klasörünüzün üzerine yazmaz.
+- Kurulu sürüm doğrulanan kurulum dosyasını onayınızla başlatır. Windows'un izin penceresini
+  reddederseniz ya da kurulumdan vazgeçerseniz uygulama açık kalır.
+- Portable sürüm yeni ZIP'i İndirilenler klasörüne kaydeder; var olan klasörünüzün üzerine yazmaz.
 - "Bu sürümü atla" ve "Daha sonra" seçenekleri.
 - İlk açılışta, günde en fazla bir kez yapılan güncelleme denetimini anlatıp açık kalmasını ya da
   kapanmasını soran pencere. Yanıtlanana kadar istek gönderilmez.
