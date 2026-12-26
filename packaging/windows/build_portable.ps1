@@ -203,7 +203,9 @@ foreach ($forbidden in @('src', 'tests', '.git', 'venv', '.venv', 'packaging', '
 $leakedSource = Get-ChildItem $Staging -Recurse -File -Filter '*.py' -ErrorAction SilentlyContinue |
     Where-Object { $_.FullName -notlike "$loTarget*" -and $_.FullName -match '[\\/]pdf_reme[\\/]' }
 if ($leakedSource) { throw "pdf_reme kaynak dosyasi pakette: $($leakedSource[0].FullName)" }
-Write-Host 'Kaynak kod / test / gelistirme dosyasi bulunmadi.'
+$logs = @(Get-ChildItem $Staging -Recurse -File -Force -Filter '*.log')
+if ($logs) { throw "Gunluk dosyasi pakette: $($logs[0].FullName)" }
+Write-Host 'Kaynak kod / test / gelistirme / gunluk dosyasi bulunmadi.'
 
 # --- 6) ZIP ----------------------------------------------------------------
 Write-Step "ZIP olusturuluyor: $ZipPath"

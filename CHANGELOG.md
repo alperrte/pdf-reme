@@ -29,6 +29,10 @@ değişmedi.
   kurulur; kütüphane ve ayarlar korunur.
 - README ve yol haritası yenilendi.
 
+### Düzeltildi
+
+- Paketlenen LibreOffice kopyasının bakım günlükleri artık dağıtıma girmez.
+
 ## [1.4.0] - 2026-12-26
 
 V1'in son kararlılık sürümü. Yeni bir araç getirmez; mevcut araçları hızlandırır, küçültür ve

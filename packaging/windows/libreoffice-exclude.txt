@@ -47,6 +47,9 @@ program/updatecheckuilo.dll
 program/updater.*
 program/updchklo.dll
 
+# Kurulu kopyanin bakim gunlukleri
+program/logs
+
 # Arayuz baslaticilari ve yan araclar
 program/LanguageToollo.dll
 program/PresentationMinimizerlo.dll
