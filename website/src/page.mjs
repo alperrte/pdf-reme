@@ -3,6 +3,10 @@
 const SCREEN_WIDTHS = [800, 1600, 2400];
 const BYTES_IN_MIB = 1024 * 1024;
 
+const megabytes = (lang, bytes) =>
+  new Intl.NumberFormat(lang, { maximumFractionDigits: 0 }).format(bytes / BYTES_IN_MIB);
+const longDate = (lang, date) =>
+  new Intl.DateTimeFormat(lang, { dateStyle: 'long', timeZone: 'UTC' }).format(new Date(date));
 const escape = (value) =>
   String(value).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const list = (items, render) => items.map(render).join('');
@@ -74,7 +78,7 @@ function structuredData({ site, release, text }) {
 
 function navigation({ site, text, base }) {
   const { nav, other } = text;
-  const links = `<a href="#features">${nav.features}</a><a href="#roadmap">${nav.roadmap}</a><a href="https://github.com/${site.repository}">GitHub</a>`;  return `<a class="skip" href="#content">${nav.skip}</a>
+  const links = `<a href="#features">${nav.features}</a><a href="#history">${nav.history}</a><a href="#roadmap">${nav.roadmap}</a><a href="https://github.com/${site.repository}">GitHub</a>`;  return `<a class="skip" href="#content">${nav.skip}</a>
 <header class="nav">
   <a class="brand" href="#top" aria-label="${nav.home}"><img src="${base}icon.svg" width="36" height="36" alt=""><span>PDF-REME</span></a>
   <nav aria-label="${nav.label}">
@@ -242,7 +246,39 @@ function performance({ site, text }) {
     <p class="lead">${copy.text}</p>
   </div>
   <div class="bars">${list(copy.rows, (row) => `<div class="row"><h3>${row.name}</h3>${bar(row, 'old')}${bar(row, 'new')}</div>`)}</div>
-  <p class="note">${copy.note} <a href="https://github.com/${site.repository}/blob/main/docs/benchmarks/v1.4.md">${copy.link}</a></p>
+  <p class="note">${copy.note} <a href="https://github.com/${site.repository}/blob/main/docs/benchmarks/v1.5.md">${copy.link}</a></p>
+</section>`;
+}
+
+function history({ site, history: releases, text }) {
+  const { history: copy, lang } = text;
+  const largest = Math.max(...releases.map((release) => release.setupSize));
+  const latest = releases.length - 1;
+  const id = ({ version }) => `v${version.replaceAll('.', '-')}`;
+  return `<section class="history" id="history">
+  <div class="copy">
+    <h2>${copy.title}</h2>
+    <p class="lead">${copy.text}</p>
+  </div>
+  <div class="releases">
+    <div class="chart">
+      <p class="note" id="history-chart">${copy.chart}</p>
+      <div role="tablist" aria-labelledby="history-chart">${list(releases, (release, i) => `
+        <button type="button" role="tab" id="tab-${id(release)}" aria-controls="panel-${id(release)}" aria-selected="${i === latest}"${i === latest ? '' : ' tabindex="-1"'} style="--share:${(release.setupSize / largest).toFixed(3)}"><i><b>${megabytes(lang, release.setupSize)}</b></i><span>${release.version}</span></button>`)}
+      </div>
+    </div>
+    <div class="panels">${list(releases, (release, i) => {
+      const { title, items } = copy.versions[release.version];
+      return `
+      <div role="tabpanel" id="panel-${id(release)}" aria-labelledby="tab-${id(release)}"${i === latest ? '' : ' data-idle'}>
+        <h3>${release.version} ${title}</h3>
+        <p class="facts"><time datetime="${release.date}">${longDate(lang, release.date)}</time>${i === latest ? `, ${copy.latest.toLocaleLowerCase(lang)}` : ''}<br>${copy.size}: ${megabytes(lang, release.setupSize)} MB</p>
+        <ul>${list(items, (item) => `<li>${item}</li>`)}</ul>
+        <a class="text-link" href="https://github.com/${site.repository}/releases/tag/v${release.version}">${release.version} ${copy.notes}</a>
+      </div>`;
+    })}
+    </div>
+  </div>
 </section>`;
 }
 
@@ -265,19 +301,16 @@ function roadmap({ text }) {
 
 function download({ site, release, text }) {
   const { download: copy, lang } = text;
-  const size = (bytes) =>
-    `${new Intl.NumberFormat(lang, { maximumFractionDigits: 0 }).format(bytes / BYTES_IN_MIB)} MB`;
-  const date = new Intl.DateTimeFormat(lang, { dateStyle: 'long', timeZone: 'UTC' }).format(new Date(release.date));
   const option = (key, style) => `<div class="option">
       <h3>${copy[key].name}</h3>
       <p>${copy[key].text}</p>
       <a class="button ${style}" href="${escape(release[key].url)}">${icon('download')}${copy[key].button}</a>
-      <p class="size">${size(release[key].size)}</p>
+      <p class="size">${megabytes(lang, release[key].size)} MB</p>
     </div>`;
   return `<section class="download" id="download">
   <div class="copy">
     <h2>${copy.title}</h2>
-    <p class="lead">${copy.version} ${escape(release.version)}, <time datetime="${release.date}">${date}</time><br>${copy.requirements}</p>
+    <p class="lead">${copy.version} ${escape(release.version)}, <time datetime="${release.date}">${longDate(lang, release.date)}</time><br>${copy.requirements}</p>
   </div>
   <div class="options">
     ${option('setup', 'light')}
@@ -297,7 +330,6 @@ function footer({ site, text, base }) {
   <img src="${base}icon.svg" width="44" height="44" alt="" loading="lazy">
   <p>PDF-REME<br>${copy.text}</p>
   <nav aria-label="${copy.source}"><a href="${repository}">${copy.source}</a><a href="${repository}/issues">${copy.issues}</a><a href="${repository}/blob/main/LICENSE">${copy.license}</a><a href="${base}${text.other.path || './'}" hreflang="${text.other.lang}" lang="${text.other.lang}">${text.other.label}</a></nav>
-  <p class="legal">${copy.windows}</p>
 </footer>`;
 }
 
@@ -313,7 +345,7 @@ ${structuredData(context)}
 <body>
 ${navigation(context)}
 <main id="content">
-${[hero, compression, scan, pageTools, bates, convertAndLock, library, privacy, performance, roadmap, download].map((section) => section(context)).join('\n')}
+${[hero, compression, scan, pageTools, bates, convertAndLock, library, privacy, performance, history, roadmap, download].map((section) => section(context)).join('\n')}
 </main>
 ${footer(context)}
 </body>

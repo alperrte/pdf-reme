@@ -266,8 +266,8 @@ function setUpCompare() {
   update();
 }
 
-function setUpTabs() {
-  const tabs = [...document.querySelectorAll('[role=tab]')];
+function setUpTabs(list) {
+  const tabs = [...list.querySelectorAll('[role=tab]')];
   const select = (tab, focus = false) => {
     tabs.forEach((item) => {
       const active = item === tab;
@@ -289,4 +289,4 @@ function setUpTabs() {
 setUpNavigation();
 setUpHero();
 setUpCompare();
-setUpTabs();
+document.querySelectorAll('[role=tablist]').forEach(setUpTabs);
