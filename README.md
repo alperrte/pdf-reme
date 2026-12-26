@@ -89,6 +89,8 @@ Türkçe ve İngilizce arayüz, açık ve koyu tema, üç yazı boyutu.
 
 Paketler henüz kod imzalı olmadığı için Windows “Bilinmeyen yayıncı” uyarısı gösterebilir. İndirdiğiniz dosyayı aynı sayfadaki `SHA256SUMS.txt` ile karşılaştırabilirsiniz.
 
+Setup.exe ilk açılışta birkaç saniye bekletebilir: Windows, pencere açılmadan önce indirilen dosyayı denetler. Bir kez çift tıklayıp beklemeniz yeterlidir.
+
 **Gereksinimler:** 64 bit Windows 10 veya 11. Office dönüşümü için gereken LibreOffice bileşeni paketle gelir.
 
 ## Yerel çalışma ve güncellemeler
@@ -114,6 +116,7 @@ Bütün araçlar internet olmadan çalışır ve belgeler hiçbir servise gönde
 | V1.5.0 | Tamamlandı | Yenilenen arayüz ve seçilebilir yazı boyutu |
 | V1.5.1 | Tamamlandı | Tarayıcı açmadan, uygulama içinden güncelleme |
 | V1.5.2 | Tamamlandı | Dört renkli açılış animasyonu geri geldi |
+| V1.5.3 | Tamamlandı | Güncelleyenlerde de yeni kısayol simgesi |
 | V2 | Planlanıyor | Gerçek PDF editörü ve PDF’den Office’e dönüşüm |
 | V3 | Planlanıyor | Çeviri ve dijital imza |
 | V4 | Planlanıyor | İnternetsiz çalışan yapay zekâ |

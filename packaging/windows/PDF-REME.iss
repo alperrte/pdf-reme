@@ -28,6 +28,9 @@
 #define AppName "PDF-REME"
 #define AppPublisher "Alper Temiz"
 #define AppExeName "PDF-REME.exe"
+; Windows simgeyi dosya yoluna gore onbellekte tutar. Simge degisirse bu ad da
+; degistirilir; yoksa guncelleyen kullanici kisayollarda eski simgeyi gorur.
+#define AppIconName "PDF-REME-icon-v2.ico"
 #define SourceRoot SourcePath + "..\..\dist\PDF-REME-v" + AppVersion + "-Portable"
 
 #if !DirExists(SourceRoot)
@@ -51,7 +54,7 @@ DisableProgramGroupPage=yes
 DisableDirPage=auto
 DisableReadyPage=no
 UninstallDisplayName={#AppName}
-UninstallDisplayIcon={app}\{#AppExeName}
+UninstallDisplayIcon={app}\{#AppIconName}
 SetupIconFile=PDF-REME.ico
 ; Gorseller scripts\build_brand.py ile brand\ altindaki SVG'lerden uretilir.
 WizardImageFile=assets\wizard-164.png,assets\wizard-246.png,assets\wizard-328.png,assets\wizard-410.png
@@ -73,7 +76,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=admin
 CloseApplications=yes
-; Kurulum sonunda Windows'a haber verir; kisayollarda eski simge onbellekte kalmaz.
+; Kurulum sonunda Windows'a kisayollarin degistigini haber verir.
 ChangesAssociations=yes
 
 [Languages]
@@ -115,15 +118,16 @@ Type: filesandordirs; Name: "{app}\runtime\libreoffice"; Check: IsUpgrade
 [Files]
 ; Yalnizca calisan dagitim icerigi: exe, lisanslar, _internal ve runtime\libreoffice.
 Source: "{#SourceRoot}\{#AppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "PDF-REME.ico"; DestDir: "{app}"; DestName: "{#AppIconName}"; Flags: ignoreversion
 Source: "{#SourceRoot}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceRoot}\THIRD-PARTY-NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceRoot}\_internal\*"; DestDir: "{app}\_internal"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#SourceRoot}\runtime\*"; DestDir: "{app}\runtime"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExeName}"; WorkingDir: "{app}"
+Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\{#AppIconName}"
 Name: "{group}\{cm:UninstallProgram,{#AppName}}"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\{#AppIconName}"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\{#AppExeName}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent

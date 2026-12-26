@@ -112,14 +112,14 @@
     "source": "Kaynak kodu incele"
   },
   "performance": {
-    "title": "1.5.2 daha hızlı açılır, daha az yer kaplar",
+    "title": "1.5.3 daha hızlı açılır, daha az yer kaplar",
     "text": "Büyük hızlanmadan önceki son sürüm olan 1.3.0 ile karşılaştırdık. İkisini de aynı gün, aynı bilgisayarda, aynı belgelerle ölçtük.",
     "old": "1.3.0",
-    "new": "1.5.2",
+    "new": "1.5.3",
     "rows": [
-      { "name": "Açılış süresi", "old": 9.99, "new": 1.68, "unit": "sn" },
+      { "name": "Açılış süresi", "old": 10.89, "new": 1.82, "unit": "sn" },
       { "name": "Boştayken bellek", "old": 183, "new": 113, "unit": "MB" },
-      { "name": "36 belgeyi sıkıştırma", "old": 45.0, "new": 30.5, "unit": "sn" },
+      { "name": "36 belgeyi sıkıştırma", "old": 44.5, "new": 35.9, "unit": "sn" },
       { "name": "Kurulum dosyası", "old": 286, "new": 157, "unit": "MB" }
     ],
     "note": "Windows 11 ve 16 mantıksal çekirdekli bir bilgisayarda ölçüldü. Açılış ve bellek değerleri kaynak koddan çalıştırılan programın ikinci ve sonraki açılışlarının ortancasıdır. Dengeli seviye bu 36 belgeyi %59,5 küçülttü. Sizin sonucunuz bilgisayarınıza ve belgelerinize göre değişir. Her şey hızlanmadı: Bates numaralandırma ve tarama iyileştirme 1.4.0 ölçümünde 1.3.0’dan %7–8 yavaştı.",
@@ -141,7 +141,8 @@
       "1.4.1": { "title": "Yeni simge, kolay güncelleme", "items": ["Küçük boyutta da okunan yeni uygulama simgesi", "Yeni sürümü programın içinden indirme", "Daha az adımlı kurulum"] },
       "1.5.0": { "title": "Yenilenen arayüz", "items": ["Dosya bırakma alanı, araç kartları ve son belgelerle yeni ana sayfa", "Daha büyük yazılar; Normal, Büyük ve Çok büyük seçenekleri", "Hedef boyuta ulaşılamayacaksa sıkıştırmadan önce uyarı"] },
       "1.5.1": { "title": "Uygulama içinden güncelleme", "items": ["Güncellemeyi programdan ayrılmadan indirip kurma", "Kurmadan önce dosyanın SHA-256 özetini doğrulama", "Kurulum yarıda kalırsa eski sürüme dönme"] },
-      "1.5.2": { "title": "Dört renkli açılış", "items": ["PDF-REME’nin dört renkli açılış animasyonu geri geldi", "Sözcüklerin rahat sığdığı daha geniş açılış kartı"] }
+      "1.5.2": { "title": "Dört renkli açılış", "items": ["PDF-REME’nin dört renkli açılış animasyonu geri geldi", "Sözcüklerin rahat sığdığı daha geniş açılış kartı"] },
+      "1.5.3": { "title": "Yeni simge kısayollarda", "items": ["Eski sürümü güncelleyince masaüstü ve Başlat menüsü kısayolları da yeni simgeyi gösterir"] }
     }
   },
   "roadmap": {
@@ -150,7 +151,7 @@
     "done": "Tamamlandı",
     "planned": "Planlanıyor",
     "versions": [
-      { "name": "V1", "title": "PDF araç kutusu", "done": true, "items": [["1.0.0", "PDF araçları, Office dönüşümü ve kütüphane"], ["1.1.0", "Gelişmiş sıkıştırma ve hedef boyut"], ["1.2.0", "Tarama iyileştirme"], ["1.3.0", "Bates numaralandırma"], ["1.4.0", "Renk modu, daha hızlı açılış, küçük paketler"], ["1.5.0", "Yenilenen arayüz ve seçilebilir yazı boyutu"], ["1.5.1", "Uygulama içinden güncelleme"], ["1.5.2", "Dört renkli açılış animasyonu"]] },
+      { "name": "V1", "title": "PDF araç kutusu", "done": true, "items": [["1.0.0", "PDF araçları, Office dönüşümü ve kütüphane"], ["1.1.0", "Gelişmiş sıkıştırma ve hedef boyut"], ["1.2.0", "Tarama iyileştirme"], ["1.3.0", "Bates numaralandırma"], ["1.4.0", "Renk modu, daha hızlı açılış, küçük paketler"], ["1.5.0", "Yenilenen arayüz ve seçilebilir yazı boyutu"], ["1.5.1", "Uygulama içinden güncelleme"], ["1.5.2", "Dört renkli açılış animasyonu"], ["1.5.3", "Kısayollarda yeni simge"]] },
       { "name": "V2", "title": "Gerçek PDF editörü", "items": ["Belgedeki metni seçme, değiştirme, ekleme ve silme", "Yazı tipi, boyut ve görsel düzenleme", "PDF’den Word, PowerPoint ve Excel’e dönüşüm"] },
       { "name": "V3", "title": "Çeviri ve dijital imza", "items": ["Sayfa düzenini koruyan Türkçe–İngilizce çeviri", "Sertifikayla imzalama ve imza doğrulama"] },
       { "name": "V4", "title": "Yerel yapay zekâ", "items": ["İnternetsiz özet, soru-cevap ve belge karşılaştırma", "Önemli noktaları ve yapılacakları çıkarma"] }
@@ -160,7 +161,7 @@
     "title": "PDF-REME’yi indirin",
     "version": "Sürüm",
     "requirements": "Windows 10 veya 11, 64 bit. Ücretsiz.",
-    "setup": { "name": "Kurulum", "text": "Çoğu kişi için doğru seçim. Başlat menüsüne eklenir, yeni sürüm üstüne kurulur.", "button": "Kurulum dosyasını indir" },
+    "setup": { "name": "Kurulum", "text": "Çoğu kişi için doğru seçim. Başlat menüsüne eklenir, yeni sürüm üstüne kurulur. İlk açılışı birkaç saniye sürebilir, çünkü Windows önce dosyayı denetler.", "button": "Kurulum dosyasını indir" },
     "portable": { "name": "Taşınabilir", "text": "Kurulum istemez. ZIP’i bir klasöre çıkarın ve programı oradan açın.", "button": "Taşınabilir sürümü indir" },
     "warningTitle": "Windows uyarı gösterirse",
     "warning": "Program henüz bir yayıncı sertifikasıyla imzalı değil. Bu yüzden Windows ilk açılışta “Bilinmeyen yayıncı” diyebilir. İndirdiğiniz dosyanın bizim yayınladığımız dosya olduğunu SHA-256 özetiyle karşılaştırabilirsiniz.",
