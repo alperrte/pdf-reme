@@ -32,14 +32,15 @@ _LOGO_PATHS = {
     DARK_THEME: _IMAGES_DIR / "logo-dark.png",
 }
 
-WORD_KEYS = (
-    "splash.word.read",
-    "splash.word.edit",
-    "splash.word.merge",
-    "splash.word.easily",
-)
+# Dört renk açılışın kendi öğesidir; arayüz paletine bağlı değildir.
+WORD_COLORS = {
+    "splash.word.read": {LIGHT_THEME: "#2563EB", DARK_THEME: "#3B82F6"},
+    "splash.word.edit": {LIGHT_THEME: "#E53935", DARK_THEME: "#F04438"},
+    "splash.word.merge": {LIGHT_THEME: "#7C3AED", DARK_THEME: "#8B5CF6"},
+    "splash.word.easily": {LIGHT_THEME: "#10B981", DARK_THEME: "#22C55E"},
+}
 
-_CARD_WIDTH = 440
+_CARD_WIDTH = 500
 _CARD_HEIGHT = 300
 _CARD_MARGIN = 40
 _LOGO_SIZE = 96
@@ -246,11 +247,9 @@ class SplashScreen(QWidget):
 
         spacing = 16
 
-        color = self._theme_manager.tokens()["sidebar_icon"]
-
         widths: list[int] = []
 
-        for key in WORD_KEYS:
+        for key, colors in WORD_COLORS.items():
             label = QLabel(
                 self._words_container
             )
@@ -260,7 +259,7 @@ class SplashScreen(QWidget):
             )
 
             label.setStyleSheet(
-                f"color: {color};"
+                f"color: {colors[self._theme_manager.current_theme]};"
                 "font-family: 'Plus Jakarta Sans';"
                 "font-weight: 600;"
                 "font-size: 15px;"

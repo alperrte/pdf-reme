@@ -1,14 +1,14 @@
 {
-  "version": "1.5.1",
+  "version": "1.5.2",
   "date": "2026-12-26",
   "setup": {
-    "url": "https://github.com/alperrte/pdf-reme/releases/download/v1.5.1/PDF-REME-v1.5.1-Setup.exe",
-    "size": 164842536
+    "url": "https://github.com/alperrte/pdf-reme/releases/download/v1.5.2/PDF-REME-v1.5.2-Setup.exe",
+    "size": 164851759
   },
   "portable": {
-    "url": "https://github.com/alperrte/pdf-reme/releases/download/v1.5.1/PDF-REME-v1.5.1-Portable.zip",
-    "size": 256551918
+    "url": "https://github.com/alperrte/pdf-reme/releases/download/v1.5.2/PDF-REME-v1.5.2-Portable.zip",
+    "size": 256553127
   },
-  "checksums": "https://github.com/alperrte/pdf-reme/releases/download/v1.5.1/SHA256SUMS.txt",
-  "notes": "https://github.com/alperrte/pdf-reme/releases/tag/v1.5.1"
+  "checksums": "https://github.com/alperrte/pdf-reme/releases/download/v1.5.2/SHA256SUMS.txt",
+  "notes": "https://github.com/alperrte/pdf-reme/releases/tag/v1.5.2"
 }

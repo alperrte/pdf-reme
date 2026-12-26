@@ -68,7 +68,7 @@ Türkçe ve İngilizce arayüz, açık ve koyu tema, üç yazı boyutu.
 - Şifreli ve dijital imzalı PDF’ler sıkıştırılmaz.
 - Düzenleme sayfa tabanlıdır; belgedeki metni değiştirmek V2’nin konusudur.
 
-Ölçümler ve sınırlar: [V1.4](docs/benchmarks/v1.4.md) · [Bates](docs/benchmarks/v1.3.md) · [Tarama iyileştirme](docs/benchmarks/v1.2.md) · [Sıkıştırma](docs/benchmarks/v1.1.md)
+Ölçümler ve sınırlar: [V1.5](docs/benchmarks/v1.5.md) · [V1.4](docs/benchmarks/v1.4.md) · [Bates](docs/benchmarks/v1.3.md) · [Tarama iyileştirme](docs/benchmarks/v1.2.md) · [Sıkıştırma](docs/benchmarks/v1.1.md)
 
 ## Desteklenen formatlar
 
@@ -113,6 +113,7 @@ Bütün araçlar internet olmadan çalışır ve belgeler hiçbir servise gönde
 | V1.4.0 | Tamamlandı | Renk modu, daha hızlı açılış, küçük paketler |
 | V1.5.0 | Tamamlandı | Yenilenen arayüz ve seçilebilir yazı boyutu |
 | V1.5.1 | Tamamlandı | Tarayıcı açmadan, uygulama içinden güncelleme |
+| V1.5.2 | Tamamlandı | Dört renkli açılış animasyonu geri geldi |
 | V2 | Planlanıyor | Gerçek PDF editörü ve PDF’den Office’e dönüşüm |
 | V3 | Planlanıyor | Çeviri ve dijital imza |
 | V4 | Planlanıyor | İnternetsiz çalışan yapay zekâ |
