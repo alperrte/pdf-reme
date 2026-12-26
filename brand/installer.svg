@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 164 314" preserveAspectRatio="xMidYMid slice">
+  <title>PDF-REME kurulum görseli</title>
+  <defs>
+    <linearGradient id="red" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#E3242B"/><stop offset="1" stop-color="#FF4A44"/></linearGradient>
+    <linearGradient id="turn" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#B3121C"/><stop offset="1" stop-color="#E3242B"/></linearGradient>
+    <linearGradient id="leg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3B8BFF"/><stop offset="1" stop-color="#1D4FE0"/></linearGradient>
+  </defs>
+  <rect x="-60" y="-60" width="284" height="434" fill="#1F52E0"/>
+  <g transform="translate(82 172)">
+    <rect x="-66" y="-92" width="150" height="212" rx="4" fill="#1743BF" transform="rotate(17)"/>
+    <rect x="-68" y="-94" width="150" height="212" rx="4" fill="#8FB0FF" transform="rotate(8)"/>
+    <g transform="rotate(-3)">
+      <rect x="-63" y="-94" width="150" height="212" rx="4" fill="#fff"/>
+      <g transform="translate(-46 -76) scale(.36)">
+        <path fill="#1A43BE" d="M34 94 L86 146 V200 L34 244 Z"/>
+        <path fill="url(#turn)" d="M150 62 H206 A71 71 0 0 1 157 154 L111 108 H150 A23 23 0 0 0 150 62 Z"/>
+        <path fill="url(#red)" d="M8 12 H150 A71 71 0 0 1 221 83 Q221 92 219 98 C212 74 192 62 160 62 H38 Z"/>
+        <path fill="url(#leg)" d="M34 94 H97 L247 244 H184 Z"/>
+      </g>
+      <g fill="#D5DFF6">
+        <rect x="-44" y="32" width="112" height="6" rx="1"/>
+        <rect x="-44" y="46" width="112" height="6" rx="1"/>
+        <rect x="-44" y="60" width="78" height="6" rx="1"/>
+      </g>
+    </g>
+  </g>
+</svg>

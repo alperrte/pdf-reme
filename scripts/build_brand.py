@@ -16,6 +16,8 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "brand" / "pdf-reme.svg"
 APP_ICON = ROOT / "src" / "pdf_reme" / "resources" / "images" / "icon.png"
 WINDOWS_ICON = ROOT / "packaging" / "windows" / "PDF-REME.ico"
+WIZARD_SOURCE = ROOT / "brand" / "installer.svg"
+WIZARD_ASSETS = ROOT / "packaging" / "windows" / "assets"
 
 APP_ICON_SIZE = 512
 # Görev çubuğu ve başlık çubuğu küçük boyutları, masaüstü büyükleri kullanır.
@@ -25,6 +27,11 @@ OUTLINED_SIZES = (48, 64, 96, 128, 256)
 OUTLINE_WIDTH = 14
 OUTLINE_SCALE = 0.945
 OVERSAMPLING = 4
+# Inno Setup'ın %100-%250 ekran ölçekleri için önerdiği boyutlar.
+WIZARD_SIZES = ((164, 314), (246, 459), (328, 604), (410, 797))
+WIZARD_ICON_SIZES = (58, 92, 119, 147)
+# İkon pencerenin köşesine yapışmasın.
+WIZARD_ICON_VIEWBOX = 'viewBox="-48 -48 352 352"'
 
 
 def outlined(svg: str) -> str:
@@ -48,33 +55,49 @@ def outlined(svg: str) -> str:
     )
 
 
-def render(svg: str, size: int) -> Image.Image:
-    side = size * OVERSAMPLING
-    canvas = QImage(side, side, QImage.Format.Format_ARGB32_Premultiplied)
+def render(svg: str, width: int, height: int) -> Image.Image:
+    canvas = QImage(
+        width * OVERSAMPLING,
+        height * OVERSAMPLING,
+        QImage.Format.Format_ARGB32_Premultiplied,
+    )
     canvas.fill(Qt.GlobalColor.transparent)
     painter = QPainter(canvas)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-    QSvgRenderer(QByteArray(svg.encode())).render(painter)
+    renderer = QSvgRenderer(QByteArray(svg.encode()))
+    renderer.setAspectRatioMode(Qt.AspectRatioMode.KeepAspectRatioByExpanding)
+    renderer.render(painter)
     painter.end()
 
     buffer = QBuffer()
     buffer.open(QIODevice.OpenModeFlag.WriteOnly)
     canvas.save(buffer, "PNG")
     image = Image.open(io.BytesIO(buffer.data().data())).convert("RGBA")
-    return image.resize((size, size), Image.Resampling.LANCZOS)
+    return image.resize((width, height), Image.Resampling.LANCZOS)
 
 
 def main() -> None:
     svg = SOURCE.read_text(encoding="utf-8")
-    render(svg, APP_ICON_SIZE).save(APP_ICON, optimize=True)
+    render(svg, APP_ICON_SIZE, APP_ICON_SIZE).save(APP_ICON, optimize=True)
 
-    images = [render(svg, size) for size in PLAIN_SIZES]
-    images += [render(outlined(svg), size) for size in OUTLINED_SIZES]
+    images = [render(svg, size, size) for size in PLAIN_SIZES]
+    images += [render(outlined(svg), size, size) for size in OUTLINED_SIZES]
     images[-1].save(
         WINDOWS_ICON,
         sizes=[image.size for image in images],
         append_images=images[:-1],
     )
+
+    wizard = WIZARD_SOURCE.read_text(encoding="utf-8")
+    for width, height in WIZARD_SIZES:
+        render(wizard, width, height).convert("RGB").save(
+            WIZARD_ASSETS / f"wizard-{width}.png", optimize=True
+        )
+    padded = svg.replace('viewBox="0 0 256 256"', WIZARD_ICON_VIEWBOX)
+    for size in WIZARD_ICON_SIZES:
+        render(padded, size, size).save(
+            WIZARD_ASSETS / f"wizard-icon-{size}.png", optimize=True
+        )
 
 
 if __name__ == "__main__":
