@@ -1,6 +1,7 @@
 import json
 import re
 from dataclasses import dataclass
+from datetime import datetime
 
 from PySide6.QtCore import QObject, QUrl, Signal
 from PySide6.QtNetwork import (
@@ -15,8 +16,20 @@ from pdf_reme.presentation.app_info import (
     GITHUB_LATEST_API_URL,
     GITHUB_RELEASES_URL,
 )
+from pdf_reme.presentation.runtime_paths import (
+    InstallationKind,
+    installation_kind,
+)
 
 _TIMEOUT_MS = 8000
+_MAX_PACKAGE_BYTES = 1024**3
+_PACKAGE_TAG = re.compile(r"v\d+\.\d+\.\d+", re.ASCII)
+_DIGEST = re.compile(r"sha256:([0-9a-fA-F]{64})")
+_SETUP_SUFFIX = "Setup.exe"
+_PACKAGE_SUFFIXES = {
+    InstallationKind.INSTALLED: _SETUP_SUFFIX,
+    InstallationKind.PORTABLE: "Portable.zip",
+}
 
 STATUS_UP_TO_DATE = "up_to_date"
 STATUS_UPDATE_AVAILABLE = "update_available"
@@ -25,10 +38,27 @@ STATUS_ERROR = "error"
 
 
 @dataclass(frozen=True)
+class UpdatePackage:
+    name: str
+    url: str
+    size: int
+    sha256: str
+
+    @property
+    def is_setup(self) -> bool:
+        return self.name.endswith(_SETUP_SUFFIX)
+
+
+@dataclass(frozen=True)
 class UpdateResult:
     status: str
     version: str = ""
     url: str = ""
+    published: datetime | None = None
+    # Ham yayın notu; arayüz dili sonradan değişebildiği için gösterirken
+    # kısaltılır (bkz. release_notes).
+    notes: str = ""
+    package: UpdatePackage | None = None
 
 
 def parse_version(text: str) -> tuple[int, ...]:
@@ -58,10 +88,65 @@ def is_newer(tag: str, current: str = APP_VERSION) -> bool:
     return latest > parse_version(current)
 
 
+def _release_page(url: object) -> str:
+    if isinstance(url, str) and url.startswith(f"{GITHUB_RELEASES_URL}/"):
+        return url
+
+    return GITHUB_RELEASES_URL
+
+
+def _published(value: object) -> datetime | None:
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+
+    except ValueError:
+        return None
+
+
+def _package(
+    tag: str,
+    assets: object,
+    kind: InstallationKind,
+) -> UpdatePackage | None:
+    """Bu kurulum türünün paketi; her alanı doğrulanamıyorsa None."""
+    suffix = _PACKAGE_SUFFIXES.get(kind)
+
+    if (
+        suffix is None
+        or not _PACKAGE_TAG.fullmatch(tag)
+        or not isinstance(assets, list)
+    ):
+        return None
+
+    name = f"{APP_NAME}-{tag}-{suffix}"
+    # İndirme adresi yanıttan alınmaz, sabit depodan kurulur.
+    url = f"{GITHUB_RELEASES_URL}/download/{tag}/{name}"
+
+    for asset in assets:
+        if not isinstance(asset, dict) or asset.get("name") != name:
+            continue
+
+        size = asset.get("size")
+        digest = _DIGEST.fullmatch(str(asset.get("digest")))
+
+        if (
+            asset.get("browser_download_url") != url
+            or type(size) is not int
+            or not 0 < size <= _MAX_PACKAGE_BYTES
+            or digest is None
+        ):
+            return None
+
+        return UpdatePackage(name, url, size, digest[1].lower())
+
+    return None
+
+
 def interpret_response(
     status_code: int | None,
     body: bytes,
     current: str = APP_VERSION,
+    kind: InstallationKind | None = None,
 ) -> UpdateResult:
     """GitHub 'releases/latest' yanıtını sonuca çevirir (ağ gerektirmez)."""
     if status_code == 404:
@@ -77,16 +162,24 @@ def interpret_response(
     except (ValueError, KeyError, TypeError):
         return UpdateResult(STATUS_ERROR)
 
-    url = payload.get("html_url") or GITHUB_RELEASES_URL
+    if payload.get("draft") or payload.get("prerelease"):
+        return UpdateResult(STATUS_UP_TO_DATE, version=current)
 
-    if is_newer(tag, current):
-        return UpdateResult(
-            STATUS_UPDATE_AVAILABLE,
-            version=tag.lstrip("vV"),
-            url=str(url),
-        )
+    version = tag.lstrip("vV")
 
-    return UpdateResult(STATUS_UP_TO_DATE, version=tag.lstrip("vV"))
+    if not is_newer(tag, current):
+        return UpdateResult(STATUS_UP_TO_DATE, version=version)
+
+    return UpdateResult(
+        STATUS_UPDATE_AVAILABLE,
+        version=version,
+        url=_release_page(payload.get("html_url")),
+        published=_published(payload.get("published_at")),
+        notes=str(payload.get("body") or ""),
+        package=_package(
+            tag, payload.get("assets"), kind or installation_kind()
+        ),
+    )
 
 
 class UpdateChecker(QObject):
@@ -122,6 +215,14 @@ class UpdateChecker(QObject):
 
         self._reply = self._manager.get(request)
         self._reply.finished.connect(self._on_finished)
+
+    def abort(self) -> None:
+        reply, self._reply = self._reply, None
+
+        if reply is not None:
+            reply.finished.disconnect(self._on_finished)
+            reply.abort()
+            reply.deleteLater()
 
     def _on_finished(self) -> None:
         reply, self._reply = self._reply, None

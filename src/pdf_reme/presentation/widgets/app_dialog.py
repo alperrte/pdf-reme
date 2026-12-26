@@ -49,33 +49,17 @@ class DialogItem:
     accent: str = "blue"
 
 
-class AppDialog(QDialog):
-    """PDF-REME'ye özel onay / bilgi penceresi (QMessageBox yerine)."""
+class CardDialog(QDialog):
+    """Ana pencereyi örten, çerçevesiz kartlı pencerelerin tabanı.
 
-    def __init__(
-        self,
-        parent: QWidget | None,
-        *,
-        title: str,
-        body: str,
-        confirm_text: str,
-        cancel_text: str | None = None,
-        variant: str = "primary",
-        icon_name: str | None = None,
-        items: list[DialogItem] | None = None,
-        extra_actions: list[tuple[str, str]] | None = None,
-        confirm_action: str | None = None,
-        details: list[tuple[str, str]] | None = None,
-    ) -> None:
+    Alt sınıf içeriğini `_card` üzerine kurar ve sonunda `_cover_parent`
+    çağırır.
+    """
+
+    def __init__(self, parent: QWidget | None, width: int) -> None:
         super().__init__(parent)
 
-        self._theme_manager = get_theme_manager()
-        self._chosen_action: str | None = None
-        self._confirm_action = confirm_action
         self._covers_parent = False
-
-        self._variant = variant if variant in _VARIANT_ICONS else "primary"
-        self._icon_name = icon_name or _VARIANT_ICONS[self._variant][0]
 
         self.setObjectName("appDialog")
         self.setModal(True)
@@ -96,7 +80,7 @@ class AppDialog(QDialog):
 
         card = QFrame()
         card.setObjectName("appDialogCard")
-        card.setFixedWidth(_DIALOG_WIDTH)
+        card.setFixedWidth(width)
         self._card = card
 
         shadow = QGraphicsDropShadowEffect(card)
@@ -108,7 +92,79 @@ class AppDialog(QDialog):
 
         outer.addWidget(card, 0, Qt.AlignmentFlag.AlignCenter)
 
-        layout = QVBoxLayout(card)
+    def _cover_parent(self) -> None:
+        """Ana pencerenin istemci alanını örter; kart ortada kalır."""
+        anchor = self.parentWidget()
+
+        if anchor is None:
+            self._covers_parent = False
+            return
+
+        anchor = anchor.window()
+
+        self._covers_parent = True
+        self.setGeometry(
+            anchor.mapToGlobal(QPoint(0, 0)).x(),
+            anchor.mapToGlobal(QPoint(0, 0)).y(),
+            anchor.width(),
+            anchor.height(),
+        )
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+
+        # Pencere taşınmış/yeniden boyutlanmış olabilir.
+        self._cover_parent()
+
+    def paintEvent(self, event) -> None:
+        if not self._covers_parent:
+            return
+
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), QColor(0, 0, 0, _BACKDROP_ALPHA))
+
+    def mousePressEvent(self, event) -> None:
+        # Kartın dışındaki boşluğa tıklamak Esc ile aynıdır (iptal / kapat).
+        if (
+            self._covers_parent
+            and event.button() == Qt.MouseButton.LeftButton
+            and not self._card.geometry().contains(event.position().toPoint())
+        ):
+            self.reject()
+            return
+
+        super().mousePressEvent(event)
+
+
+class AppDialog(CardDialog):
+    """PDF-REME'ye özel onay / bilgi penceresi (QMessageBox yerine)."""
+
+    def __init__(
+        self,
+        parent: QWidget | None,
+        *,
+        title: str,
+        body: str,
+        confirm_text: str,
+        cancel_text: str | None = None,
+        variant: str = "primary",
+        icon_name: str | None = None,
+        items: list[DialogItem] | None = None,
+        extra_actions: list[tuple[str, str]] | None = None,
+        confirm_action: str | None = None,
+        details: list[tuple[str, str]] | None = None,
+        cancel_action: str | None = None,
+    ) -> None:
+        super().__init__(parent, _DIALOG_WIDTH)
+
+        self._theme_manager = get_theme_manager()
+        self._chosen_action: str | None = None
+        self._confirm_action = confirm_action
+
+        self._variant = variant if variant in _VARIANT_ICONS else "primary"
+        self._icon_name = icon_name or _VARIANT_ICONS[self._variant][0]
+
+        layout = QVBoxLayout(self._card)
         layout.setContentsMargins(28, 28, 28, 24)
         layout.setSpacing(0)
 
@@ -165,7 +221,12 @@ class AppDialog(QDialog):
             cancel_button = QPushButton(cancel_text)
             cancel_button.setObjectName("appDialogCancelButton")
             cancel_button.setCursor(Qt.CursorShape.PointingHandCursor)
-            cancel_button.clicked.connect(self.reject)
+            # `cancel_action` verilirse iptal düğmesi Esc'ten ayırt edilir.
+            cancel_button.clicked.connect(
+                self.reject
+                if cancel_action is None
+                else lambda: self._choose(cancel_action)
+            )
 
             button_row.addWidget(cancel_button, 1)
 
@@ -340,49 +401,6 @@ class AppDialog(QDialog):
                 color=self._theme_manager.accent_hex(accent),
             ).pixmap(22, 22)
         )
-
-    def _cover_parent(self) -> None:
-        """Ana pencerenin istemci alanını örter; kart ortada kalır."""
-        anchor = self.parentWidget()
-
-        if anchor is None:
-            self._covers_parent = False
-            return
-
-        anchor = anchor.window()
-
-        self._covers_parent = True
-        self.setGeometry(
-            anchor.mapToGlobal(QPoint(0, 0)).x(),
-            anchor.mapToGlobal(QPoint(0, 0)).y(),
-            anchor.width(),
-            anchor.height(),
-        )
-
-    def showEvent(self, event) -> None:
-        super().showEvent(event)
-
-        # Pencere taşınmış/yeniden boyutlanmış olabilir.
-        self._cover_parent()
-
-    def paintEvent(self, event) -> None:
-        if not self._covers_parent:
-            return
-
-        painter = QPainter(self)
-        painter.fillRect(self.rect(), QColor(0, 0, 0, _BACKDROP_ALPHA))
-
-    def mousePressEvent(self, event) -> None:
-        # Kartın dışındaki boşluğa tıklamak Esc ile aynıdır (iptal / kapat).
-        if (
-            self._covers_parent
-            and event.button() == Qt.MouseButton.LeftButton
-            and not self._card.geometry().contains(event.position().toPoint())
-        ):
-            self.reject()
-            return
-
-        super().mousePressEvent(event)
 
     @staticmethod
     def ask(

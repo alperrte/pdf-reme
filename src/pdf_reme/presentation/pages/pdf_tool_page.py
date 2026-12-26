@@ -842,6 +842,9 @@ class PdfToolPage(QWidget):
                 variant="danger",
             )
 
+    def has_running_work(self) -> bool:
+        return self._runner.is_running
+
     def shutdown(self) -> None:
         self._runner.stop(SHUTDOWN_WAIT_MS)
         self._resolver.clear()

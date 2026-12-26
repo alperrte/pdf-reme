@@ -857,6 +857,40 @@ QPushButton[navButton="true"]:pressed {
     font-size: 11px;
 }
 
+#updateDialogMeta {
+    background: transparent;
+
+    color: #64748B;
+
+    font-size: 12px;
+}
+
+#updateDialogWarning {
+    background: transparent;
+
+    color: #C22D23;
+
+    font-size: 12px;
+}
+
+#updateDialogLink {
+    background: transparent;
+
+    border: none;
+
+    padding: 4px 6px;
+
+    color: #53637A;
+
+    font-size: 12px;
+}
+
+#updateDialogLink:hover {
+    color: #2563EB;
+
+    text-decoration: underline;
+}
+
 #appDialogCancelButton {
     background-color: #FFFFFF;
 
@@ -1538,6 +1572,22 @@ QToolTip {
 
 #appRoot[theme="dark"] #appDialogItemDetail {
     color: #9BA6BA;
+}
+
+#appRoot[theme="dark"] #updateDialogMeta {
+    color: #A3ADC0;
+}
+
+#appRoot[theme="dark"] #updateDialogWarning {
+    color: #F87171;
+}
+
+#appRoot[theme="dark"] #updateDialogLink {
+    color: #9AA6B7;
+}
+
+#appRoot[theme="dark"] #updateDialogLink:hover {
+    color: #60A5FA;
 }
 
 #appRoot[theme="dark"] #appDialogCancelButton {

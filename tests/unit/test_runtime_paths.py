@@ -20,6 +20,24 @@ def test_frozen_root_is_executable_folder(frozen_root):
     assert runtime_paths.application_root() == frozen_root.resolve()
 
 
+def test_source_checkout_is_not_an_installation(monkeypatch):
+    monkeypatch.delattr(sys, "frozen", raising=False)
+
+    assert (
+        runtime_paths.installation_kind()
+        is runtime_paths.InstallationKind.SOURCE
+    )
+
+
+def test_installation_kind_follows_the_uninstaller(frozen_root):
+    kinds = runtime_paths.InstallationKind
+    assert runtime_paths.installation_kind() is kinds.PORTABLE
+
+    (frozen_root / "unins000.exe").write_bytes(b"")
+
+    assert runtime_paths.installation_kind() is kinds.INSTALLED
+
+
 def test_development_root_is_project_root(monkeypatch):
     monkeypatch.delattr(sys, "frozen", raising=False)
 

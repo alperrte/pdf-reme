@@ -33,11 +33,13 @@ from pdf_reme.presentation.pages.split_page import SplitPage
 from pdf_reme.presentation.pages.trash_page import TrashPage
 from pdf_reme.presentation.pages.viewer_page import ViewerPage
 from pdf_reme.presentation.theme import get_theme_manager
+from pdf_reme.presentation.update_flow import UpdateFlow
 from pdf_reme.presentation.widgets.focus_ring import FocusRing
 from pdf_reme.presentation.widgets.language_transition import (
     LanguageTransitionOverlay,
 )
 from pdf_reme.presentation.widgets.sidebar import Sidebar
+from pdf_reme.presentation.widgets.task_runner import is_call_in_progress
 from pdf_reme.presentation.widgets.theme_transition import (
     ThemeTransitionOverlay,
 )
@@ -108,6 +110,7 @@ class MainWindow(QMainWindow):
         self._startup_tasks_scheduled = False
 
         self._setup_ui()
+        self._update_flow = UpdateFlow(self)
         self._connect_signals()
 
         self._focus_ring = FocusRing(QApplication.instance(), self)
@@ -231,6 +234,7 @@ class MainWindow(QMainWindow):
             )
         elif isinstance(page, SettingsPage):
             page.defaults_changed.connect(self._apply_tool_defaults)
+            page.update_requested.connect(self._update_flow.show_update)
 
         # Ortak gezinme sinyalleri: yalnızca gerek duyan sayfalar tanımlar.
         if hasattr(page, "page_requested"):
@@ -244,6 +248,7 @@ class MainWindow(QMainWindow):
         # düzenleme çalışma klasörü de temizlensin. Bu sırada donmuş bir pencere
         # görünmesin.
         self.hide()
+        self._update_flow.shutdown()
 
         for page in self._pages.values():
             if hasattr(page, "shutdown"):
@@ -258,20 +263,33 @@ class MainWindow(QMainWindow):
             if key in self._pages:
                 self._pages[key].apply_defaults()
 
-    def _run_startup_check(self) -> None:
-        if app_settings.auto_update_check():
-            self._page("settings").run_startup_check()
+    def has_running_work(self) -> bool:
+        return is_call_in_progress() or any(
+            page.has_running_work()
+            for page in self._pages.values()
+            if hasattr(page, "has_running_work")
+        )
+
+    def has_unsaved_changes(self) -> bool:
+        page = self._pages.get("edit")
+
+        return page is not None and page.has_unsaved_changes()
+
+    def _sync_auto_update(self) -> None:
+        # Henüz açılmamış sayfa ayarı kurulurken okur.
+        if "settings" in self._pages:
+            self._pages["settings"].sync_auto_update()
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
 
-        # Sessiz güncelleme denetimi (ayar açıksa) ilk gösterimden sonra bir kez.
+        # Güncelleme denetimi ilk gösterimden sonra bir kez.
         if not self._startup_tasks_scheduled:
             self._startup_tasks_scheduled = True
 
             QTimer.singleShot(
                 1500,
-                self._run_startup_check,
+                self._update_flow.run_startup,
             )
 
     def _connect_signals(
@@ -281,6 +299,8 @@ class MainWindow(QMainWindow):
         self.sidebar.page_requested.connect(
             self.show_page
         )
+
+        self._update_flow.auto_check_chosen.connect(self._sync_auto_update)
 
         self._language_manager.language_changed.connect(
             self._on_language_changed
