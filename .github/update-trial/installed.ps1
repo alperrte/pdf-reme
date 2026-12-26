@@ -1,4 +1,4 @@
-﻿. $PSScriptRoot\trial.ps1
+. $PSScriptRoot\trial.ps1
 $exe = "$env:ProgramFiles\PDF-REME\PDF-REME.exe"
 $app = Split-Path $exe
 New-Item -ItemType Directory old | Out-Null
@@ -43,8 +43,10 @@ Write-Host '== Çelişen veya eksik özet: güncelleme sunulmaz'
 foreach ($mode in 'mismatch', 'nosums') {
     Close-App $exe; Reset-Check; Set-Mode '1.5.2' $mode
     $id = Open-App $exe
+    Press $id $Update
     Assert-Text $id 'cannot be verified|has no update file'; Save-Shot "ozet-$mode"
-    if (Find-Element $id $Update) { throw "$mode ile Güncelle sunuldu" }
+    if (Select-String -Path server.log -Pattern "^\S+ $mode .*-Setup\.exe" -Quiet) { throw "$mode ile paket indirildi" }
+    Assert-NoBrowser
 }
 Close-App $exe; Reset-Check; Set-Mode '1.5.0' 'ok'
 $id = Open-App $exe

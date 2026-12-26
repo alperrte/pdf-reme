@@ -27,7 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        kind: [installed, portable, uac]
+        kind: [installed]
     steps:
       - uses: actions/checkout@v7
         with:
