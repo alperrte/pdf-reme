@@ -21,6 +21,7 @@ from pdf_reme.presentation.i18n import get_language_manager
 from pdf_reme.presentation.theme import get_theme_manager
 from pdf_reme.presentation.update_checker import (
     STATUS_NO_RELEASE,
+    STATUS_OFFLINE,
     STATUS_UP_TO_DATE,
     STATUS_UPDATE_AVAILABLE,
     UpdateChecker,
@@ -354,8 +355,7 @@ class SettingsPage(QWidget):
         layout.addWidget(self._update_status)
 
         self._auto_update_check = OptionCheckBox()
-        # `toggled` değil: değeri programdan yüklemek seçim sayılıp
-        # saklanmasın (ilk açılış sorusu buna bakar).
+        # `toggled` değil: değeri programdan yüklemek ayarı yazmasın.
         self._auto_update_check.clicked.connect(
             app_settings.set_auto_update_check
         )
@@ -389,7 +389,7 @@ class SettingsPage(QWidget):
             app_settings.language_animation()
         )
         self._keep_rest_check.setChecked(app_settings.split_keep_rest())
-        self.sync_auto_update()
+        self._sync_auto_update()
 
         self._level_buttons[app_settings.default_compress_level()].setChecked(
             True
@@ -412,7 +412,7 @@ class SettingsPage(QWidget):
 
         self._text_size_buttons[app_settings.text_size()].setChecked(True)
 
-    def sync_auto_update(self) -> None:
+    def _sync_auto_update(self) -> None:
         self._auto_update_check.setChecked(app_settings.auto_update_check())
 
     def refresh(self) -> None:
@@ -422,7 +422,7 @@ class SettingsPage(QWidget):
         tr = self._language_manager.tr
 
         self._sync_appearance()
-        self.sync_auto_update()
+        self._sync_auto_update()
 
         try:
             summary = call_in_background(backend_gateway.storage_summary)
@@ -609,6 +609,8 @@ class SettingsPage(QWidget):
             )
         elif result.status == STATUS_NO_RELEASE:
             text = tr("settings.update_no_release")
+        elif result.status == STATUS_OFFLINE:
+            text = tr("settings.update_offline")
         else:
             text = tr("settings.update_error")
 

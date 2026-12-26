@@ -101,6 +101,8 @@ turkish.UpdateWelcome=Bilgisayarınızda PDF-REME %1 kurulu. Bu kurulum onu {#Ap
 english.UpdateWelcome=PDF-REME %1 is installed on your computer. This will update it to version {#AppVersion}.%n%nYour documents, library and settings stay as they are.
 turkish.RepairWelcome=PDF-REME {#AppVersion} bilgisayarınızda zaten kurulu. Devam ederseniz program dosyaları yenilenir.%n%nBelgeleriniz, kütüphaneniz ve ayarlarınız olduğu gibi kalır.
 english.RepairWelcome=PDF-REME {#AppVersion} is already installed on your computer. Continuing will refresh the program files.%n%nYour documents, library and settings stay as they are.
+turkish.FilesInUse=PDF-REME dosyaları kullanımda olduğu için güncelleme yapılamadı.%n%nAçık PDF-REME pencerelerini kapatıp yeniden deneyin. Hiçbir şey değiştirilmedi.
+english.FilesInUse=The update could not be installed because PDF-REME files are in use.%n%nClose all PDF-REME windows and try again. Nothing was changed.
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
@@ -125,15 +127,32 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; WorkingDir: "
 
 [Run]
 Filename: "{app}\{#AppExeName}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
+; Uygulama icinden guncellemede kurulum sessizdir; uygulama yeniden acilir.
+Filename: "{app}\{#AppExeName}"; Flags: nowait runasoriginaluser skipifnotsilent; Check: StartedByApp
+
+[UninstallDelete]
+; Uygulama icinden guncellemeden silinemeyen yedekler kalmasin.
+Type: filesandordirs; Name: "{app}\_internal.old"
+Type: filesandordirs; Name: "{app}\runtime\libreoffice.old"
+Type: files; Name: "{app}\{#AppExeName}.old"
+Type: files; Name: "{app}\LICENSE.old"
+Type: files; Name: "{app}\THIRD-PARTY-NOTICES.md.old"
 
 [Code]
 const
-  { Iki ad da presentation\update_installer.py ile aynidir. }
+  { Iki ad da infrastructure\updates\system.py ile aynidir. }
   InstallingMutex = 'PDF-REME-Setup-Installing';
   WaitingMutex = 'PDF-REME-Update-Waiting';
   AppCloseStepMs = 100;
   AppCloseSteps = 150;
   UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{6F0B7C52-3D1A-4E0F-9B6A-8C2E5A41D7F3}_is1';
+  { Uygulama icinden guncellemede kenara alinan oge sayisi. }
+  MovedCount = 5;
+
+var
+  Moved: array[0..4] of Boolean;
+  AppAskedToClose: Boolean;
+  UpdateSucceeded: Boolean;
 
 function IsUpgrade: Boolean;
 begin
@@ -156,21 +175,179 @@ begin
       FmtMessage(CustomMessage('UpdateWelcome'), [InstalledVersion]);
 end;
 
-{ Guncellemeyi baslatan uygulama, kurulum gercekten baslayinca kapanir. }
-function PrepareToInstall(var NeedsRestart: Boolean): String;
+{ Uygulama kurulumu /APPUPDATE=1 ve /SILENT ile baslatir. }
+function StartedByApp: Boolean;
+begin
+  Result := (ExpandConstant('{param:APPUPDATE|0}') = '1') and WizardSilent;
+end;
+
+{ Calisan exe yazmaya acilamaz. Yeniden adlandirma bunu gostermez: Windows
+  kullanimdaki klasorun adini degistirmeye izin verir. }
+function AppIsOpen: Boolean;
 var
+  ExePath: String;
+begin
+  Result := CheckForMutexes(WaitingMutex);
+  ExePath := ExpandConstant('{app}\{#AppExeName}');
+
+  if Result or not FileExists(ExePath) then
+    Exit;
+
+  try
+    TFileStream.Create(ExePath, fmOpenReadWrite or fmShareDenyNone).Free;
+  except
+    Result := True;
+  end;
+end;
+
+function ItemPath(Index: Integer): String;
+begin
+  case Index of
+    0: Result := '{app}\_internal';
+    1: Result := '{app}\runtime\libreoffice';
+    2: Result := '{app}\{#AppExeName}';
+    3: Result := '{app}\LICENSE';
+  else
+    Result := '{app}\THIRD-PARTY-NOTICES.md';
+  end;
+
+  Result := ExpandConstant(Result);
+end;
+
+function PathExists(const Path: String): Boolean;
+begin
+  Result := FileExists(Path) or DirExists(Path);
+end;
+
+procedure DeletePath(const Path: String);
+begin
+  if DirExists(Path) then
+    DelTree(Path, True, True, True)
+  else
+    DeleteFile(Path);
+end;
+
+{ Inno'nun geri alma islemi uzerine yazilan dosyalari geri getirmez; eski
+  dosyalar bu yuzden kurulumdan once yeniden adlandirilir. }
+function MoveAside(Index: Integer): Boolean;
+var
+  Live, Backup: String;
   Step: Integer;
 begin
-  CreateMutex(InstallingMutex);
+  Live := ItemPath(Index);
+  Backup := Live + '.old';
+
+  if not PathExists(Live) then
+  begin
+    { Yarim kalmis onceki guncellemenin yedegi korunur. }
+    Moved[Index] := PathExists(Backup);
+    Result := True;
+    Exit;
+  end;
 
   for Step := 1 to AppCloseSteps do
   begin
-    if not CheckForMutexes(WaitingMutex) then
-      Break;
+    DeletePath(Backup);
+
+    if RenameFile(Live, Backup) then
+    begin
+      Moved[Index] := True;
+      Result := True;
+      Exit;
+    end;
+
     Sleep(AppCloseStepMs);
   end;
 
+  Result := False;
+end;
+
+procedure RestoreItems;
+var
+  Index: Integer;
+begin
+  for Index := MovedCount - 1 downto 0 do
+    if Moved[Index] then
+    begin
+      DeletePath(ItemPath(Index));
+      RenameFile(ItemPath(Index) + '.old', ItemPath(Index));
+      Moved[Index] := False;
+    end;
+end;
+
+{ Guncellemeyi baslatan uygulama, kurulum gercekten baslayinca kapanir. }
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Step, Index: Integer;
+begin
+  CreateMutex(InstallingMutex);
+  AppAskedToClose := StartedByApp;
   Result := '';
+
+  if not (StartedByApp and IsUpgrade) then
+  begin
+    for Step := 1 to AppCloseSteps do
+    begin
+      if not CheckForMutexes(WaitingMutex) then
+        Break;
+      Sleep(AppCloseStepMs);
+    end;
+
+    Exit;
+  end;
+
+  Step := 0;
+
+  while AppIsOpen do
+  begin
+    { Kapanmayan uygulamanin dosyalarina dokunulmaz. }
+    if Step = AppCloseSteps then
+    begin
+      Result := CustomMessage('FilesInUse');
+      Exit;
+    end;
+
+    Step := Step + 1;
+    Sleep(AppCloseStepMs);
+  end;
+
+  for Index := 0 to MovedCount - 1 do
+    if not MoveAside(Index) then
+    begin
+      RestoreItems;
+      Result := CustomMessage('FilesInUse');
+      Break;
+    end;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Index: Integer;
+begin
+  if CurStep <> ssPostInstall then
+    Exit;
+
+  UpdateSucceeded := True;
+
+  for Index := 0 to MovedCount - 1 do
+    if Moved[Index] then
+      DeletePath(ItemPath(Index) + '.old');
+end;
+
+{ Basarisiz guncellemede eski surum geri konur ve yeniden acilir. }
+procedure DeinitializeSetup();
+var
+  ResultCode: Integer;
+begin
+  if not AppAskedToClose or UpdateSucceeded then
+    Exit;
+
+  RestoreItems;
+
+  { Uygulama kapanmadiysa ikinci bir pencere acilmaz. }
+  if not AppIsOpen then
+    ExecAsOriginalUser(ExpandConstant('{app}\{#AppExeName}'), '',
+      ExpandConstant('{app}'), SW_SHOWNORMAL, ewNoWait, ResultCode);
 end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;

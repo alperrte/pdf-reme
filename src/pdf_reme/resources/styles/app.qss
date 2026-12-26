@@ -673,14 +673,6 @@ QPushButton[navButton="true"]:checked:pressed {
     font-size: 15px;
 }
 
-#updateDialogWarning {
-    background: transparent;
-
-    color: #B42318;
-
-    font-size: 15px;
-}
-
 #updateDialogLink {
     background: transparent;
 
@@ -1256,10 +1248,6 @@ QToolTip {
 
 #appRoot[theme="dark"] #updateDialogMeta {
     color: #A3ADC0;
-}
-
-#appRoot[theme="dark"] #updateDialogWarning {
-    color: #F87171;
 }
 
 #appRoot[theme="dark"] #updateDialogLink {

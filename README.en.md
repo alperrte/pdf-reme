@@ -95,8 +95,9 @@ The packages are not code-signed yet, so Windows may show an “Unknown publishe
 
 Every tool works without the internet, and documents are not sent to any service. The app goes online only for updates:
 
-- If you allow it, the app asks GitHub at most once a day whether there is a new version. You can turn this off in Settings.
-- When there is one, it shows the release notes and the size. If you choose “Download now”, it downloads the official package from this repository and verifies its SHA-256 hash.
+- In the background, at most once a day, the app asks GitHub whether there is a new version. You can turn this off in Settings.
+- When there is one, it shows the release notes and the size. If you choose “Update”, it downloads the official package from this repository, verifies its SHA-256 hash and installs the update from inside the app; no browser opens.
+- The Setup edition asks for Windows administrator permission. The Portable edition updates its own folder; if that folder is not writable, the package is saved to your Downloads folder.
 - Nothing is downloaded or installed without your approval.
 
 ## Roadmap
@@ -111,6 +112,7 @@ Every tool works without the internet, and documents are not sent to any service
 | V1.3.0 | Complete | Bates numbering |
 | V1.4.0 | Complete | Color mode, faster start, smaller packages |
 | V1.5.0 | Complete | New interface and adjustable text size |
+| V1.5.1 | Complete | Updates from inside the app, without a browser |
 | V2 | Planned | A real PDF editor and PDF to Office conversion |
 | V3 | Planned | Translation and digital signatures |
 | V4 | Planned | AI that works offline |

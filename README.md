@@ -95,8 +95,9 @@ Paketler henüz kod imzalı olmadığı için Windows “Bilinmeyen yayıncı”
 
 Bütün araçlar internet olmadan çalışır ve belgeler hiçbir servise gönderilmez. İnternete yalnızca güncelleme için çıkılır:
 
-- Program, siz izin verdiyseniz günde en çok bir kez GitHub’a yeni sürüm olup olmadığını sorar. Bunu Ayarlar’dan kapatabilirsiniz.
-- Yeni sürüm varsa sürüm notlarını ve boyutu gösterir. “Şimdi indir” derseniz resmî paketi bu depodan indirir ve SHA-256 özetini doğrular.
+- Program arka planda, günde en çok bir kez GitHub’a yeni sürüm olup olmadığını sorar. Bunu Ayarlar’dan kapatabilirsiniz.
+- Yeni sürüm varsa sürüm notlarını ve boyutu gösterir. “Güncelle” derseniz resmî paketi bu depodan indirir, SHA-256 özetini doğrular ve güncellemeyi uygulama içinden kurar; tarayıcı açılmaz.
+- Setup ile kurulan sürümde Windows yönetici izni ister. Portable sürüm kendi klasöründe güncellenir; klasöre yazılamıyorsa paket İndirilenler klasörüne kaydedilir.
 - Hiçbir şey sizin onayınız olmadan indirilmez veya kurulmaz.
 
 ## Yol haritası
@@ -111,6 +112,7 @@ Bütün araçlar internet olmadan çalışır ve belgeler hiçbir servise gönde
 | V1.3.0 | Tamamlandı | Bates numaralandırma |
 | V1.4.0 | Tamamlandı | Renk modu, daha hızlı açılış, küçük paketler |
 | V1.5.0 | Tamamlandı | Yenilenen arayüz ve seçilebilir yazı boyutu |
+| V1.5.1 | Tamamlandı | Tarayıcı açmadan, uygulama içinden güncelleme |
 | V2 | Planlanıyor | Gerçek PDF editörü ve PDF’den Office’e dönüşüm |
 | V3 | Planlanıyor | Çeviri ve dijital imza |
 | V4 | Planlanıyor | İnternetsiz çalışan yapay zekâ |

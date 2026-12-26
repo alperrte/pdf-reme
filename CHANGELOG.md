@@ -5,6 +5,31 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/) düzenini izler;
 
 ## [Yayınlanmadı]
 
+## [1.5.1] - 2026-12-26
+
+Güncelleme tarayıcı açmadan, uygulamanın içinde tamamlanır.
+
+### Eklendi
+
+- **Uygulama içinden güncelleme:** "Güncelle" düğmesi paketi indirir, doğrular, kurar ve yeni sürümü
+  açar. Setup sürümünde kurulum sihirbazı adımları atlanır; Windows'un yönetici izni yine sorulur.
+- **Portable güncelleme:** yeni dosyalar aynı klasöre yerleşir, kullanıcının oradaki dosyaları korunur.
+  Hata olursa eski sürüm geri konur. Klasöre yazılamıyorsa doğrulanan paket İndirilenler'e kaydedilir.
+- İndirmede hız ve kalan süre. Paket bilgisi eksik olduğunda, internet yokken, disk doluyken, izin
+  verilmediğinde ve kurulum başarısız olduğunda ayrı açıklama ve yeniden deneme.
+- API yanıtında paketin özeti yoksa yayındaki `SHA256SUMS.txt` kullanılır; ikisi de varsa aynı olmalıdır.
+
+### Değişti
+
+- Yeni kurulumlarda otomatik denetim açık gelir; Ayarlar'dan kapatılabilir. Daha önce kapatılan ayar korunur.
+- Geliştirme ortamından çalıştırılan uygulama kendini güncellemez; Setup veya Portable paketini indirmeyi önerir.
+- Sürüm sayfası yalnızca "Sürüm notlarını görüntüle" veya "Manuel indir" seçilince açılır.
+
+### Düzeltildi
+
+- Paket bilgisi eksik veya beklenenden farklı olduğunda nedeni söylenmeden GitHub sayfasının açılması.
+- Kurulum yarıda kalırsa program dosyalarının eski sürüme dönmemesi.
+
 ## [1.5.0] - 2026-12-26
 
 Yenilenen arayüz, seçilebilir yazı boyutu ve ne yapacağını önceden söyleyen sıkıştırma ekranı.
@@ -242,7 +267,8 @@ Bilinen sınırlamalar ve ölçümler: [docs/benchmarks/v1.2.md](docs/benchmarks
 İlk kararlı sürüm: PDF görüntüleme, sayfa düzenleme, birleştirme, bölme, dönüştürme, sıkıştırma,
 şifreleme ve yerel kütüphane.
 
-[Yayınlanmadı]: https://github.com/alperrte/pdf-reme/compare/v1.5.0...HEAD
+[Yayınlanmadı]: https://github.com/alperrte/pdf-reme/compare/v1.5.1...HEAD
+[1.5.1]: https://github.com/alperrte/pdf-reme/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/alperrte/pdf-reme/compare/v1.4.1...v1.5.0
 [1.4.1]: https://github.com/alperrte/pdf-reme/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/alperrte/pdf-reme/compare/v1.3.0...v1.4.0

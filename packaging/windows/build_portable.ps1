@@ -207,7 +207,19 @@ $logs = @(Get-ChildItem $Staging -Recurse -File -Force -Filter '*.log')
 if ($logs) { throw "Gunluk dosyasi pakette: $($logs[0].FullName)" }
 Write-Host 'Kaynak kod / test / gelistirme / gunluk dosyasi bulunmadi.'
 
-# --- 6) ZIP ----------------------------------------------------------------
+# --- 6) Paket dosya listesi ------------------------------------------------
+# Uygulama ici guncelleme, kullanicinin _internal ve runtime altina ekledigi
+# dosyalari bu listeyle ayirt eder.
+Write-Step 'Paket dosya listesi'
+$packageList = Join-Path $Staging '_internal\package-files.txt'
+# Liste kendisini de icersin diye once bos olusturulur.
+New-Item -ItemType File -Force $packageList | Out-Null
+$stagingRoot = $Staging.TrimEnd('\') + '\'
+$packageFiles = Get-ChildItem $Staging -Recurse -File -Force |
+    ForEach-Object { $_.FullName.Substring($stagingRoot.Length).Replace('\', '/') }
+[System.IO.File]::WriteAllLines($packageList, [string[]]$packageFiles, (New-Object System.Text.UTF8Encoding($false)))
+
+# --- 7) ZIP ----------------------------------------------------------------
 Write-Step "ZIP olusturuluyor: $ZipPath"
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
