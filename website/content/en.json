@@ -105,7 +105,7 @@
     "text": "Merging, compressing, converting and every other tool runs on your own computer. Also when you are offline.",
     "items": [
       { "name": "Stays on your computer", "text": "Your PDFs, Office files, images, library and passwords. You are never asked to create an account." },
-      { "name": "Uses the internet", "text": "Only the update check. The app asks GitHub whether there is a new version and sends nothing about your documents. You can turn it off in Settings." },
+      { "name": "Uses the internet", "text": "Only updates. The app asks GitHub whether there is a new version and downloads it if you choose to. It sends nothing about your documents. You can turn the check off in Settings." },
       { "name": "See for yourself", "text": "All of the source code is on GitHub under the Apache 2.0 licence." }
     ],
     "source": "Browse the source code"

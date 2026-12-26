@@ -105,7 +105,7 @@
     "text": "Birleştirme, sıkıştırma, dönüştürme ve diğer bütün araçlar kendi bilgisayarınızda çalışır. İnternet bağlantınız yokken de.",
     "items": [
       { "name": "Bilgisayarınızda kalan", "text": "PDF’leriniz, Office dosyalarınız, görselleriniz, kütüphaneniz ve parolalarınız. Hesap açmanız istenmez." },
-      { "name": "İnternete çıkan", "text": "Yalnızca güncelleme denetimi. Program yeni sürüm olup olmadığını GitHub’a sorar; belgelerinizle ilgili bilgi göndermez. Ayarlardan kapatabilirsiniz." },
+      { "name": "İnternete çıkan", "text": "Yalnızca güncellemeler. Program yeni sürüm olup olmadığını GitHub’a sorar, isterseniz indirir; belgelerinizle ilgili bilgi göndermez. Denetimi Ayarlar’dan kapatabilirsiniz." },
       { "name": "Kendiniz bakın", "text": "Kaynak kodun tamamı GitHub’da, Apache 2.0 lisansıyla açık." }
     ],
     "source": "Kaynak kodu incele"
