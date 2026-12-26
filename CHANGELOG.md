@@ -5,6 +5,8 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/) düzenini izler;
 
 ## [Yayınlanmadı]
 
+## [1.5.0] - 2026-12-26
+
 Yenilenen arayüz, seçilebilir yazı boyutu ve ne yapacağını önceden söyleyen sıkıştırma ekranı.
 
 ### Eklendi
@@ -240,7 +242,8 @@ Bilinen sınırlamalar ve ölçümler: [docs/benchmarks/v1.2.md](docs/benchmarks
 İlk kararlı sürüm: PDF görüntüleme, sayfa düzenleme, birleştirme, bölme, dönüştürme, sıkıştırma,
 şifreleme ve yerel kütüphane.
 
-[Yayınlanmadı]: https://github.com/alperrte/pdf-reme/compare/v1.4.1...HEAD
+[Yayınlanmadı]: https://github.com/alperrte/pdf-reme/compare/v1.5.0...HEAD
+[1.5.0]: https://github.com/alperrte/pdf-reme/compare/v1.4.1...v1.5.0
 [1.4.1]: https://github.com/alperrte/pdf-reme/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/alperrte/pdf-reme/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/alperrte/pdf-reme/compare/v1.2.0...v1.3.0
