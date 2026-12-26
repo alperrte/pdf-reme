@@ -25,7 +25,17 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/lisans-Apache--2.0-E3242B" alt="Apache License 2.0" /></a>
 </p>
 
-![PDF sıkıştırma ekranı: seviye seçimi ve tahmini sonuç](website/public/screens/tr/compress-1600.webp)
+## V1.5 ile arayüz yenilendi
+
+![Yeni ana sayfa: dosya bırakma alanı, altı araç kartı ve son kullanılan belgeler](docs/images/dashboard-tr.webp)
+
+- **Yeni ana sayfa:** Dosyanızı bırakın, ne yapmak istediğinizi seçin. En çok kullanılan altı araç ve son belgeleriniz aynı ekranda.
+- **Daha okunur yazılar:** Bütün yazılar büyüdü. Ayarlar’dan Normal, Büyük veya Çok büyük yazıyı seçebilirsiniz.
+- **Açıklayıcı menü:** Araçların adı ne yaptığını söyler; “PDF’e Dönüştür” ve “PDF’i Görsele Çevir” artık ayrı.
+- **Yeni görünüm:** Logoyla uyumlu renkler ve PDF-REME’ye özgü belge simgeleri, açık ve koyu temada.
+- **Önceden bilgi veren sıkıştırma:** Hedef boyuta ulaşılamayacaksa bunu işlemden önce görürsünüz. Kalite yalnızca siz izin verirseniz düşer.
+
+![Yeni ana sayfa, koyu tema](docs/images/dashboard-dark-tr.webp)
 
 ## Özellikler
 
@@ -36,17 +46,20 @@
 | **Sıkıştır** | Hafif, Dengeli, Güçlü ve Özel seviyeler, hedef boyut, tahmini sonuç, gri tonlama veya siyah-beyaz. |
 | **Tarama iyileştir** | Eğiklik, gölge, gürültü ve soluk yazı düzeltme; önce/sonra karşılaştırması. OCR yapmaz. |
 | **Bates numarası** | Belgeler arasında kesintisiz sıra numarası, dokuz konum, canlı önizleme ve çakışma uyarısı. |
-| **Dönüştür** | Word, PowerPoint, Excel ve görselden PDF; PDF’den JPG. Office kurulu olması gerekmez. |
+| **PDF’e dönüştür** | Word, PowerPoint, Excel ve görselden PDF. Office kurulu olması gerekmez. |
+| **PDF’i görsele çevir** | PDF sayfalarını JPG olarak kaydeder. |
 | **Şifrele** | AES-256 ile parola koyma; parolasını bildiğiniz PDF’in kilidini açma. |
 | **Kütüphane** | Arama, favoriler, son kullanılanlar ve belgeleri 30 gün saklayan çöp kutusu. |
 
-Türkçe ve İngilizce arayüz, açık ve koyu tema.
+Türkçe ve İngilizce arayüz, açık ve koyu tema, üç yazı boyutu.
 
-![Tarama iyileştirme ekranı: aynı sayfanın önceki ve sonraki hâli](website/public/screens/tr/enhance-1600.webp)
+![PDF sıkıştırma ekranı: seviye seçimi ve tahmini sonuç](docs/images/compress-tr.webp)
 
-![Bates numaralandırma ekranı: belgelerin numara aralıkları ve canlı önizleme](website/public/screens/tr/bates-1600.webp)
+![Tarama iyileştirme ekranı: aynı sayfanın önceki ve sonraki hâli](docs/images/enhance-tr.webp)
 
-![Sayfa düzenleme ekranı, koyu tema](website/public/screens/tr/edit-dark-1600.webp)
+![Bates numaralandırma ekranı: belgelerin numara aralıkları ve canlı önizleme](docs/images/bates-tr.webp)
+
+![Sayfa düzenleme ekranı, koyu tema](docs/images/edit-dark-tr.webp)
 
 ### Bilmeniz iyi olur
 
@@ -97,6 +110,7 @@ Bütün araçlar internet olmadan çalışır ve belgeler hiçbir servise gönde
 | V1.2.0 | Tamamlandı | Tarama iyileştirme |
 | V1.3.0 | Tamamlandı | Bates numaralandırma |
 | V1.4.0 | Tamamlandı | Renk modu, daha hızlı açılış, küçük paketler |
+| V1.5.0 | Tamamlandı | Yenilenen arayüz ve seçilebilir yazı boyutu |
 | V2 | Planlanıyor | Gerçek PDF editörü ve PDF’den Office’e dönüşüm |
 | V3 | Planlanıyor | Çeviri ve dijital imza |
 | V4 | Planlanıyor | İnternetsiz çalışan yapay zekâ |

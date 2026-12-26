@@ -25,7 +25,17 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-E3242B" alt="Apache License 2.0" /></a>
 </p>
 
-![Compress screen: level selection and estimated result](website/public/screens/en/compress-1600.webp)
+## A new interface in V1.5
+
+![New home page: drop area, six tool cards and recent documents](docs/images/dashboard-en.webp)
+
+- **New home page:** drop your file and choose what to do with it. The six most used tools and your recent documents are on the same screen.
+- **Easier to read:** all text is larger. You can choose Normal, Large or Extra large text in Settings.
+- **Clearer menu:** tool names say what they do, and converting to PDF and turning a PDF into images are now separate.
+- **New look:** colors that match the logo and PDF-REME’s own document icons, in the light and dark themes.
+- **Compression that tells you first:** if a target size cannot be reached, you see it before you start. Quality drops only if you allow it.
+
+![New home page in the dark theme](docs/images/dashboard-dark-en.webp)
 
 ## Features
 
@@ -36,17 +46,20 @@
 | **Compress** | Light, Balanced, Strong and Custom levels, target size, estimated result, grayscale or black and white. |
 | **Enhance scans** | Fixes skew, shadows, noise and faded text, with a before/after view. It is not OCR. |
 | **Bates numbers** | Continuous numbers across documents, nine positions, live preview and an overlap warning. |
-| **Convert** | Word, PowerPoint, Excel and images to PDF; PDF to JPG. No Office installation needed. |
+| **Convert to PDF** | Word, PowerPoint, Excel and images to PDF. No Office installation needed. |
+| **PDF to images** | Saves PDF pages as JPG files. |
 | **Encrypt** | Adds an AES-256 password; unlocks a PDF when you know its password. |
 | **Library** | Search, favorites, recent files and a trash that keeps documents for 30 days. |
 
-Turkish and English interface, light and dark theme.
+Turkish and English interface, light and dark theme, three text sizes.
 
-![Enhance Scans screen: the same page before and after](website/public/screens/en/enhance-1600.webp)
+![Compress screen: level selection and estimated result](docs/images/compress-en.webp)
 
-![Bates Numbering screen: number ranges and live preview](website/public/screens/en/bates-1600.webp)
+![Enhance Scans screen: the same page before and after](docs/images/enhance-en.webp)
 
-![Edit pages screen in the dark theme](website/public/screens/en/edit-dark-1600.webp)
+![Bates Numbering screen: number ranges and live preview](docs/images/bates-en.webp)
+
+![Edit pages screen in the dark theme](docs/images/edit-dark-en.webp)
 
 ### Good to know
 
@@ -97,6 +110,7 @@ Every tool works without the internet, and documents are not sent to any service
 | V1.2.0 | Complete | Scan enhancement |
 | V1.3.0 | Complete | Bates numbering |
 | V1.4.0 | Complete | Color mode, faster start, smaller packages |
+| V1.5.0 | Complete | New interface and adjustable text size |
 | V2 | Planned | A real PDF editor and PDF to Office conversion |
 | V3 | Planned | Translation and digital signatures |
 | V4 | Planned | AI that works offline |
