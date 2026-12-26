@@ -3,7 +3,7 @@
 Biçim [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/) düzenini izler; sürümler
 [Semantic Versioning](https://semver.org/lang/tr/) kuralına uyar.
 
-## [1.4.1] - Yayınlanmadı
+## [1.4.1] - 2026-12-26
 
 Yeni uygulama simgesi, uygulama içinden güncelleme ve sadeleşen kurulum. PDF araçlarının davranışı
 değişmedi.
