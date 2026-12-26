@@ -39,28 +39,19 @@ QAbstractButton {
 
 /* =========================================================
    SIDEBAR
-   Lacivert zemin iki temada da ortaktır; koyu temada yalnızca
-   tonu değişir. Renkler theme.py "sidebar_*" anahtarlarıyla
-   elle senkron tutulur.
+   Zemin temayı izler: açık temada beyaz, koyu temada lacivert.
+   Renkler theme.py "sidebar_*" anahtarlarıyla elle senkron tutulur.
    ========================================================= */
 #sidebar {
-    background-color: #0F1E3D;
+    background-color: #FFFFFF;
     border: none;
+    border-right: 1px solid #D9E1ED;
 }
 
-#sidebarBrand,
-#sidebarLogo,
 #sidebarNavigation,
 #sidebarScrollArea > QWidget,
 #sidebarScrollArea QWidget#qt_scrollarea_viewport {
     background-color: transparent;
-}
-
-#sidebarBrandTitle {
-    background-color: transparent;
-    color: #FFFFFF;
-    font-size: 22px;
-    font-weight: 700;
 }
 
 #sidebarScrollArea {
@@ -70,7 +61,7 @@ QAbstractButton {
 
 #sidebarSectionTitle {
     background-color: transparent;
-    color: #93A5C9;
+    color: #526079;
     font-weight: 600;
     font-size: 13px;
     padding-left: 12px;
@@ -85,15 +76,19 @@ QPushButton[navButton="true"] {
     border-radius: 10px;
     padding-left: 12px;
     padding-right: 8px;
-    color: #C7D2E8;
+    color: #33415C;
     font-weight: 500;
     font-size: 15px;
     text-align: left;
 }
 
 QPushButton[navButton="true"]:hover {
-    background-color: #1B2D55;
-    color: #FFFFFF;
+    background-color: #EBF1FD;
+    color: #172033;
+}
+
+QPushButton[navButton="true"]:pressed {
+    background-color: #D9E4FB;
 }
 
 QPushButton[navButton="true"]:checked {
@@ -102,19 +97,19 @@ QPushButton[navButton="true"]:checked {
     font-weight: 600;
 }
 
-QPushButton[navButton="true"]:pressed {
+QPushButton[navButton="true"]:checked:pressed {
     background-color: #173FB8;
 }
 
 #sidebarDivider {
-    background-color: #26396A;
+    background-color: #D9E1ED;
     border: none;
     max-height: 1px;
 }
 
 #sidebarFooter {
     background-color: transparent;
-    color: #93A5C9;
+    color: #526079;
     font-size: 13px;
     padding-left: 6px;
 }
@@ -128,12 +123,12 @@ QPushButton[navButton="true"]:pressed {
 
 #sidebarFlagButton:hover,
 #sidebarThemeButton:hover {
-    background-color: #1B2D55;
+    background-color: #EBF1FD;
 }
 
 #sidebarFlagButton:checked {
-    background-color: #1B2D55;
-    border: 1px solid #3B8BFF;
+    background-color: #EBF1FD;
+    border: 1px solid #1D4FE0;
 }
 
 /* =========================================================
@@ -861,15 +856,6 @@ QScrollBar::sub-page {
     background: none;
 }
 
-#sidebarScrollArea QScrollBar::handle {
-    background-color: #3A4F82;
-}
-
-#sidebarScrollArea QScrollBar::handle:hover,
-#sidebarScrollArea QScrollBar::handle:pressed {
-    background-color: #3B8BFF;
-}
-
 #viewerPdfView {
     border: 1px solid #E0E7F2;
 }
@@ -904,6 +890,21 @@ QToolTip {
 
 #appRoot[theme="dark"] #sidebar {
     background-color: #0A1226;
+    border-right: 1px solid #1E2C4C;
+}
+
+#appRoot[theme="dark"] #sidebarSectionTitle,
+#appRoot[theme="dark"] #sidebarFooter {
+    color: #93A5C9;
+}
+
+#appRoot[theme="dark"] QPushButton[navButton="true"] {
+    color: #C7D2E8;
+}
+
+#appRoot[theme="dark"] QPushButton[navButton="true"]:hover,
+#appRoot[theme="dark"] QPushButton[navButton="true"]:checked {
+    color: #FFFFFF;
 }
 
 #appRoot[theme="dark"] QPushButton[navButton="true"]:hover,
@@ -913,8 +914,20 @@ QToolTip {
     background-color: #17233F;
 }
 
+#appRoot[theme="dark"] QPushButton[navButton="true"]:pressed {
+    background-color: #1F2F55;
+}
+
 #appRoot[theme="dark"] QPushButton[navButton="true"]:checked {
     background-color: #1D4FE0;
+}
+
+#appRoot[theme="dark"] QPushButton[navButton="true"]:checked:pressed {
+    background-color: #173FB8;
+}
+
+#appRoot[theme="dark"] #sidebarFlagButton:checked {
+    border: 1px solid #3B8BFF;
 }
 
 #appRoot[theme="dark"] #sidebarDivider {

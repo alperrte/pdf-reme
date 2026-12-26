@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QWidget
 
 import pdf_reme
 from pdf_reme.presentation import app_settings, stylesheet
-from pdf_reme.presentation.theme import THEMES
+from pdf_reme.presentation.theme import DARK_THEME, LIGHT_THEME, THEMES
 from pdf_reme.presentation.widgets.flow_layout import FlowLayout
 
 RESOURCES = Path(pdf_reme.__file__).parent / "resources"
@@ -87,7 +87,7 @@ def test_text_colors_are_readable(theme):
     pairs = {
         (tokens[text], tokens[ground])
         for text in ("text", "muted_text", "icon_neutral")
-        for ground in ("window_bg", "surface")
+        for ground in ("window_bg", "surface", "sidebar_bg")
     }
     pairs |= {(accent, tokens["surface"]) for accent in tokens["accents"].values()}
     pairs |= {
@@ -103,12 +103,29 @@ def test_text_colors_are_readable(theme):
 @pytest.mark.parametrize("theme", THEMES)
 def test_stylesheet_uses_the_theme_colors(theme):
     # QSS sabitleri okuyamaz; iki dosya elle eşlenir.
-    names = ("window_bg", "surface", "sidebar_bg", "text", "accent_primary")
+    names = (
+        "window_bg",
+        "surface",
+        "sidebar_bg",
+        "sidebar_icon",
+        "text",
+        "accent_primary",
+    )
     missing = {
         name for name in names if THEMES[theme][name].lower() not in QSS.lower()
     }
 
     assert not missing
+
+
+@pytest.mark.parametrize(
+    ("theme", "is_light"), ((LIGHT_THEME, True), (DARK_THEME, False))
+)
+def test_sidebar_follows_the_theme(theme, is_light):
+    tokens = THEMES[theme]
+
+    assert (_luminance(tokens["sidebar_bg"]) > 0.5) is is_light
+    assert (_luminance(tokens["window_bg"]) > 0.5) is is_light
 
 
 def test_translations_have_the_same_keys_and_placeholders():

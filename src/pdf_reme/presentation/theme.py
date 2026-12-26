@@ -18,9 +18,9 @@ THEMES: dict[str, dict[str, str | dict[str, str]]] = {
     LIGHT_THEME: {
         "window_bg": "#F6F8FC",
         "surface": "#FFFFFF",
-        "sidebar_bg": "#0F1E3D",
-        "sidebar_icon": "#C7D2E8",
-        "sidebar_theme_icon": "#FFC145",
+        "sidebar_bg": "#FFFFFF",
+        "sidebar_icon": "#33415C",
+        "sidebar_theme_icon": "#33415C",
         "text": "#172033",
         "muted_text": "#526079",
         "border": "#D9E1ED",
@@ -148,11 +148,16 @@ class ThemeManager(QObject):
         )
 
     def sidebar_icon(self, name: str) -> QIcon:
-        """Lacivert menünün simgesi; seçili öğede yazısı gibi beyazdır."""
+        """Kenar çubuğunun simgesi; seçili öğede yazısı gibi beyazdır."""
+        color = str(self.tokens()["sidebar_icon"])
+
+        # Belirtilmezse qtawesome odaktaki öğeye de color_on'u verir.
         return qta.icon(
             name,
-            color=str(self.tokens()["sidebar_icon"]),
+            color=color,
             color_on=_ON_ACCENT_COLOR,
+            color_off_active=color,
+            color_off_selected=color,
         )
 
     def apply_palette(

@@ -266,6 +266,35 @@ assert viewer.minimumSizeHint().width() < 600
 page.shutdown()
 """
 
+SIDEBAR_ICONS = r"""
+from PySide6.QtCore import QSize
+from PySide6.QtGui import QIcon
+
+from pdf_reme.presentation.theme import THEMES, get_theme_manager
+
+
+def ink(icon, mode, state):
+    image = icon.pixmap(QSize(32, 32), mode, state).toImage()
+    pixels = (
+        image.pixelColor(x, y)
+        for x in range(image.width())
+        for y in range(image.height())
+    )
+
+    return max(pixels, key=lambda color: color.alpha()).name()
+
+
+# Qt odaktaki veya basılan öğede Active çizer; simge zeminde kaybolmamalı.
+themes = get_theme_manager()
+for theme, tokens in THEMES.items():
+    themes.set_theme(theme)
+    icon = themes.sidebar_icon("fa5s.folder")
+    for mode in (QIcon.Mode.Normal, QIcon.Mode.Active, QIcon.Mode.Selected):
+        found = ink(icon, mode, QIcon.State.Off)
+        assert found == tokens["sidebar_icon"].lower(), (theme, mode, found)
+        assert ink(icon, mode, QIcon.State.On) == "#ffffff", (theme, mode)
+"""
+
 SIZE_TEXT = r"""
 from pdf_reme.presentation.document_format import format_file_size
 
@@ -285,6 +314,7 @@ assert [format_file_size(size) for size in sizes] == ["500 KB", "4.5 MB"]
         pytest.param(PAGE_COUNT_TEXT, id="page-count-text"),
         pytest.param(SPLIT_SUFFIXES, id="split-suffixes"),
         pytest.param(SMALL_WINDOW, id="small-window"),
+        pytest.param(SIDEBAR_ICONS, id="sidebar-icons"),
         pytest.param(SIZE_TEXT, id="size-text"),
     ],
 )

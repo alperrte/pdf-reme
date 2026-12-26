@@ -19,7 +19,7 @@ Yenilenen arayüz, seçilebilir yazı boyutu ve ne yapacağını önceden söyle
 ### Değişti
 
 - Bütün yazılar büyüdü; en küçük yazı 13 px. Soluk yazılar okunur kontrasta getirildi.
-- Renkler logoyla uyumlu: açık zemin, lacivert kenar çubuğu, mavi düğmeler. Kırmızı yalnızca silme ve
+- Renkler logoyla uyumlu: açık zemin, mavi düğmeler; kenar çubuğu da seçilen temayı izler. Kırmızı yalnızca silme ve
   hatada kullanılır.
 - Kenar çubuğundaki adlar ne yaptığını söyler. "PDF'e Dönüştür" ve "PDF'i Görsele Çevir" ayrı öğelerdir.
 - PDF, Word, Excel, PowerPoint ve görsel dosyaları PDF-REME'ye özgü simgelerle gösterilir; kaydırma

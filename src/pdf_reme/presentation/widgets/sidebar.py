@@ -21,12 +21,11 @@ from pdf_reme.presentation.stylesheet import scaled_text
 from pdf_reme.presentation.theme import get_theme_manager
 from pdf_reme.presentation.widgets.icon_button import describe_button
 
-_IMAGES_DIR = Path(__file__).resolve().parents[2] / "resources" / "images"
-FLAGS_DIR = _IMAGES_DIR / "flags"
-_LOGO_PATH = _IMAGES_DIR / "logo-dark.png"
+FLAGS_DIR = (
+    Path(__file__).resolve().parents[2] / "resources" / "images" / "flags"
+)
 
 _WIDTH = 296
-_LOGO_SIZE = 44
 _NAV_BUTTON_HEIGHT = 44
 _NAV_ICON_SIZE = QSize(28, 20)
 _FLAG_BUTTON_SIZE = QSize(44, 34)
@@ -89,11 +88,8 @@ class Sidebar(QFrame):
 
     def _setup_ui(self) -> None:
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(14, 20, 14, 16)
+        layout.setContentsMargins(14, 8, 14, 16)
         layout.setSpacing(0)
-
-        layout.addWidget(self._build_brand())
-        layout.addSpacing(16)
 
         self._scroll_area = self._build_navigation()
         layout.addWidget(self._scroll_area, 1)
@@ -116,29 +112,6 @@ class Sidebar(QFrame):
         self._footer = QLabel()
         self._footer.setObjectName("sidebarFooter")
         layout.addWidget(self._footer)
-
-    @staticmethod
-    def _build_brand() -> QWidget:
-        brand = QWidget()
-        brand.setObjectName("sidebarBrand")
-
-        layout = QHBoxLayout(brand)
-        layout.setContentsMargins(6, 0, 4, 0)
-        layout.setSpacing(12)
-
-        logo = QLabel()
-        logo.setObjectName("sidebarLogo")
-        logo.setPixmap(QIcon(str(_LOGO_PATH)).pixmap(_LOGO_SIZE, _LOGO_SIZE))
-        logo.setFixedSize(_LOGO_SIZE, _LOGO_SIZE)
-
-        title = QLabel("PDF-REME")
-        title.setObjectName("sidebarBrandTitle")
-
-        layout.addWidget(logo)
-        layout.addWidget(title)
-        layout.addStretch()
-
-        return brand
 
     def _build_navigation(self) -> QScrollArea:
         scroll_area = QScrollArea()

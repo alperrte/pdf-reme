@@ -20,14 +20,17 @@ from PySide6.QtWidgets import (
 
 from pdf_reme.presentation import app_settings
 from pdf_reme.presentation.i18n import get_language_manager
-from pdf_reme.presentation.theme import get_theme_manager
-
-LOGO_PATH = (
-    Path(__file__).resolve().parents[2]
-    / "resources"
-    / "images"
-    / "logo-dark.png"
+from pdf_reme.presentation.theme import (
+    DARK_THEME,
+    LIGHT_THEME,
+    get_theme_manager,
 )
+
+_IMAGES_DIR = Path(__file__).resolve().parents[2] / "resources" / "images"
+_LOGO_PATHS = {
+    LIGHT_THEME: _IMAGES_DIR / "icon.png",
+    DARK_THEME: _IMAGES_DIR / "logo-dark.png",
+}
 
 WORD_KEYS = (
     "splash.word.read",
@@ -121,6 +124,7 @@ class SplashScreen(QWidget):
         self._card.setStyleSheet(
             "#splashCard {"
             f"background-color: {tokens['sidebar_bg']};"
+            f"border: 1px solid {tokens['border']};"
             "border-radius: 22px;"
             "}"
         )
@@ -149,7 +153,9 @@ class SplashScreen(QWidget):
         )
 
         self._logo_label.setPixmap(
-            QIcon(str(LOGO_PATH)).pixmap(_LOGO_SIZE, _LOGO_SIZE)
+            QIcon(
+                str(_LOGO_PATHS[self._theme_manager.current_theme])
+            ).pixmap(_LOGO_SIZE, _LOGO_SIZE)
         )
 
         self._logo_label.setFixedHeight(
@@ -185,7 +191,7 @@ class SplashScreen(QWidget):
         )
 
         self._title_label.setStyleSheet(
-            "color: #FFFFFF;"
+            f"color: {tokens['text']};"
             "font-family: 'Plus Jakarta Sans';"
             "font-size: 26px;"
             "font-weight: 700;"
