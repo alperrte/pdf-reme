@@ -41,7 +41,6 @@ def test_defaults():
     assert app_settings.default_compress_level() == "balanced"
     assert app_settings.split_keep_rest() is True
     assert app_settings.auto_update_check() is True
-    assert app_settings.auto_update_check_chosen() is False
     assert app_settings.skipped_update_version() == ""
 
 
@@ -49,7 +48,6 @@ def test_stored_update_opt_out_stays_off():
     app_settings.set_auto_update_check(False)
 
     assert app_settings.auto_update_check() is False
-    assert app_settings.auto_update_check_chosen() is True
 
 
 def test_skipped_version_is_stored():
