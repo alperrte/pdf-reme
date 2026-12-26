@@ -42,6 +42,9 @@ function Set-Mode($version, $mode) {
 function Get-Windows($processId) {
     $c = New-Object System.Windows.Automation.PropertyCondition $UIA::ProcessIdProperty, $processId
     @($UIA::RootElement.FindAll($Tree::Children, $c))
+    # Kurulum pencereleri gizli bir üst pencereye bağlıdır; kök listesinde görünmez.
+    $p = Get-Process -Id $processId -ErrorAction SilentlyContinue
+    if ($p.ProcessName -like '*-Setup*' -and $p.MainWindowHandle -ne 0) { $UIA::FromHandle($p.MainWindowHandle) }
 }
 function Find-Element($processId, $name, $type = 'Button') {
     $control = [System.Windows.Automation.ControlType]::$type
@@ -124,7 +127,7 @@ function Wait-Updated($exe, $version, $old, $seconds = 300) {
 function Assert-NoBrowser {
     $b = @(Get-Process msedge, chrome, firefox, iexplore -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0)
     if ($b) { Save-Shot 'tarayici'; throw "Tarayıcı açıldı: $($b.ProcessName -join ', ')" }
-    if (Select-String server.log -SimpleMatch '/releases/tag/' -Quiet) { throw 'Yayın sayfası istendi' }
+    if (Select-String -Path server.log -Pattern '/releases/tag/' -SimpleMatch -Quiet) { throw 'Yayın sayfası istendi' }
     Write-Host '   tarayıcı açılmadı'
 }
 function Install-Setup($file) {

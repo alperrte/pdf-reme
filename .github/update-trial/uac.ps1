@@ -23,7 +23,7 @@ function Open-AsUser($user) {
 }
 function Assert-StillOpen($id) {
     [void](Wait-Element $id $InstallNow 120)
-    Assert-Text $id 'was not installed and PDF-REME stayed open'
+    Assert-Text $id 'was not installed and PDF-REME stayed open|Güncelleme kurulmadı, PDF-REME açık kaldı'
     if ((Get-Version $exe) -notlike '1.5.1*') { throw 'İzinsiz kurulum yapıldı' }
 }
 
@@ -50,7 +50,7 @@ do { Start-Sleep 1; $consent = Get-Process consent -ErrorAction SilentlyContinue
 if (-not $consent) { Save-Shot 'izin-yok'; throw 'Windows izin penceresi açılmadı' }
 Start-Sleep 3; Save-Shot 'uac-izin-penceresi'
 if (-not (Get-App $exe)) { throw 'İzin beklenirken uygulama kapandı' }
-Assert-Text $id 'Approve the Windows permission prompt' 5
+Assert-Text $id 'Approve the Windows permission prompt|Windows izin penceresini onaylayın' 5
 Stop-Process -Id $consent.Id -Force
 Assert-StillOpen $id; Save-Shot 'uac-vazgecildi'
 # Onay düğmesine güvenli masaüstü dışından basılamaz; bu makinede ilke onaylar.
