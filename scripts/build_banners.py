@@ -47,7 +47,8 @@ WHITE = QColor("#ffffff")
 
 SHARE_SIZE = (1200, 630)
 BANNER_SIZE = (2400, 1000)
-ROADMAP_SIZE = (2400, 1310)
+ROADMAP_SIZE = (2400, 1560)
+ROADMAP_BOTTOM = 70
 SCREEN_RADIUS = 14
 SHADOW_STEPS = 26
 
@@ -184,6 +185,16 @@ def _cover(size: tuple[int, int], text: dict, language: str) -> QImage:
     return image
 
 
+def _share(text: dict, language: str) -> QImage:
+    """Küçük yazılar pürüzlenmesin diye iki kat büyük çizip küçültür."""
+    width, height = SHARE_SIZE
+    return _cover((width * 2, height * 2), text, language).scaled(
+        width,
+        height,
+        mode=Qt.TransformationMode.SmoothTransformation,
+    )
+
+
 def _check(painter: QPainter, x: float, y: float, color: QColor) -> None:
     painter.setPen(
         QPen(
@@ -216,7 +227,7 @@ def _roadmap(text: dict) -> QImage:
         roadmap["title"],
     )
 
-    # V1 beş sürümüyle birlikte daha geniş durur.
+    # V1 sürümleriyle birlikte daha geniş durur.
     shares = (1.35, 1, 1, 1)
     room = (width - 2 * margin - 3 * gap) / sum(shares)
     name_font = _font(44, QFont.Weight.Bold)
@@ -239,7 +250,7 @@ def _roadmap(text: dict) -> QImage:
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(WASH)
             painter.drawRoundedRect(
-                QRectF(x - 44, 356, column + 72, height - 356 - 70), 28, 28
+                QRectF(x - 44, 356, column + 72, height - 356 - ROADMAP_BOTTOM), 28, 28
             )
         _text(
             painter,
@@ -287,6 +298,8 @@ def _roadmap(text: dict) -> QImage:
                 _font(31, QFont.Weight.Medium),
                 INK if done else MUTED,
             )
+        if bottom > height - ROADMAP_BOTTOM:
+            raise ValueError(f"{version['name']} yol haritasına sığmıyor")
         x += column + gap
     painter.end()
     return image
@@ -303,7 +316,7 @@ def main() -> None:
             (CONTENT / f"{language}.json").read_text(encoding="utf-8")
         )
         for image, path in (
-            (_cover(SHARE_SIZE, text, language), PUBLIC / f"og-{language}.png"),
+            (_share(text, language), PUBLIC / f"og-{language}.png"),
             (
                 _cover(BANNER_SIZE, text, language),
                 README_IMAGES / f"banner-{language}.png",
