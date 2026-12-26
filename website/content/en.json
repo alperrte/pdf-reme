@@ -13,6 +13,7 @@
     "menu": "Show links",
     "home": "PDF-REME home",
     "features": "Features",
+    "history": "Versions",
     "roadmap": "Roadmap",
     "download": "Download",
     "language": "Türkçeye geç",
@@ -46,7 +47,7 @@
     "title": "Shrink the PDF that won’t fit in an email",
     "text": "Pick Light, Balanced or Strong, or type the size you need. The app inspects the document and shows the expected result before you start.",
     "points": [
-      "Keep the colours, or switch to grey or black and white.",
+      "Keep the colors, or switch to gray or black and white.",
       "A document that can’t get smaller is left as it is.",
       "Your source file never changes; the result is a separate file."
     ]
@@ -62,7 +63,7 @@
     "note": "This improves the image of the page. It does not turn it into text (OCR)."
   },
   "pages": {
-    "title": "Put the pages in your order",
+    "title": "Add, split and reorder pages",
     "text": "Adding an annex to a contract, pulling three pages out of a report or turning a page the right way up takes a few clicks.",
     "tabs": [
       { "screen": "edit", "name": "Edit", "text": "Drag pages to reorder them; rotate, delete or duplicate. Insert a blank page or pages from another PDF. Every step can be undone." },
@@ -96,33 +97,52 @@
     "text": "Encrypt a PDF with AES-256, or unlock one whose password you know. Encrypted and digitally signed documents are not compressed, so a signature is never broken silently."
   },
   "library": {
-    "title": "Your documents together, two clicks away",
+    "title": "Find your documents in one place",
     "text": "Documents you open and create stay in the library. Search, filter by type and star the ones you use often. Anything deleted by mistake waits in the trash for 30 days.",
     "theme": "Light and dark themes, in English and Turkish."
   },
   "privacy": {
     "title": "Your document is not sent anywhere to be processed",
-    "text": "Merging, compressing, converting and every other tool runs on your own computer. Also when you are offline.",
+    "text": "Merging, compressing, converting and every other tool runs on your own computer; no internet connection is needed.",
     "items": [
       { "name": "Stays on your computer", "text": "Your PDFs, Office files, images, library and passwords. You are never asked to create an account." },
       { "name": "Uses the internet", "text": "Only updates. The app asks GitHub whether there is a new version and downloads it if you choose to. It sends nothing about your documents. You can turn the check off in Settings." },
-      { "name": "See for yourself", "text": "All of the source code is on GitHub under the Apache 2.0 licence." }
+      { "name": "See for yourself", "text": "All of the source code is on GitHub under the Apache 2.0 license." }
     ],
     "source": "Browse the source code"
   },
   "performance": {
-    "title": "Version 1.4 opens faster and takes less space",
-    "text": "We compared it with the previous version on the same computer, with the same documents.",
+    "title": "Version 1.5.2 opens faster and takes less space",
+    "text": "We compared it with 1.3.0, the last version before the big speed-up. Both were measured on the same day, on the same computer, with the same documents.",
     "old": "1.3.0",
-    "new": "1.4.0",
+    "new": "1.5.2",
     "rows": [
-      { "name": "Start-up time", "old": 7.79, "new": 1.73, "unit": "s" },
-      { "name": "Memory when idle", "old": 154, "new": 86, "unit": "MB" },
-      { "name": "Compressing 36 documents", "old": 48.9, "new": 38.7, "unit": "s" },
-      { "name": "Installer size", "old": 287, "new": 159, "unit": "MB" }
+      { "name": "Start-up time", "old": 9.99, "new": 1.68, "unit": "s" },
+      { "name": "Memory when idle", "old": 183, "new": 113, "unit": "MB" },
+      { "name": "Compressing 36 documents", "old": 45.0, "new": 30.5, "unit": "s" },
+      { "name": "Installer size", "old": 286, "new": 157, "unit": "MB" }
     ],
-    "note": "Measured on Windows 11 with 16 logical cores. Start-up time is the median of the second and later starts. The Balanced level made these 36 documents 59.5% smaller. Your result depends on your computer and your documents. Not everything improved: Bates numbering and scan enhancement became 7–8% slower.",
+    "note": "Measured on Windows 11 with 16 logical cores. Start-up time and memory are the median of the second and later starts, with the app run from its source code. The Balanced level made these 36 documents 59.5% smaller. Your result depends on your computer and your documents. Not everything got faster: in the 1.4.0 measurements, Bates numbering and scan enhancement were 7–8% slower than in 1.3.0.",
     "link": "All measurements"
+  },
+  "history": { "title": "PDF-REME, version by version",
+    "text": "The first version came out on September 23, 2026. New tools took the installer up to 286 MB, and 1.4.0 brought it down to 159 MB. Choose a version to see what changed.",
+    "chart": "Installer size (MB)",
+    "size": "Installer",
+    "latest": "Latest version",
+    "notes": "release notes",
+    "versions": {
+      "1.0.0": {
+        "title": "The first stable version", "items": ["Viewing, page editing, merging and splitting", "Office files and images to PDF", "Compression, encryption and the document library"] },
+      "1.1.0": { "title": "Stronger compression", "items": ["Target size: type the KB or MB you need", "An estimate shown before you start", "Text, links and forms are kept; pages never become images without your permission"] },
+      "1.2.0": { "title": "Scan enhancement", "items": ["Fixes skew, shadows and yellowed backgrounds", "An automatic profile that measures each page and corrects only what it needs", "Before and after comparison with a line you drag"] },
+      "1.3.0": { "title": "Bates numbering", "items": ["Continuous numbers across several documents", "Prefix, suffix, nine positions, font and color", "Live preview on the real page"] },
+      "1.4.0": { "title": "Faster and smaller", "items": ["Opens much sooner and uses less memory when idle", "The installer went from 286 MB to 159 MB", "Grayscale and black and white options in compression"] },
+      "1.4.1": { "title": "New icon, easier updates", "items": ["A new app icon that stays clear at small sizes", "Downloading a new version from inside the app", "An installer with fewer steps"] },
+      "1.5.0": { "title": "A new interface", "items": ["A new home page with a drop area, tool cards and recent documents", "Larger text, with Normal, Large and Extra large options", "A warning before compression when the target size can’t be reached"] },
+      "1.5.1": { "title": "Updating inside the app", "items": ["Download and install an update without leaving the app", "The file’s SHA-256 checksum is verified before installing", "If the installation is interrupted, the previous version is restored"] },
+      "1.5.2": { "title": "The four-color opening", "items": ["PDF-REME’s four-color opening animation is back", "A wider opening card that gives the words room"] }
+    }
   },
   "roadmap": {
     "title": "Roadmap",
@@ -130,7 +150,7 @@
     "done": "Complete",
     "planned": "Planned",
     "versions": [
-      { "name": "V1", "title": "PDF toolbox", "done": true, "items": [["1.0.0", "PDF tools, Office conversion and the library"], ["1.1.0", "Advanced compression with a target size"], ["1.2.0", "Scan enhancement"], ["1.3.0", "Bates numbering"], ["1.4.0", "Color mode, faster start, smaller packages"], ["1.5.0", "New interface and adjustable text size"]] },
+      { "name": "V1", "title": "PDF toolbox", "done": true, "items": [["1.0.0", "PDF tools, Office conversion and the library"], ["1.1.0", "Advanced compression with a target size"], ["1.2.0", "Scan enhancement"], ["1.3.0", "Bates numbering"], ["1.4.0", "Color mode, faster start, smaller packages"], ["1.5.0", "New interface and adjustable text size"], ["1.5.1", "Updating inside the app"], ["1.5.2", "The four-color opening animation"]] },
       { "name": "V2", "title": "A real PDF editor", "items": ["Select, change, add and delete text in the document", "Edit fonts, sizes and images", "Convert PDF to Word, PowerPoint and Excel"] },
       { "name": "V3", "title": "Translation and digital signatures", "items": ["Turkish–English translation that keeps the layout", "Signing with a certificate and checking signatures"] },
       { "name": "V4", "title": "Local AI", "items": ["Offline summaries, questions and document comparison", "Finding key points and action items"] }
@@ -149,11 +169,10 @@
     "all": "All versions"
   },
   "footer": {
-    "text": "Open source under the Apache 2.0 licence.",
+    "text": "Open source under the Apache 2.0 license.",
     "issues": "Report a problem",
-    "license": "Licence",
-    "source": "Source code",
-    "windows": "Windows is a trademark of Microsoft."
+    "license": "License",
+    "source": "Source code"
   },
   "notFound": {
     "title": "This page doesn’t exist",

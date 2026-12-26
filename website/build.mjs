@@ -60,12 +60,16 @@ await cp(new URL('public/', root), dist, { recursive: true });
 
 const release = await resolveRelease(site.repository);
 const assets = { css: await writeAsset('styles.css'), js: await writeAsset('main.js') };
+const history = await readJson('content/history.json');
+if (!history.some(({ version }) => version === release.version)) {
+  console.warn(`${release.version} sürümü content/history.json dosyasında yok; sürüm takibi güncel değil.`);
+}
 const contents = await Promise.all(LANGUAGES.map((lang) => readJson(`content/${lang}.json`)));
 
 for (const text of contents) {
   const folder = new URL(text.path || './', dist);
   await mkdir(folder, { recursive: true });
-  await writeFile(new URL('index.html', folder), renderPage({ site, release, assets, text }));
+  await writeFile(new URL('index.html', folder), renderPage({ site, release, history, assets, text }));
 }
 
 await writeFile(new URL('404.html', dist), renderNotFound({ site, assets, contents }));
