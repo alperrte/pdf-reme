@@ -107,11 +107,6 @@ def set_auto_update_check(enabled: bool) -> None:
     _settings().setValue(_KEY_AUTO_UPDATE_CHECK, bool(enabled))
 
 
-def auto_update_check_chosen() -> bool:
-    """Kullanıcı (ya da eski bir sürüm) bu ayarı hiç yazdıysa True."""
-    return _settings().value(_KEY_AUTO_UPDATE_CHECK) is not None
-
-
 def skipped_update_version() -> str:
     return str(_settings().value(_KEY_SKIPPED_VERSION) or "")
 

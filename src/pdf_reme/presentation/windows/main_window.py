@@ -284,11 +284,6 @@ class MainWindow(QMainWindow):
 
         return page is not None and page.has_unsaved_changes()
 
-    def _sync_auto_update(self) -> None:
-        # Henüz açılmamış sayfa ayarı kurulurken okur.
-        if "settings" in self._pages:
-            self._pages["settings"].sync_auto_update()
-
     def showEvent(self, event) -> None:
         super().showEvent(event)
 
@@ -308,8 +303,6 @@ class MainWindow(QMainWindow):
         self.sidebar.page_requested.connect(
             self.show_page
         )
-
-        self._update_flow.auto_check_chosen.connect(self._sync_auto_update)
 
         self._language_manager.language_changed.connect(
             self._on_language_changed

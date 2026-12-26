@@ -21,9 +21,17 @@ if sys.platform == "win32":
     )
 
 
-from pdf_reme.__main__ import main
+from pdf_reme.infrastructure.updates.swap import apply_update
+from pdf_reme.infrastructure.updates.workspace import APPLY_ARGUMENT
 
 if __name__ == "__main__":
+    # Güncelleme yardımcısı uygulamayı ve Qt'yi yüklemez; yüklerse taşıyacağı
+    # dosyaları kendisi kilitler.
+    if APPLY_ARGUMENT in sys.argv[1:]:
+        raise SystemExit(apply_update(Path(sys.executable)))
+
+    from pdf_reme.__main__ import main
+
     raise SystemExit(
         main()
     )

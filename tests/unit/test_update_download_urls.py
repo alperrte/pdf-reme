@@ -1,7 +1,7 @@
 import pytest
 from PySide6.QtCore import QUrl
 
-from pdf_reme.presentation.update_downloader import is_github_download_url
+from pdf_reme.presentation.update_checker import is_github_download_url
 
 
 @pytest.mark.parametrize(

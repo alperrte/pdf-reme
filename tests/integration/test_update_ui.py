@@ -1,6 +1,6 @@
-"""Güncelleme penceresi, ilk açılış sorusu ve kurulumu başlatma.
+"""Güncelleme penceresi, açılıştaki denetim ve kurulumu başlatma.
 
-Ağa çıkılmaz: denetim ve indirme sahte sınıflarla yanıtlanır.
+Ağa çıkılmaz: denetim, indirme ve güncelleyici sahte sınıflarla yanıtlanır.
 """
 
 import os
@@ -20,10 +20,23 @@ from datetime import datetime, timezone
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QLabel, QMainWindow, QPushButton, QWidget
+from PySide6.QtWidgets import (
+    QLabel,
+    QMainWindow,
+    QProgressBar,
+    QPushButton,
+    QWidget,
+)
 
+from pdf_reme.infrastructure.updates.package import (
+    NotEnoughSpace,
+    PackageRefused,
+)
 from pdf_reme.presentation import app_settings, update_flow
+from pdf_reme.presentation.document_format import format_file_size
+from pdf_reme.presentation.runtime_paths import InstallationKind
 from pdf_reme.presentation.update_checker import (
+    PackageError,
     UpdateChecker,
     UpdatePackage,
     UpdateResult,
@@ -44,14 +57,18 @@ def package(name="PDF-REME-v9.9.9-Setup.exe"):
     )
 
 
-def release(package=None, notes="- **Yeni:** madde"):
+PORTABLE_NAME = "PDF-REME-v9.9.9-Portable.zip"
+
+
+def release(*packages, notes="- **Yeni:** madde", error=None):
     return UpdateResult(
         "update_available",
         "9.9.9",
         "https://github.com/x/releases/tag/v9.9.9",
         datetime(2026, 12, 26, 12, tzinfo=timezone.utc),
         notes,
-        package,
+        packages,
+        error,
     )
 
 
@@ -73,11 +90,11 @@ class FakeDownloader(QObject):
     def cancel(self):
         self.is_running = False
 
-    def finish(self):
+    def finish(self, content=CONTENT):
         package, folder, _ = self.started[-1]
         folder.mkdir(parents=True, exist_ok=True)
         path = folder / package.name
-        path.write_bytes(CONTENT)
+        path.write_bytes(content)
         self.is_running = False
         self.succeeded.emit(path)
         return path
@@ -91,14 +108,21 @@ def fake_downloader(parent=None):
     return downloaders[-1]
 
 
+app_root = data / "app"
+app_root.mkdir(parents=True)
 update_dialog.UpdateDownloader = fake_downloader
 update_dialog.updates_dir = lambda: data / "updates"
 update_dialog.downloads_dir = lambda: data / "downloads"
+update_dialog.application_root = lambda: app_root
+update_flow.updates_dir = lambda: data / "updates"
+update_flow.application_root = lambda: app_root
 opened = []
 QDesktopServices.openUrl = lambda url: opened.append(url.toString()) or True
+revealed = []
+update_dialog.backend_gateway.reveal_in_folder = revealed.append
 
 checks = []
-answers = [release()]
+answers = [release(package())]
 
 
 def fake_check(self):
@@ -109,15 +133,23 @@ def fake_check(self):
 UpdateChecker.check = fake_check
 
 
+def visible_buttons(dialog):
+    return {
+        item.text(): item
+        for item in dialog.findChildren(QPushButton)
+        if item.isVisibleTo(dialog)
+    }
+
+
 def button(dialog, key):
     text = language.tr(key)
-    found = [
-        item
-        for item in dialog.findChildren(QPushButton)
-        if item.text() == text and item.isVisibleTo(dialog)
-    ]
-    assert len(found) == 1, (key, text, len(found))
-    return found[0]
+    found = visible_buttons(dialog)
+    assert text in found, (key, sorted(found))
+    return found[text]
+
+
+def keys(*names):
+    return {language.tr(name) for name in names}
 
 
 def shown(dialog):
@@ -130,6 +162,14 @@ def shown(dialog):
 
 def spin(milliseconds=30):
     QTest.qWait(milliseconds)
+
+
+def wait_until(condition):
+    for _ in range(500):
+        if condition():
+            return
+        spin(10)
+    raise AssertionError("beklenen olmadı")
 
 
 class Window(QMainWindow):
@@ -179,182 +219,264 @@ def on_modal(action):
 """
 
 POPUP = r"""
+now = [100.0]
+
+
+def open_dialog(result):
+    dialog = update_dialog.UpdateDialog(
+        window.centralWidget(),
+        result,
+        current_version="1.4.0",
+        clock=lambda: now[0],
+    )
+    requested = []
+    dialog.install_requested.connect(
+        lambda package, path: requested.append((package, path))
+    )
+    dialog.show()
+    return dialog, downloaders[-1], requested
+
+
+window = Window()
+
 for code, ready_date, amount in (
     ("tr", "26 Aralık 2026", "0,0 / 3,3 MB"),
     ("en", "26 December 2026", "0.0 / 3.3 MB"),
 ):
     language.set_language(code)
     app_settings.set_skipped_update_version("")
-    window = Window()
-    dialog = update_dialog.UpdateDialog(
-        window.centralWidget(), release(package()), current_version="1.4.0"
-    )
-    dialog.show()
-    loader = downloaders[-1]
-    assert language.tr("update.title").format(version="9.9.9") in shown(dialog)
-    assert ready_date in shown(dialog) and "1.4.0" in shown(dialog)
+    opened.clear()
+    setup = package()
+    dialog, loader, requested = open_dialog(release(setup))
+    assert language.tr("update.title") in shown(dialog)
+    versions = language.tr("update.version_change")
+    assert versions.format(current="1.4.0", latest="9.9.9") in shown(dialog)
+    assert ready_date in shown(dialog)
     note = [
         label
         for label in dialog.findChildren(QLabel)
         if label.text() == "Yeni: madde"
     ]
     assert note and note[0].textFormat() == Qt.TextFormat.PlainText
-    assert button(dialog, "update.download").isDefault()
+    assert set(visible_buttons(dialog)) == keys(
+        "update.later", "update.start", "update.skip", "update.view_notes"
+    )
+    assert button(dialog, "update.start").isDefault()
 
     # Sürüm sayfası açılır, pencere kalır.
-    button(dialog, "update.all_changes").click()
-    assert opened[-1].endswith("/tag/v9.9.9") and dialog.isVisible()
+    button(dialog, "update.view_notes").click()
+    assert opened == ["https://github.com/x/releases/tag/v9.9.9"]
+    assert dialog.isVisible()
 
-    button(dialog, "update.download").click()
-    assert loader.started[-1][1:] == (data / "updates", False)
+    button(dialog, "update.start").click()
+    assert loader.started[-1] == (setup, data / "updates", False)
     assert amount in shown(dialog)
+    bar = [
+        item
+        for item in dialog.findChildren(QProgressBar)
+        if item.isVisibleTo(dialog)
+    ]
+    assert bar[0].accessibleName() == language.tr("update.downloading")
+
+    # Hız ve kalan süre ancak ölçüm birikince yazılır.
+    speed = language.tr("update.speed").format(speed=format_file_size(875_000))
+    assert speed not in shown(dialog)
+    now[0] += 2
     loader.progressed.emit(len(CONTENT) // 2)
-    assert language.tr("update.percent").format(percent=50) in shown(dialog)
+    half = language.tr("update.percent").format(percent=50)
+    assert half in shown(dialog) and speed in shown(dialog)
+    left = language.tr("update.remaining_seconds").format(count=2)
+    assert left in shown(dialog)
+
+    # Metin her parçada yeniden yazılmaz.
+    now[0] += 0.1
+    loader.progressed.emit(len(CONTENT) // 4 * 3)
+    assert half in shown(dialog)
 
     # Esc önce indirmeyi iptal eder, pencere açık kalır.
     QTest.keyClick(dialog, Qt.Key.Key_Escape)
     assert not loader.is_running and dialog.isVisible()
 
-    button(dialog, "update.download").click()
+    button(dialog, "update.start").click()
     button(dialog, "update.cancel").click()
     assert not loader.is_running
 
+    opened.clear()
+    button(dialog, "update.start").click()
+
     for error in DownloadError:
-        button(dialog, "update.download").click()
         loader.is_running = False
         loader.failed.emit(error)
         assert language.tr(f"update.error.{error.value}") in shown(dialog)
+        assert set(visible_buttons(dialog)) == keys(
+            "update.later", "update.retry", "update.manual_download"
+        )
+        assert button(dialog, "update.retry").isDefault()
         button(dialog, "update.retry").click()
         assert loader.is_running
-        button(dialog, "update.cancel").click()
 
-    button(dialog, "update.download").click()
+    assert not opened
+
+    # Kurulum dosyası inince başka tıklama gerekmez.
     path = loader.finish()
-    assert language.tr("update.ready_installed") in shown(dialog)
-    requested = []
-    dialog.install_requested.connect(requested.append)
-    spin()
-    assert not requested
-    button(dialog, "update.start_setup").click()
-    assert requested == [path]
+    assert requested == [(setup, path)]
+    assert language.tr("update.verifying") in shown(dialog)
+    assert not visible_buttons(dialog)
 
+    # Hazır paketle yeniden denemek yeniden indirmez.
+    downloads = len(loader.started)
+    dialog.show_ready("update.ready.unsaved")
+    assert language.tr("update.ready.unsaved") in shown(dialog)
+    button(dialog, "update.install").click()
+    assert requested == [(setup, path)] * 2
+    assert len(loader.started) == downloads
+
+    dialog.show_ready("update.ready.setup_ended")
     button(dialog, "update.later").click()
     assert not dialog.isVisible()
     assert app_settings.skipped_update_version() == ""
 
-    # Taşınabilir paket: İndirilenler'e, klasörü açar, hiçbir şeyi çıkarmaz.
-    revealed = []
-    backend_gateway = update_dialog.backend_gateway
-    backend_gateway.reveal_in_folder = revealed.append
-    dialog = update_dialog.UpdateDialog(
-        window.centralWidget(),
-        release(package("PDF-REME-v9.9.9-Portable.zip")),
-    )
-    dialog.show()
-    button(dialog, "update.download").click()
-    loader = downloaders[-1]
-    assert loader.started[-1][1:] == (data / "downloads", True)
-    path = loader.finish()
-    assert language.tr("update.ready_portable") in shown(dialog)
-    button(dialog, "update.open_folder").click()
-    assert revealed == [str(path)] and not dialog.isVisible()
+    # Kurulamayan yayında kendiliğinden hiçbir adres açılmaz.
+    for error in PackageError:
+        opened.clear()
+        dialog, loader, requested = open_dialog(
+            release(notes="", error=error)
+        )
+        button(dialog, "update.start").click()
+        assert language.tr(f"update.error.{error.value}") in shown(dialog)
+        assert set(visible_buttons(dialog)) == keys(
+            "update.later", "update.manual_download"
+        )
+        assert not opened and not loader.started
+        button(dialog, "update.manual_download").click()
+        assert len(opened) == 1 and dialog.isVisible()
+        button(dialog, "update.later").click()
 
-    # Paket yoksa sürüm sayfası; "atla" sürümü saklar.
-    dialog = update_dialog.UpdateDialog(
-        window.centralWidget(), release(notes="")
-    )
-    dialog.show()
-    opened.clear()
-    button(dialog, "settings.update_download").click()
-    assert len(opened) == 1 and not dialog.isVisible()
+    # Geliştirme kopyası: iki paket, kurulum yok.
+    setup, portable = package(), package(PORTABLE_NAME)
 
-    dialog = update_dialog.UpdateDialog(window.centralWidget(), release())
-    dialog.show()
+    for key, chosen in (
+        ("update.download_setup", setup),
+        ("update.download_portable", portable),
+    ):
+        dialog, loader, requested = open_dialog(release(setup, portable))
+        assert language.tr("update.source_notice") in shown(dialog)
+        assert button(dialog, "update.download_setup").isDefault()
+        button(dialog, key).click()
+        assert loader.started[-1] == (chosen, data / "downloads", True)
+        path = loader.finish()
+        assert language.tr("update.saved.source") in shown(dialog)
+        assert not requested
+        button(dialog, "update.open_folder").click()
+        assert revealed[-1] == str(path) and not dialog.isVisible()
+
+    dialog, _, _ = open_dialog(release(package()))
     button(dialog, "update.skip").click()
     assert app_settings.skipped_update_version() == "9.9.9"
     assert not dialog.isVisible()
-    window.close()
+
+window.close()
+"""
+
+PORTABLE = r"""
+window = Window()
+portable = package(PORTABLE_NAME)
+prepared = []
+proceed = threading.Event()
+problem = []
+
+
+def fake_prepare(archive, root, top_folder, report, token):
+    prepared.append((archive, root, top_folder))
+    report(40)
+    while not proceed.wait(0.01):
+        token.raise_if_cancelled()
+    if problem:
+        raise problem[0]
+
+
+update_dialog.prepare_update = fake_prepare
+
+
+def start(root=app_root):
+    dialog = update_dialog.UpdateDialog(
+        window.centralWidget(), release(portable), app_root=root
+    )
+    requested = []
+    dialog.install_requested.connect(
+        lambda package, path: requested.append((package, path))
+    )
+    dialog.show()
+    button(dialog, "update.start").click()
+    return dialog, downloaders[-1], requested
+
+
+# Yazılamayan klasör: paket İndirilenler'e kaydedilir, neden söylenir.
+blocked = data / "dosya"
+blocked.write_bytes(b"x")
+dialog, loader, requested = start(blocked / "app")
+assert loader.started[-1] == (portable, data / "downloads", True)
+loader.finish()
+assert language.tr("update.saved.not_writable") in shown(dialog)
+assert not requested and not prepared
+assert set(visible_buttons(dialog)) == keys(
+    "update.close", "update.open_folder"
+)
+dialog.done(0)
+
+# Hazırlık yüzdeyle gösterilir; Esc yalnız onu iptal eder.
+dialog, loader, requested = start()
+assert loader.started[-1] == (portable, data / "updates", False)
+path = loader.finish()
+forty = language.tr("update.percent").format(percent=40)
+wait_until(lambda: forty in shown(dialog))
+assert language.tr("update.preparing") in shown(dialog)
+assert prepared[-1] == (path, app_root, "PDF-REME-v9.9.9-Portable")
+QTest.keyClick(dialog, Qt.Key.Key_Escape)
+wait_until(lambda: language.tr("update.start") in visible_buttons(dialog))
+assert dialog.isVisible() and not requested
+
+button(dialog, "update.start").click()
+path = loader.finish()
+proceed.set()
+wait_until(lambda: requested)
+assert requested == [(portable, path)]
+dialog.done(0)
+
+problem[:] = [NotEnoughSpace()]
+dialog, loader, requested = start()
+loader.finish()
+wait_until(lambda: language.tr("update.error.space") in shown(dialog))
+assert not requested
+dialog.done(0)
+
+# Hazırlanamayan paket İndirilenler'e taşınır.
+problem[:] = [PackageRefused("x")]
+dialog, loader, requested = start()
+path = loader.finish()
+failed = language.tr("update.saved.prepare_failed")
+wait_until(lambda: failed in shown(dialog))
+assert not requested and not path.exists()
+button(dialog, "update.open_folder").click()
+moved = Path(revealed[-1])
+assert moved.parent == data / "downloads" and moved.read_bytes() == CONTENT
+
+# Hazırlık sürerken kapatılan pencere kurulum istemez.
+problem.clear()
+proceed.clear()
+dialog, loader, requested = start()
+loader.finish()
+spin()
+dialog.done(0)
+proceed.set()
+spin(200)
+assert not requested
+window.close()
 """
 
 STARTUP = r"""
 window = Window()
 flow = update_flow.UpdateFlow(window)
-chosen = []
-flow.auto_check_chosen.connect(lambda: chosen.append(True))
-
-
-def start():
-    flow._prompted = False
-    flow.run_startup()
-    spin()
-
-
-# Esc: hiçbir şey saklanmaz, istek gitmez.
-on_modal(lambda dialog: QTest.keyClick(dialog, Qt.Key.Key_Escape))
-start()
-assert not app_settings.auto_update_check_chosen()
-assert not checks and not chosen
-
-# Kapat: seçim saklanır, istek gitmez.
-on_modal(lambda dialog: button(dialog, "update.notice_off").click())
-start()
-assert app_settings.auto_update_check_chosen()
-assert not app_settings.auto_update_check()
-assert not checks and chosen == [True]
-
-# Açık kalsın: seçim saklanır, denetlenir, yeni sürüm penceresi açılır.
-QSettings().clear()
-
-
-def keep(dialog):
-    assert not checks
-    on_modal(lambda popup: button(popup, "update.later").click())
-    button(dialog, "update.notice_keep").click()
-
-
-on_modal(keep)
-start()
-spin(100)
-assert app_settings.auto_update_check_chosen()
-assert app_settings.auto_update_check()
-assert len(checks) == 1
-
-# Aynı gün ikinci istek gitmez.
-start()
-assert len(checks) == 1
-
-
-def check_again(result):
-    QSettings().remove("updates/last_check")
-    answers[0] = result
-    before = len(checks)
-    start()
-    assert len(checks) == before + 1
-    assert QApplication.activeModalWidget() is None
-
-
-# Hata sessizdir ve zamanı saklamaz.
-check_again(UpdateResult("error"))
-assert app_settings.update_check_due(datetime.now(timezone.utc))
-check_again(UpdateResult("up_to_date", "1.4.0"))
-assert not app_settings.update_check_due(datetime.now(timezone.utc))
-app_settings.set_skipped_update_version("9.9.9")
-check_again(release())
-
-# Başka bir pencere ya da süren iş varken beklenir.
-app_settings.set_skipped_update_version("")
-QSettings().remove("updates/last_check")
-answers[0] = release()
-blocker = AppDialog(
-    window.centralWidget(), title="a", body="b", confirm_text="c"
-)
-blocker.show()
-start()
-assert QApplication.activeModalWidget() is blocker
-window.running = True
-blocker.reject()
-spin(1200)
-assert QApplication.activeModalWidget() is None
 titles = []
 
 
@@ -363,33 +485,130 @@ def close_popup(dialog):
     button(dialog, "update.later").click()
 
 
+def start():
+    flow.run_startup()
+    spin()
+
+
+def check_again(result=None):
+    QSettings().remove("updates/last_check")
+    answers[0] = result or release(package())
+    before = len(checks)
+    start()
+    assert len(checks) == before + 1
+
+
+# Sorulmadan denetlenir, yeni sürüm penceresi açılır.
+assert app_settings.auto_update_check()
+on_modal(close_popup)
+start()
+spin(100)
+assert len(checks) == 1
+assert titles == [language.tr("update.title")]
+
+# Aynı gün ikinci istek gitmez.
+start()
+assert len(checks) == 1
+
+# "Daha sonra" denildikten sonra bu oturumda yeniden sorulmaz.
+check_again()
+assert QApplication.activeModalWidget() is None and len(titles) == 1
+
+# Kapatılmış seçim korunur.
+app_settings.set_auto_update_check(False)
+QSettings().remove("updates/last_check")
+start()
+assert len(checks) == 2
+app_settings.set_auto_update_check(True)
+
+# Hata ve bağlantısızlık sessizdir, zamanı saklamaz.
+flow._prompted = False
+
+for status in ("error", "offline"):
+    check_again(UpdateResult(status))
+    assert QApplication.activeModalWidget() is None
+    assert app_settings.update_check_due(datetime.now(timezone.utc))
+
+check_again(UpdateResult("up_to_date", "1.4.0"))
+assert not app_settings.update_check_due(datetime.now(timezone.utc))
+app_settings.set_skipped_update_version("9.9.9")
+check_again()
+assert QApplication.activeModalWidget() is None
+
+# Başka bir pencere ya da süren iş varken beklenir.
+app_settings.set_skipped_update_version("")
+blocker = AppDialog(
+    window.centralWidget(), title="a", body="b", confirm_text="c"
+)
+blocker.show()
+check_again()
+assert QApplication.activeModalWidget() is blocker
+window.running = True
+blocker.reject()
+spin(1200)
+assert QApplication.activeModalWidget() is None
 on_modal(close_popup)
 window.running = False
 spin(1300)
-assert titles == [language.tr("update.title").format(version="9.9.9")]
+assert len(titles) == 2
 
 # Kapanışta bekleyen pencere açılmaz.
+flow._prompted = False
 window.running = True
-QSettings().remove("updates/last_check")
-start()
+check_again()
 flow.shutdown()
 window.running = False
 spin(1300)
 assert QApplication.activeModalWidget() is None
+
+# Başarısız güncellemeden dönüş: yalnız bilgi verilir, denetim yapılmaz.
+sys.argv.append("--update-failed")
+flow = update_flow.UpdateFlow(window)
+QSettings().remove("updates/last_check")
+before = len(checks)
+
+
+def inform(dialog):
+    titles.append(shown(dialog))
+    button(dialog, "dialog.ok").click()
+
+
+on_modal(inform)
+start()
+assert language.tr("update.failed_body") in titles[-1]
+assert language.tr("update.failed_title") in titles[-1]
+assert len(checks) == before
+sys.argv.remove("--update-failed")
+
+# Taşınabilir sürümün açılışı çalışma klasörünü arka planda siler;
+# aynı program başka pencerede açıksa dokunmaz.
+app_settings.set_auto_update_check(False)
+update_flow.installation_kind = lambda: InstallationKind.PORTABLE
+work = app_root / ".pdf-reme-update"
+(work / "run").mkdir(parents=True)
+
+update_flow.UpdateFlow(window, others_running=lambda path: True).run_startup()
+spin(200)
+assert work.exists()
+
+update_flow.UpdateFlow(window, others_running=lambda path: False).run_startup()
+wait_until(lambda: not work.exists())
 """
 
 INSTALL = r"""
 window = Window()
 launched = []
 refuse = []
+others = [False]
+setups = []
 
 
-class FakeSetup:
-    def __init__(self, path):
+class FakeUpdater:
+    def __init__(self, command, cwd):
         if refuse:
             raise OSError("reddedildi")
         self.installing = self.ended = self.released = False
-        launched.append(path)
+        launched.append((command, cwd))
         setups.append(self)
 
     def is_installing(self):
@@ -402,39 +621,28 @@ class FakeSetup:
         self.released = True
 
 
-setups = []
+def new_flow():
+    return update_flow.UpdateFlow(
+        window, launch=FakeUpdater, others_running=lambda path: others[0]
+    )
 
 
-flow = update_flow.UpdateFlow(window, launch=FakeSetup)
+flow = new_flow()
 
 
-def downloaded(dialog):
-    button(dialog, "update.download").click()
-    return downloaders[-1].finish()
+def start(dialog, content=CONTENT):
+    button(dialog, "update.start").click()
+    return downloaders[-1].finish(content)
 
 
-def scenario(steps):
+def scenario(steps, *packages):
     on_modal(steps)
-    flow.show_update(release(package()))
+    flow.show_update(release(*(packages or (package(),))))
     spin()
 
 
-# İndirme biter bitmez hiçbir şey başlamaz; "Daha sonra" da başlatmaz.
-def later(dialog):
-    downloaded(dialog)
-    spin(100)
-    assert not launched
-    button(dialog, "update.later").click()
-
-
-scenario(later)
-assert not launched and not window.closed
-
-
 def tampered(dialog):
-    path = downloaded(dialog)
-    path.write_bytes(CONTENT[::-1])
-    button(dialog, "update.start_setup").click()
+    start(dialog, CONTENT[::-1])
     assert language.tr("update.error.verification") in shown(dialog)
     dialog.done(0)
 
@@ -443,32 +651,30 @@ scenario(tampered)
 assert not launched
 
 
-def refused(dialog):
-    downloaded(dialog)
-    refuse.append(True)
-    button(dialog, "update.start_setup").click()
-    assert dialog.isVisible()
-    assert language.tr("update.launch_failed") in shown(dialog)
-    refuse.clear()
-    dialog.done(0)
-
-
-scenario(refused)
-assert not launched and not window.closed
-
-
-# İzin reddedilince ya da sihirbazdan vazgeçilince uygulama açık kalır.
+# Kurulum indirme biter bitmez başlatılır; izin reddedilince uygulama açık
+# kalır ve paket yeniden indirilmez.
 def declined(dialog):
-    downloaded(dialog)
-    button(dialog, "update.start_setup").click()
-    spin(600)
-    assert len(launched) == 1 and not window.closed
-    assert language.tr("update.waiting_for_setup") in shown(dialog)
-    assert not [
-        item
-        for item in dialog.findChildren(QPushButton)
-        if item.isVisibleTo(dialog)
+    refuse.append(True)
+    path = start(dialog)
+    assert language.tr("update.ready.launch_failed") in shown(dialog)
+    assert not launched
+    refuse.clear()
+
+    button(dialog, "update.install").click()
+    command, cwd = launched[-1]
+    assert command == [
+        str(path),
+        "/SILENT",
+        "/SP-",
+        "/NORESTART",
+        "/APPUPDATE=1",
+        "/LANG=turkish",
     ]
+    assert cwd == path.parent
+    spin(600)
+    assert not window.closed
+    assert language.tr("update.waiting_for_setup") in shown(dialog)
+    assert not visible_buttons(dialog)
 
     # Beklerken Esc pencereyi kapatmaz, ikinci kurulum başlamaz.
     QTest.keyClick(dialog, Qt.Key.Key_Escape)
@@ -478,13 +684,10 @@ def declined(dialog):
     spin(600)
     assert dialog.isVisible() and not window.closed
     assert setups[-1].released
-    assert language.tr("update.setup_ended") in shown(dialog)
-    assert language.tr("update.ready_installed") in shown(dialog)
+    assert language.tr("update.ready.setup_ended") in shown(dialog)
 
-    # Yeniden denenebilir.
-    button(dialog, "update.start_setup").click()
-    assert len(launched) == 2
-    assert language.tr("update.setup_ended") not in shown(dialog)
+    button(dialog, "update.install").click()
+    assert len(launched) == 2 and len(downloaders[-1].started) == 1
     setups[-1].ended = True
     spin(600)
     button(dialog, "update.later").click()
@@ -495,41 +698,72 @@ assert len(launched) == 2 and not window.closed and window.isVisible()
 launched.clear()
 
 
-def unsaved(dialog):
-    downloaded(dialog)
-    window.unsaved = True
+# Süren iş, kaydedilmemiş değişiklik ya da ikinci pencere varken kurulmaz.
+def blocked(dialog):
+    window.running = True
+    start(dialog)
+    for clear, key in (
+        (lambda: None, "update.ready.running_work"),
+        (lambda: setattr(window, "running", False), "update.ready.unsaved"),
+        (lambda: setattr(window, "unsaved", False), "update.ready.other_window"),
+    ):
+        clear()
+        if key != "update.ready.running_work":
+            button(dialog, "update.install").click()
+        assert language.tr(key) in shown(dialog), key
+        assert not launched
+        if key == "update.ready.running_work":
+            window.unsaved = True
+            others[0] = True
 
-    def go_back(question):
-        assert language.tr("update.busy_body") in shown(question)
-        button(question, "update.busy_back").click()
-
-    on_modal(go_back)
-    button(dialog, "update.start_setup").click()
-    assert not launched and dialog.isVisible()
-
-    on_modal(
-        lambda question: button(question, "update.busy_continue").click()
-    )
-    button(dialog, "update.start_setup").click()
+    others[0] = False
+    button(dialog, "update.install").click()
+    assert len(launched) == 1 and len(downloaders[-1].started) == 1
     spin(600)
     assert not window.closed
     setups[-1].installing = True
 
 
-scenario(unsaved)
+scenario(blocked)
 spin(600)
-assert launched == [data / "updates" / "PDF-REME-v9.9.9-Setup.exe"]
 assert window.closed == 1
 assert not setups[-1].released
 
+# Taşınabilir sürüm: hazırlanan klasördeki yardımcı çalıştırılır.
+window = Window()
+flow = new_flow()
+launched.clear()
+update_dialog.prepare_update = lambda *arguments: None
+
+
+def portable(dialog):
+    start(dialog)
+    wait_until(lambda: launched)
+    assert launched == [
+        (
+            [
+                str(app_root / ".pdf-reme-update" / "run" / "PDF-REME.exe"),
+                "--apply-update",
+            ],
+            app_root,
+        )
+    ]
+    assert language.tr("update.installing") in shown(dialog)
+    assert not window.closed
+    setups[-1].installing = True
+
+
+scenario(portable, package(PORTABLE_NAME))
+spin(600)
+assert window.closed == 1
+
 # Beklerken uygulama kapatılırsa izleme durur.
 window = Window()
-flow = update_flow.UpdateFlow(window, launch=FakeSetup)
+flow = new_flow()
 
 
 def closed_while_waiting(dialog):
-    downloaded(dialog)
-    button(dialog, "update.start_setup").click()
+    start(dialog)
     flow.shutdown()
 
 
@@ -550,15 +784,10 @@ window.show_page("settings")
 spin()
 page = window._pages["settings"]
 
-# Sayfayı yüklemek seçim sayılmaz.
-assert not app_settings.auto_update_check_chosen()
+# Denetim sorulmadan açıktır; kapatmak saklanır.
 assert page._auto_update_check.isChecked()
-
-on_modal(lambda dialog: button(dialog, "update.notice_off").click())
-window._update_flow.run_startup()
-spin()
-assert not page._auto_update_check.isChecked()
-
+page._auto_update_check.click()
+assert not app_settings.auto_update_check()
 page._auto_update_check.click()
 assert app_settings.auto_update_check()
 
@@ -571,7 +800,20 @@ assert not window.has_running_work()
 assert not window.has_unsaved_changes()
 window.show_page("settings")
 
+# Bağlantısızlık ile GitHub hatası ayrı anlatılır.
+for status, key in (
+    ("offline", "settings.update_offline"),
+    ("error", "settings.update_error"),
+):
+    answers[0] = UpdateResult(status)
+    page._check_button.click()
+    spin()
+    assert page._update_status.text() == language.tr(key)
+    assert not page._download_button.isVisible()
+
 # Elle denetim atlanan sürümü ve günlük sınırı saymaz.
+checks.clear()
+answers[0] = release(package())
 app_settings.set_skipped_update_version("9.9.9")
 app_settings.record_update_check(datetime.now(timezone.utc))
 page._check_button.click()
@@ -589,15 +831,16 @@ def close_popup(dialog):
 on_modal(close_popup)
 page._download_button.click()
 spin()
-assert titles == [language.tr("update.title").format(version="9.9.9")]
+assert titles == [language.tr("update.title")]
+assert not opened
 window.close()
 """
 
 
 @pytest.mark.parametrize(
     "scenario",
-    [POPUP, STARTUP, INSTALL, MAIN_WINDOW],
-    ids=["popup", "startup", "install", "main_window"],
+    [POPUP, PORTABLE, STARTUP, INSTALL, MAIN_WINDOW],
+    ids=["popup", "portable", "startup", "install", "main_window"],
 )
 def test_update_ui(tmp_path, scenario):
     environment = {

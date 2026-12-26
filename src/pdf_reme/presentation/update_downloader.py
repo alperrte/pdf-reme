@@ -7,7 +7,6 @@ import shutil
 from collections.abc import Callable
 from contextlib import suppress
 from enum import Enum
-from itertools import count
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QUrl, Signal
@@ -17,8 +16,12 @@ from PySide6.QtNetwork import (
     QNetworkRequest,
 )
 
+from pdf_reme.infrastructure.updates.workspace import free_path
 from pdf_reme.presentation.app_info import APP_NAME, APP_VERSION
-from pdf_reme.presentation.update_checker import UpdatePackage
+from pdf_reme.presentation.update_checker import (
+    UpdatePackage,
+    is_github_download_url,
+)
 
 _INACTIVITY_TIMEOUT_MS = 30_000
 _MAX_REDIRECTS = 5
@@ -35,14 +38,6 @@ class DownloadError(Enum):
     WRITE = "write"
 
 
-def is_github_download_url(url: QUrl) -> bool:
-    host = url.host()
-
-    return url.scheme() == "https" and (
-        host == "github.com" or host.endswith(".githubusercontent.com")
-    )
-
-
 def remove_leftover_downloads(folder: Path) -> None:
     """Önceki açılışlardan kalan paketleri siler; kullanımdaki dosya kalır."""
     for path in folder.glob(f"{APP_NAME}-*"):
@@ -57,16 +52,21 @@ def _write_error(error: OSError) -> DownloadError:
     return DownloadError.WRITE
 
 
-def _free_path(path: Path) -> Path:
-    candidate = path
+def move_to_folder(path: Path, folder: Path) -> Path:
+    """`path`i `folder`a taşır; aynı adlı dosya ezilmez, yarım kopya kalmaz."""
+    folder.mkdir(parents=True, exist_ok=True)
+    target = free_path(folder / path.name)
 
-    for number in count(1):
-        if not candidate.exists():
-            break
+    try:
+        shutil.move(path, target)
 
-        candidate = path.with_name(f"{path.stem} ({number}){path.suffix}")
+    except OSError:
+        with suppress(OSError):
+            target.unlink(missing_ok=True)
 
-    return candidate
+        raise
+
+    return target
 
 
 class UpdateDownloader(QObject):
@@ -235,7 +235,7 @@ class UpdateDownloader(QObject):
         try:
             self._file.close()
             target = (
-                _free_path(self._target)
+                free_path(self._target)
                 if self._keep_existing
                 else self._target
             )

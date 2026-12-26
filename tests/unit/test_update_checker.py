@@ -10,8 +10,10 @@ from pdf_reme.presentation.update_checker import (
     STATUS_NO_RELEASE,
     STATUS_UP_TO_DATE,
     STATUS_UPDATE_AVAILABLE,
+    PackageError,
     interpret_response,
     is_newer,
+    parse_checksums,
     parse_version,
 )
 
@@ -134,34 +136,38 @@ def _release(assets=None, **changes):
     return json.dumps(payload).encode("utf-8")
 
 
-def _interpret(body, kind=InstallationKind.INSTALLED):
-    return interpret_response(200, body, current="1.4.0", kind=kind)
+def _interpret(body, kind=InstallationKind.INSTALLED, checksums=b""):
+    return interpret_response(
+        200, body, current="1.4.0", kind=kind, checksums=checksums
+    )
+
+
+def _sums(*lines):
+    return "".join(f"{digest}  {name}\n" for digest, name in lines).encode()
 
 
 @pytest.mark.parametrize(
-    ("kind", "name", "is_setup"),
+    ("kind", "names"),
     [
-        (InstallationKind.INSTALLED, _SETUP, True),
-        (InstallationKind.PORTABLE, _PORTABLE, False),
+        (InstallationKind.INSTALLED, (_SETUP,)),
+        (InstallationKind.PORTABLE, (_PORTABLE,)),
+        (InstallationKind.SOURCE, (_SETUP, _PORTABLE)),
     ],
 )
-def test_package_of_the_installation_kind(kind, name, is_setup):
+def test_packages_of_the_installation_kind(kind, names):
     result = _interpret(_release(), kind)
 
-    assert result.package.name == name
-    assert result.package.url == _download_url(name)
-    assert result.package.size == 1000
-    assert result.package.sha256 == "ab" * 32
-    assert result.package.is_setup is is_setup
+    assert result.package_error is None
+    assert tuple(package.name for package in result.packages) == names
+
+    for package in result.packages:
+        assert package.url == _download_url(package.name)
+        assert package.size == 1000
+        assert package.sha256 == "ab" * 32
+        assert package.is_setup is (package.name == _SETUP)
+
     assert result.published == datetime(2026, 12, 26, 10, tzinfo=timezone.utc)
     assert result.notes == "- yenilik"
-
-
-def test_source_checkout_has_no_package():
-    result = _interpret(_release(), InstallationKind.SOURCE)
-
-    assert result.status == STATUS_UPDATE_AVAILABLE
-    assert result.package is None
 
 
 @pytest.mark.parametrize(
@@ -177,9 +183,6 @@ def test_source_checkout_has_no_package():
         ),
         _asset("PDF-REME-v1.5.0-setup.exe"),
         _asset("PDF-REME-v1.4.0-Setup.exe"),
-        _asset(_SETUP, digest=None),
-        _asset(_SETUP, digest="sha1:" + "a" * 40),
-        _asset(_SETUP, digest="sha256:" + "a" * 63),
         _asset(_SETUP, size=0),
         _asset(_SETUP, size=1024**3 + 1),
         _asset(_SETUP, size="1000"),
@@ -187,19 +190,96 @@ def test_source_checkout_has_no_package():
         "not an asset",
     ],
 )
-def test_unverifiable_asset_gives_no_package(asset):
+def test_unusable_asset_is_missing(asset):
     result = _interpret(_release([asset]))
 
     assert result.status == STATUS_UPDATE_AVAILABLE
-    assert result.package is None
+    assert result.packages == ()
+    assert result.package_error is PackageError.MISSING
 
 
-@pytest.mark.parametrize("tag", ["1.5.0", "v1.5", "v1.5.0-beta.1"])
-def test_unexpected_tag_gives_no_package(tag):
-    name = f"PDF-REME-{tag}-Setup.exe"
-    asset = _asset(name, browser_download_url=_download_url(name, tag))
+_OTHER = "cd" * 32
 
-    assert _interpret(_release([asset], tag_name=tag)).package is None
+
+@pytest.mark.parametrize(
+    ("digest", "lines", "expected"),
+    [
+        (_DIGEST, [], "ab" * 32),
+        (None, [("CD" * 32, _SETUP)], _OTHER),
+        (_DIGEST, [("ab" * 32, _SETUP)], "ab" * 32),
+        ("sha1:" + "a" * 40, [(_OTHER, _SETUP)], _OTHER),
+        (_DIGEST, [(_OTHER, _PORTABLE)], "ab" * 32),
+        (_DIGEST, [(_OTHER, _SETUP)], None),
+        (None, [(_OTHER, _SETUP), ("ef" * 32, _SETUP)], None),
+        (None, [(_OTHER, _PORTABLE)], None),
+        (None, [], None),
+        ("sha256:" + "a" * 63, [], None),
+    ],
+    ids=[
+        "digest_only",
+        "sums_only",
+        "agree",
+        "unusable_digest",
+        "other_file_listed",
+        "conflict",
+        "listed_twice",
+        "not_listed",
+        "no_hash",
+        "short_digest",
+    ],
+)
+def test_hash_sources(digest, lines, expected):
+    release = _release([_asset(_SETUP, digest=digest)])
+
+    result = _interpret(release, checksums=_sums(*lines))
+
+    if expected is None:
+        assert result.packages == ()
+        assert result.package_error is PackageError.UNVERIFIED
+    else:
+        assert [package.sha256 for package in result.packages] == [expected]
+
+
+def test_source_checkout_needs_both_packages():
+    result = _interpret(_release([_asset(_SETUP)]), InstallationKind.SOURCE)
+
+    assert result.packages == ()
+    assert result.package_error is PackageError.MISSING
+
+
+def test_parse_checksums():
+    body = (
+        b"\xef\xbb\xbf" + b"A" * 64 + b"  one.exe\r\n"
+        + b"b" * 64 + b" *two words.zip\r\n"
+        + b"c" * 63 + b"  short.exe\r\n"
+        + b"d" * 64 + b" nospace\r\n"
+        + b"not a line\r\n"
+    )
+
+    assert parse_checksums(body) == {
+        "one.exe": {"a" * 64},
+        "two words.zip": {"b" * 64},
+    }
+
+
+@pytest.mark.parametrize(
+    "tag",
+    [
+        "1.5.0",
+        "v1.5",
+        "V1.5.0",
+        "v1.5.0-beta.1",
+        "v1.5.0.1",
+        "v1.5.0\n",
+        "release-v2.0.0",
+        "v\u0662.0.0",
+    ],
+)
+def test_unexpected_tag_is_not_offered(tag):
+    result = _interpret(_release(tag_name=tag))
+
+    assert result.status == STATUS_UP_TO_DATE
+    assert result.version == "1.4.0"
 
 
 @pytest.mark.parametrize("flag", ["draft", "prerelease"])
@@ -226,6 +306,6 @@ def test_missing_or_malformed_optional_fields():
         _release(assets={}, published_at="yesterday", body=None)
     )
 
-    assert result.package is None
+    assert result.package_error is PackageError.MISSING
     assert result.published is None
     assert result.notes == ""

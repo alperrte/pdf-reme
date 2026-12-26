@@ -1,4 +1,4 @@
-"""Kurulumun izlenmesi; gerçek kurulum yerine zararsız bir sistem aracı."""
+"""Güncelleyicinin izlenmesi; gerçek kurulum yerine zararsız bir araç."""
 
 import os
 import time
@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from pdf_reme.infrastructure.updates import system
 from pdf_reme.presentation import update_installer
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -18,14 +19,52 @@ WAIT_SECONDS = 10
 def own_mutex_names(monkeypatch):
     # Bilgisayarda o sırada açık olan gerçek kurulum testi etkilemesin.
     for name in ("INSTALLING_MUTEX", "WAITING_MUTEX"):
-        value = f"{getattr(update_installer, name)}-test-{os.getpid()}"
+        value = f"{getattr(system, name)}-test-{os.getpid()}"
         monkeypatch.setattr(update_installer, name, value)
 
 
-def test_setup_that_ends_without_installing():
-    run = update_installer.SetupRun(HARMLESS_TOOL)
+def _run():
+    return update_installer.UpdaterRun(
+        [str(HARMLESS_TOOL)], HARMLESS_TOOL.parent
+    )
 
-    assert update_installer._mutex_exists(update_installer.WAITING_MUTEX)
+
+@pytest.mark.parametrize(
+    ("language", "name"), [("tr", "turkish"), ("en", "english")]
+)
+def test_setup_command(language, name):
+    command = update_installer.setup_command(Path("Setup.exe"), language)
+
+    assert command == [
+        "Setup.exe",
+        "/SILENT",
+        "/SP-",
+        "/NORESTART",
+        "/APPUPDATE=1",
+        f"/LANG={name}",
+    ]
+
+
+def test_waiting_signal_exists_before_the_updater_starts(monkeypatch):
+    seen = []
+
+    def launch(command, cwd):
+        seen.append(system.mutex_exists(update_installer.WAITING_MUTEX))
+        raise OSError("başlatılamadı")
+
+    monkeypatch.setattr(update_installer, "launch", launch)
+
+    with pytest.raises(OSError):
+        _run()
+
+    assert seen == [True]
+    assert not system.mutex_exists(update_installer.WAITING_MUTEX)
+
+
+def test_updater_that_ends_without_installing():
+    run = _run()
+
+    assert system.mutex_exists(update_installer.WAITING_MUTEX)
 
     deadline = time.monotonic() + WAIT_SECONDS
 
@@ -38,33 +77,30 @@ def test_setup_that_ends_without_installing():
     run.release()
     run.release()
 
-    assert not update_installer._mutex_exists(update_installer.WAITING_MUTEX)
+    assert not system.mutex_exists(update_installer.WAITING_MUTEX)
 
 
 def test_installing_signal_is_seen():
-    run = update_installer.SetupRun(HARMLESS_TOOL)
-    kernel32 = update_installer._kernel32()
-    signal = kernel32.CreateMutexW(
-        None, False, update_installer.INSTALLING_MUTEX
-    )
+    run = _run()
+    signal = system.create_mutex(update_installer.INSTALLING_MUTEX)
 
     assert run.is_installing()
 
-    kernel32.CloseHandle(signal)
+    system.close_handle(signal)
 
     assert not run.is_installing()
 
     run.release()
 
 
-def test_missing_setup_raises(tmp_path):
+def test_missing_updater_raises(tmp_path):
     with pytest.raises(OSError):
-        update_installer.SetupRun(tmp_path / "yok.exe")
+        update_installer.UpdaterRun([str(tmp_path / "yok.exe")], tmp_path)
 
 
-def test_setup_script_uses_the_same_names(monkeypatch):
-    monkeypatch.undo()
+def test_setup_script_uses_the_same_names():
     script = SETUP_SCRIPT.read_text(encoding="utf-8-sig")
 
-    assert f"'{update_installer.INSTALLING_MUTEX}'" in script
-    assert f"'{update_installer.WAITING_MUTEX}'" in script
+    assert f"'{system.INSTALLING_MUTEX}'" in script
+    assert f"'{system.WAITING_MUTEX}'" in script
+    assert "{param:APPUPDATE|0}" in script
