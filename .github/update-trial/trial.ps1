@@ -1,4 +1,4 @@
-# Değiştirilmemiş uygulamayı ekrandaki düğmelerle süren yardımcılar.
+﻿# Değiştirilmemiş uygulamayı ekrandaki düğmelerle süren yardımcılar.
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
 $UIA = [System.Windows.Automation.AutomationElement]
@@ -42,9 +42,6 @@ function Set-Mode($version, $mode) {
 function Get-Windows($processId) {
     $c = New-Object System.Windows.Automation.PropertyCondition $UIA::ProcessIdProperty, $processId
     @($UIA::RootElement.FindAll($Tree::Children, $c))
-    # Kurulum pencereleri gizli bir üst pencereye bağlıdır; kök listesinde görünmez.
-    $p = Get-Process -Id $processId -ErrorAction SilentlyContinue
-    if ($p.ProcessName -like '*-Setup*' -and $p.MainWindowHandle -ne 0) { $UIA::FromHandle($p.MainWindowHandle) }
 }
 function Find-Element($processId, $name, $type = 'Button') {
     $control = [System.Windows.Automation.ControlType]::$type
@@ -91,6 +88,46 @@ Add-Type -Namespace Trial -Name Mouse -MemberDefinition @'
 [System.Runtime.InteropServices.DllImport("user32.dll")] static extern void mouse_event(uint f, uint x, uint y, uint d, System.UIntPtr e);
 public static void Click() { mouse_event(2, 0, 0, 0, System.UIntPtr.Zero); mouse_event(4, 0, 0, 0, System.UIntPtr.Zero); }
 '@
+# Kurulum pencereleri UI Automation'da düğmelerini göstermez; Win32 ile okunur ve basılır.
+Add-Type -TypeDefinition @'
+using System; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices;
+public static class SetupWindow {
+    delegate bool Each(IntPtr h, IntPtr l);
+    [DllImport("user32.dll")] static extern bool EnumWindows(Each f, IntPtr l);
+    [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr p, Each f, IntPtr l);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr h);
+    [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr h);
+    [DllImport("user32.dll")] static extern IntPtr GetParent(IntPtr h);
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, StringBuilder l, uint f, uint t, out IntPtr r);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+    static string Text(IntPtr h) { var s = new StringBuilder(2048); IntPtr r; SendMessageTimeout(h, 13, (IntPtr)2048, s, 2, 1000, out r); return s.ToString(); }
+    static string Class(IntPtr h) { var s = new StringBuilder(256); GetClassName(h, s, 256); return s.ToString(); }
+    public class Item { public IntPtr Handle; public string Class; public string Text; public bool Enabled; }
+    public static List<Item> Read(int pid) {
+        var all = new List<Item>();
+        Each add = (h, l) => { if (IsWindowVisible(h)) all.Add(new Item { Handle = h, Class = Class(h), Text = Text(h), Enabled = IsWindowEnabled(h) }); return true; };
+        EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p); if (p == pid && IsWindowVisible(h)) { add(h, l); EnumChildWindows(h, add, IntPtr.Zero); } return true; }, IntPtr.Zero);
+        return all;
+    }
+    public static void Press(IntPtr b) { PostMessage(GetParent(b), 0x111, (IntPtr)(GetDlgCtrlID(b) & 0xffff), b); }
+}
+'@
+function Invoke-SetupButton($version, $name, $shot) {
+    foreach ($p in @(Get-Process "PDF-REME-v$version-Setup*" -ErrorAction SilentlyContinue)) {
+        $items = [SetupWindow]::Read($p.Id)
+        $b = $items | Where-Object { $_.Enabled -and $_.Class -match 'Button' -and ($_.Text -replace '&') -match $name } | Select-Object -First 1
+        if (-not $b) { continue }
+        Save-Shot $shot
+        Write-Host "   kurulum penceresi: $(($items.Text | Where-Object { $_ }) -join ' | ')"
+        Write-Host "   kurulum düğmesi: $($b.Text)"
+        [SetupWindow]::Press($b.Handle); Start-Sleep 1
+        return $true
+    }
+    return $false
+}
 function Get-App($exe) {
     Get-Process PDF-REME -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe -and $_.MainWindowHandle -ne 0 } | Select-Object -First 1
 }
@@ -145,7 +182,9 @@ function Invoke-Library {
     if ($LASTEXITCODE) { throw "library_check $args" }
 }
 function Compare-Snapshot($a, $b) {
-    if ((Get-FileHash $a).Hash -ne (Get-FileHash $b).Hash) { Compare-Object (Get-Content $a) (Get-Content $b) | Out-Host; throw 'Veri veya ayar değişti' }
+    # Son denetim zamanı her denetimde yenilenir.
+    $diff = Compare-Object ((Get-Content $a) -notmatch 'last_check') ((Get-Content $b) -notmatch 'last_check')
+    if ($diff) { $diff | Out-Host; throw 'Veri veya ayar değişti' }
     Write-Host "   $a = $b"
 }
 $Work = 'HKCU:\Software\PDF-REME\PDF-REME\updates'
@@ -177,10 +216,7 @@ function Invoke-Wizard($version, $exe, $old) {
     $deadline = (Get-Date).AddSeconds(300); $n = 0
     do {
         Start-Sleep 1
-        foreach ($p in @(Get-Process "PDF-REME-v$version-Setup*" -ErrorAction SilentlyContinue)) {
-            $e = Find-Element $p.Id '^&?(OK|Next|Install|Finish|Tamam|İleri|Kur|Son|Bitti|Bitir)( ?>)?$'
-            if ($e) { Save-Shot "sihirbaz-$('{0:d2}' -f (++$n))"; Press $p.Id ([regex]::Escape($e.Current.Name)) }
-        }
+        if (Invoke-SetupButton $version '^(OK|Next|Install|Finish|Tamam|İleri|Kur|Son|Bitti|Bitir)( ?>)?$' "sihirbaz-$('{0:d2}' -f ($n + 1))") { $n++ }
         $p = Get-App $exe
     } until (($p -and $p.Id -ne $old -and (Get-Version $exe).StartsWith($version)) -or (Get-Date) -gt $deadline)
     Write-Host "   sihirbazda basılan düğme: $n"

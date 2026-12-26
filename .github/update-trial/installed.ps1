@@ -1,4 +1,4 @@
-. $PSScriptRoot\trial.ps1
+﻿. $PSScriptRoot\trial.ps1
 $exe = "$env:ProgramFiles\PDF-REME\PDF-REME.exe"
 $app = Split-Path $exe
 New-Item -ItemType Directory old | Out-Null
@@ -76,10 +76,7 @@ Press $id $Again
 $deadline = (Get-Date).AddSeconds(240); $ok = $null
 do {
     Start-Sleep 1
-    foreach ($p in @(Get-Process 'PDF-REME-v1.5.2-Setup*' -ErrorAction SilentlyContinue)) {
-        $ok = Find-Element $p.Id '^&?(OK|Tamam)$'
-        if ($ok) { Save-Shot 'dosya-kullanimda'; Get-Texts $p.Id | Out-Host; Press $p.Id '^&?(OK|Tamam)$'; break }
-    }
+    $ok = Invoke-SetupButton '1.5.2' '^(OK|Tamam)$' 'dosya-kullanimda'
 } until ($ok -or (Get-Date) -gt $deadline)
 $lock.Close()
 if (-not $ok) { Save-Shot 'kilit-uyari-yok'; Get-App $exe | Out-Host; throw 'Kullanımda uyarısı çıkmadı' }

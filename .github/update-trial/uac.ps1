@@ -1,4 +1,4 @@
-. $PSScriptRoot\trial.ps1
+﻿. $PSScriptRoot\trial.ps1
 $exe = "$env:ProgramFiles\PDF-REME\PDF-REME.exe"
 $policy = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
 Get-ItemProperty $policy | Format-List EnableLUA, ConsentPromptBehaviorAdmin, ConsentPromptBehaviorUser, PromptOnSecureDesktop
@@ -33,9 +33,7 @@ $id = Open-AsUser 'standart'
 Press $id $Update
 Start-Sleep 3
 for ($i = 0; $i -lt 40 -and -not (Find-Element $id $InstallNow); $i++) {
-    foreach ($p in @(Get-Process 'PDF-REME-v1.5.2-Setup*' -ErrorAction SilentlyContinue)) {
-        if (Find-Element $p.Id '^&?(OK|Tamam)$') { Save-Shot 'uac-red-kutu'; Press $p.Id '^&?(OK|Tamam)$' }
-    }
+    [void](Invoke-SetupButton '1.5.2' '^(OK|Tamam)$' 'uac-red-kutu')
     Start-Sleep 1
 }
 Assert-StillOpen $id; Save-Shot 'uac-red'
