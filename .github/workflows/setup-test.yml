@@ -1,0 +1,553 @@
+# Geçici: taslak 1.5.0 yayınının gerçek paketlerini temiz Windows'ta dener.
+# Sonuç alınınca silinir.
+name: setup-test
+
+on:
+  push:
+    branches: ["release/v1.5.0-setup-test"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: setup-test
+  cancel-in-progress: true
+
+env:
+  PYTHONUTF8: "1"
+  APP: C:\Program Files\PDF-REME
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  setup:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.10"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - run: python -m pip install -r requirements.txt
+      - name: Taslak yayındaki paketler
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v1.5.0 -D dist
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $lines = @(Get-Content dist\SHA256SUMS.txt)
+          if ($lines.Count -ne 2) { throw 'SHA256SUMS.txt iki satır olmalı' }
+          foreach ($line in $lines) {
+              $hash, $name = $line -split '\s+', 2
+              if ((Get-FileHash "dist\$name").Hash -ne $hash) { throw "SHA256 uyuşmuyor: $name" }
+              Write-Host "$name $hash OK"
+          }
+      - name: Yardımcı komutlar
+        run: |
+          @'
+          $ErrorActionPreference = 'Stop'
+          function Install-Setup($file) {
+              $p = Start-Process $file '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-' -Wait -PassThru
+              if ($p.ExitCode -ne 0) { throw "Kurulum kodu $($p.ExitCode)" }
+          }
+          function Assert-Version($expected) {
+              $v = (Get-Item "$env:APP\PDF-REME.exe").VersionInfo.ProductVersion
+              $entry = Get-ChildItem HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall |
+                  Get-ItemProperty | Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -eq 'PDF-REME' }
+              Write-Host "exe $v, kayıt $(@($entry).Count) adet, $($entry.DisplayVersion)"
+              if (-not $v.StartsWith($expected) -or @($entry).Count -ne 1 -or $entry.DisplayVersion -ne $expected) { throw 'Sürüm yanlış' }
+          }
+          function Test-App($shot) {
+              $p = Start-Process "$env:APP\PDF-REME.exe" -PassThru
+              $null = $p.Handle
+              $deadline = (Get-Date).AddSeconds(90)
+              do { Start-Sleep 2; $p.Refresh() } until ($p.HasExited -or $p.MainWindowTitle -or (Get-Date) -gt $deadline)
+              if ($p.HasExited) { throw "Uygulama kapandı: $($p.ExitCode)" }
+              Start-Sleep 12; $p.Refresh()
+              Write-Host "pencere: '$($p.MainWindowTitle)', yanıt veriyor: $($p.Responding)"
+              Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+              $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+              $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+              [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+              New-Item -ItemType Directory -Force shots | Out-Null
+              $bmp.Save("$PWD\shots\$shot.png")
+              if ($p.HasExited -or -not $p.MainWindowTitle -or -not $p.Responding) { throw 'Pencere açılmadı' }
+              if ($shot -notlike '*denetim*') {
+                  [void](New-Object -ComObject WScript.Shell).AppActivate($p.Id); Start-Sleep 1
+                  [System.Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 2; $p.Refresh()
+              }
+              [void]$p.CloseMainWindow()
+              if (-not $p.WaitForExit(30000)) { throw 'Uygulama kapanmadı' }
+              Write-Host "çıkış kodu $($p.ExitCode)"
+              if ($p.ExitCode -ne 0) { throw 'Hatalı çıkış' }
+          }
+          function Reset-User {
+              Remove-Item "$HOME\Documents\PDF-REME" -Recurse -Force
+              if (Test-Path HKCU:\Software\PDF-REME) { Remove-Item HKCU:\Software\PDF-REME -Recurse -Force }
+          }
+          function Test-UpdateCheck($shot) {
+              # Paketlenmiş uygulama GitHub'a kendi ulaşır; tarih yalnızca başarılı yanıtta yazılır.
+              $key = 'HKCU:\Software\PDF-REME\PDF-REME\updates'
+              New-Item $key -Force | Out-Null
+              Set-ItemProperty $key auto_check 'true'
+              Remove-ItemProperty $key last_check -ErrorAction SilentlyContinue
+              Test-App "denetim-$shot"
+              $last = (Get-ItemProperty $key).last_check
+              Write-Host "son denetim: $last"
+              if (-not $last) { throw 'Güncelleme denetimi tamamlanmadı' }
+          }
+          function Uninstall-App {
+              $p = Start-Process "$env:APP\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+              if ($p.ExitCode -ne 0) { throw "Kaldırma kodu $($p.ExitCode)" }
+              Start-Sleep 5
+              if (Test-Path "$env:APP\PDF-REME.exe") { throw 'Program dosyası kaldı' }
+              Write-Host "kalan program dosyası: $(@(Get-ChildItem $env:APP -Recurse -File -ErrorAction SilentlyContinue).Count)"
+          }
+          function Invoke-Library($source) {
+              $env:PYTHONPATH = $source
+              python .github\setup-test\library_check.py @args
+              if ($LASTEXITCODE) { throw "library_check $args" }
+          }
+          function Save-AppFiles($target) {
+              Get-ChildItem $env:APP -Recurse -File | Where-Object Name -notlike 'unins000.*' |
+                  ForEach-Object { "$($_.FullName.Substring($env:APP.Length)) $((Get-FileHash $_.FullName).Hash)" } | Sort-Object | Set-Content $target
+              Write-Host "$target $((Get-Content $target).Count) dosya"
+          }
+          function Test-Office($folder) {
+              New-Item -ItemType Directory $folder | Out-Null
+              Set-Content "$folder\tablo.csv" "ad,adet`nkalem,3" -Encoding utf8
+              Set-Content "$folder\yazi.txt" "Türkçe metin ğüşıöç İ ₺" -Encoding utf8
+              function Convert-File($name, $format) {
+                  $p = Start-Process "$env:APP\runtime\libreoffice\program\soffice.exe" "--headless --convert-to $format --outdir `"$PWD\$folder`" `"$PWD\$folder\$name`"" -Wait -PassThru
+                  if ($p.ExitCode) { throw "LibreOffice $name kodu $($p.ExitCode)" }
+              }
+              Convert-File 'tablo.csv' 'xlsx'
+              Convert-File 'yazi.txt' 'docx'
+              Convert-File 'tablo.xlsx' 'pdf'
+              Convert-File 'yazi.docx' 'pdf'
+              foreach ($n in 'tablo.pdf', 'yazi.pdf') { if (-not (Test-Path "$folder\$n")) { throw "LibreOffice $n üretmedi" } }
+              Write-Host "$folder dönüşümleri tamam"
+          }
+          function Compare-Snapshot($a, $b) {
+              if ((Get-FileHash $a).Hash -ne (Get-FileHash $b).Hash) { Compare-Object (Get-Content $a) (Get-Content $b) | Out-Host; throw 'Veri veya ayar değişti' }
+              Write-Host "$a = $b"
+          }
+          '@ | Set-Content helpers.ps1 -Encoding utf8BOM
+      - name: Temiz kurulum
+        run: |
+          . .\helpers.ps1
+          Install-Setup (Get-Item dist\PDF-REME-v1.5.0-Setup.exe).FullName
+          Assert-Version '1.5.0'
+          Test-App 'temiz-1.5.0'
+          if ((Get-Item HKCU:\Software\PDF-REME\PDF-REME\updates -ErrorAction SilentlyContinue)) { throw 'Yanıtsız soru ayar bıraktı' }
+          Test-UpdateCheck 'kurulu-1.5.0'
+          Save-AppFiles temiz-dosyalar.txt
+          Test-Office office-temiz
+          Uninstall-App
+          Reset-User
+      - name: 1.4.1 ve sentetik veri
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          . .\helpers.ps1
+          gh release download v1.4.1 -p '*Setup.exe' -D old
+          $hash = (Get-FileHash old\PDF-REME-v1.4.1-Setup.exe).Hash
+          if ($hash -ne '88722A7F7B29FBF542E0E3028B038EE0E6AEAA3F298BA273F43D87938BB10870') { throw "1.4.1 SHA256: $hash" }
+          Install-Setup (Get-Item old\PDF-REME-v1.4.1-Setup.exe).FullName
+          Assert-Version '1.4.1'
+          Test-App 'kurulu-1.4.1'
+          $logs = @(Get-ChildItem "$env:APP\runtime" -Recurse -File -Filter *.log)
+          Write-Host "1.4.1 günlük dosyası: $($logs.Count), kullanıcı klasörü geçen: $(@($logs | Where-Object { Select-String -Path $_ -SimpleMatch ':\Users\' -Quiet }).Count)"
+          git worktree add oldsrc v1.4.1
+          Invoke-Library 'oldsrc\src' create
+          Invoke-Library 'oldsrc\src' snapshot once.json
+      - name: 1.5.0'e güncelleme
+        run: |
+          . .\helpers.ps1
+          Install-Setup (Get-Item dist\PDF-REME-v1.5.0-Setup.exe).FullName
+          Assert-Version '1.5.0'
+          $logs = @(Get-ChildItem $env:APP -Recurse -File -Filter *.log)
+          Write-Host "1.5.0 günlük dosyası: $($logs.Count)"
+          if ($logs) { throw 'Eski günlükler kaldı' }
+          Invoke-Library 'src' snapshot guncelleme.json
+          Compare-Snapshot once.json guncelleme.json
+          Test-App 'guncel-1.5.0'
+          Invoke-Library 'src' snapshot acilis.json
+          Compare-Snapshot once.json acilis.json
+          Save-AppFiles guncel-dosyalar.txt
+          Compare-Snapshot temiz-dosyalar.txt guncel-dosyalar.txt
+          Test-Office office-guncel
+          Invoke-Library 'src' tools
+      - name: Kaldırma sonrası veri
+        run: |
+          . .\helpers.ps1
+          python -c "import json;d=json.load(open('once.json',encoding='utf8'));json.dump(sorted(d['files'].items()),open('eski.json','w'))"
+          Uninstall-App
+          python -c "import json,hashlib;from pathlib import Path;r=Path.home()/'Documents'/'PDF-REME';assert (r/'database'/'pdf_reme.db').is_file();assert all(hashlib.sha256((r/n).read_bytes()).hexdigest()==h for n,h in json.load(open('eski.json')));print('kütüphane yerinde')"
+          if ($LASTEXITCODE) { throw 'Kaldırma kullanıcı verisini etkiledi' }
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: shots-setup
+          path: shots
+          retention-days: 5
+
+  portable:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.10"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - run: python -m pip install -r requirements.txt
+      - name: Taslak yayındaki paketler
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v1.5.0 -D dist
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $lines = @(Get-Content dist\SHA256SUMS.txt)
+          if ($lines.Count -ne 2) { throw 'SHA256SUMS.txt iki satır olmalı' }
+          foreach ($line in $lines) {
+              $hash, $name = $line -split '\s+', 2
+              if ((Get-FileHash "dist\$name").Hash -ne $hash) { throw "SHA256 uyuşmuyor: $name" }
+              Write-Host "$name $hash OK"
+          }
+      - name: Yardımcı komutlar
+        run: |
+          @'
+          $ErrorActionPreference = 'Stop'
+          function Install-Setup($file) {
+              $p = Start-Process $file '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-' -Wait -PassThru
+              if ($p.ExitCode -ne 0) { throw "Kurulum kodu $($p.ExitCode)" }
+          }
+          function Assert-Version($expected) {
+              $v = (Get-Item "$env:APP\PDF-REME.exe").VersionInfo.ProductVersion
+              $entry = Get-ChildItem HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall |
+                  Get-ItemProperty | Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -eq 'PDF-REME' }
+              Write-Host "exe $v, kayıt $(@($entry).Count) adet, $($entry.DisplayVersion)"
+              if (-not $v.StartsWith($expected) -or @($entry).Count -ne 1 -or $entry.DisplayVersion -ne $expected) { throw 'Sürüm yanlış' }
+          }
+          function Test-App($shot) {
+              $p = Start-Process "$env:APP\PDF-REME.exe" -PassThru
+              $null = $p.Handle
+              $deadline = (Get-Date).AddSeconds(90)
+              do { Start-Sleep 2; $p.Refresh() } until ($p.HasExited -or $p.MainWindowTitle -or (Get-Date) -gt $deadline)
+              if ($p.HasExited) { throw "Uygulama kapandı: $($p.ExitCode)" }
+              Start-Sleep 12; $p.Refresh()
+              Write-Host "pencere: '$($p.MainWindowTitle)', yanıt veriyor: $($p.Responding)"
+              Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+              $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+              $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+              [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+              New-Item -ItemType Directory -Force shots | Out-Null
+              $bmp.Save("$PWD\shots\$shot.png")
+              if ($p.HasExited -or -not $p.MainWindowTitle -or -not $p.Responding) { throw 'Pencere açılmadı' }
+              if ($shot -notlike '*denetim*') {
+                  [void](New-Object -ComObject WScript.Shell).AppActivate($p.Id); Start-Sleep 1
+                  [System.Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 2; $p.Refresh()
+              }
+              [void]$p.CloseMainWindow()
+              if (-not $p.WaitForExit(30000)) { throw 'Uygulama kapanmadı' }
+              Write-Host "çıkış kodu $($p.ExitCode)"
+              if ($p.ExitCode -ne 0) { throw 'Hatalı çıkış' }
+          }
+          function Reset-User {
+              Remove-Item "$HOME\Documents\PDF-REME" -Recurse -Force
+              if (Test-Path HKCU:\Software\PDF-REME) { Remove-Item HKCU:\Software\PDF-REME -Recurse -Force }
+          }
+          function Test-UpdateCheck($shot) {
+              # Paketlenmiş uygulama GitHub'a kendi ulaşır; tarih yalnızca başarılı yanıtta yazılır.
+              $key = 'HKCU:\Software\PDF-REME\PDF-REME\updates'
+              New-Item $key -Force | Out-Null
+              Set-ItemProperty $key auto_check 'true'
+              Remove-ItemProperty $key last_check -ErrorAction SilentlyContinue
+              Test-App "denetim-$shot"
+              $last = (Get-ItemProperty $key).last_check
+              Write-Host "son denetim: $last"
+              if (-not $last) { throw 'Güncelleme denetimi tamamlanmadı' }
+          }
+          function Uninstall-App {
+              $p = Start-Process "$env:APP\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+              if ($p.ExitCode -ne 0) { throw "Kaldırma kodu $($p.ExitCode)" }
+              Start-Sleep 5
+              if (Test-Path "$env:APP\PDF-REME.exe") { throw 'Program dosyası kaldı' }
+              Write-Host "kalan program dosyası: $(@(Get-ChildItem $env:APP -Recurse -File -ErrorAction SilentlyContinue).Count)"
+          }
+          function Invoke-Library($source) {
+              $env:PYTHONPATH = $source
+              python .github\setup-test\library_check.py @args
+              if ($LASTEXITCODE) { throw "library_check $args" }
+          }
+          function Save-AppFiles($target) {
+              Get-ChildItem $env:APP -Recurse -File | Where-Object Name -notlike 'unins000.*' |
+                  ForEach-Object { "$($_.FullName.Substring($env:APP.Length)) $((Get-FileHash $_.FullName).Hash)" } | Sort-Object | Set-Content $target
+              Write-Host "$target $((Get-Content $target).Count) dosya"
+          }
+          function Test-Office($folder) {
+              New-Item -ItemType Directory $folder | Out-Null
+              Set-Content "$folder\tablo.csv" "ad,adet`nkalem,3" -Encoding utf8
+              Set-Content "$folder\yazi.txt" "Türkçe metin ğüşıöç İ ₺" -Encoding utf8
+              function Convert-File($name, $format) {
+                  $p = Start-Process "$env:APP\runtime\libreoffice\program\soffice.exe" "--headless --convert-to $format --outdir `"$PWD\$folder`" `"$PWD\$folder\$name`"" -Wait -PassThru
+                  if ($p.ExitCode) { throw "LibreOffice $name kodu $($p.ExitCode)" }
+              }
+              Convert-File 'tablo.csv' 'xlsx'
+              Convert-File 'yazi.txt' 'docx'
+              Convert-File 'tablo.xlsx' 'pdf'
+              Convert-File 'yazi.docx' 'pdf'
+              foreach ($n in 'tablo.pdf', 'yazi.pdf') { if (-not (Test-Path "$folder\$n")) { throw "LibreOffice $n üretmedi" } }
+              Write-Host "$folder dönüşümleri tamam"
+          }
+          function Compare-Snapshot($a, $b) {
+              if ((Get-FileHash $a).Hash -ne (Get-FileHash $b).Hash) { Compare-Object (Get-Content $a) (Get-Content $b) | Out-Host; throw 'Veri veya ayar değişti' }
+              Write-Host "$a = $b"
+          }
+          '@ | Set-Content helpers.ps1 -Encoding utf8BOM
+      - name: Portable
+        run: |
+          . .\helpers.ps1
+          $folder = "$PWD\Taşınabilir Çalışma ğüş"
+          Expand-Archive dist\PDF-REME-v1.5.0-Portable.zip $folder
+          $env:APP = "$folder\PDF-REME-v1.5.0-Portable"
+          Test-App 'portable-1.5.0'
+          Test-UpdateCheck 'portable-1.5.0'
+          Test-Office office-portable
+          Reset-User
+      - name: Gerçek güncelleme akışı
+        run: |
+          $env:PYTHONPATH = 'src'
+          python .github\setup-test\live_update.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Start-Sleep 8
+          $setup = @(Get-Process | Where-Object ProcessName -like 'PDF-REME-v1.4.1-Setup*')
+          $setup | Format-Table ProcessName, MainWindowTitle, Path
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("$PWD\shots\canli-kurulum.png")
+          if (-not $setup) { throw 'Kurulum başlamadı' }
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: shots-portable
+          path: shots
+          retention-days: 5
+
+  uac:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.10"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - run: python -m pip install -r requirements.txt
+      - name: Taslak yayındaki paketler
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v1.5.0 -D dist
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $lines = @(Get-Content dist\SHA256SUMS.txt)
+          if ($lines.Count -ne 2) { throw 'SHA256SUMS.txt iki satır olmalı' }
+          foreach ($line in $lines) {
+              $hash, $name = $line -split '\s+', 2
+              if ((Get-FileHash "dist\$name").Hash -ne $hash) { throw "SHA256 uyuşmuyor: $name" }
+              Write-Host "$name $hash OK"
+          }
+      - name: Yardımcı komutlar
+        run: |
+          @'
+          $ErrorActionPreference = 'Stop'
+          function Install-Setup($file) {
+              $p = Start-Process $file '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-' -Wait -PassThru
+              if ($p.ExitCode -ne 0) { throw "Kurulum kodu $($p.ExitCode)" }
+          }
+          function Assert-Version($expected) {
+              $v = (Get-Item "$env:APP\PDF-REME.exe").VersionInfo.ProductVersion
+              $entry = Get-ChildItem HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall |
+                  Get-ItemProperty | Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -eq 'PDF-REME' }
+              Write-Host "exe $v, kayıt $(@($entry).Count) adet, $($entry.DisplayVersion)"
+              if (-not $v.StartsWith($expected) -or @($entry).Count -ne 1 -or $entry.DisplayVersion -ne $expected) { throw 'Sürüm yanlış' }
+          }
+          function Test-App($shot) {
+              $p = Start-Process "$env:APP\PDF-REME.exe" -PassThru
+              $null = $p.Handle
+              $deadline = (Get-Date).AddSeconds(90)
+              do { Start-Sleep 2; $p.Refresh() } until ($p.HasExited -or $p.MainWindowTitle -or (Get-Date) -gt $deadline)
+              if ($p.HasExited) { throw "Uygulama kapandı: $($p.ExitCode)" }
+              Start-Sleep 12; $p.Refresh()
+              Write-Host "pencere: '$($p.MainWindowTitle)', yanıt veriyor: $($p.Responding)"
+              Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+              $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+              $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+              [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+              New-Item -ItemType Directory -Force shots | Out-Null
+              $bmp.Save("$PWD\shots\$shot.png")
+              if ($p.HasExited -or -not $p.MainWindowTitle -or -not $p.Responding) { throw 'Pencere açılmadı' }
+              if ($shot -notlike '*denetim*') {
+                  [void](New-Object -ComObject WScript.Shell).AppActivate($p.Id); Start-Sleep 1
+                  [System.Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 2; $p.Refresh()
+              }
+              [void]$p.CloseMainWindow()
+              if (-not $p.WaitForExit(30000)) { throw 'Uygulama kapanmadı' }
+              Write-Host "çıkış kodu $($p.ExitCode)"
+              if ($p.ExitCode -ne 0) { throw 'Hatalı çıkış' }
+          }
+          function Reset-User {
+              Remove-Item "$HOME\Documents\PDF-REME" -Recurse -Force
+              if (Test-Path HKCU:\Software\PDF-REME) { Remove-Item HKCU:\Software\PDF-REME -Recurse -Force }
+          }
+          function Test-UpdateCheck($shot) {
+              # Paketlenmiş uygulama GitHub'a kendi ulaşır; tarih yalnızca başarılı yanıtta yazılır.
+              $key = 'HKCU:\Software\PDF-REME\PDF-REME\updates'
+              New-Item $key -Force | Out-Null
+              Set-ItemProperty $key auto_check 'true'
+              Remove-ItemProperty $key last_check -ErrorAction SilentlyContinue
+              Test-App "denetim-$shot"
+              $last = (Get-ItemProperty $key).last_check
+              Write-Host "son denetim: $last"
+              if (-not $last) { throw 'Güncelleme denetimi tamamlanmadı' }
+          }
+          function Uninstall-App {
+              $p = Start-Process "$env:APP\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+              if ($p.ExitCode -ne 0) { throw "Kaldırma kodu $($p.ExitCode)" }
+              Start-Sleep 5
+              if (Test-Path "$env:APP\PDF-REME.exe") { throw 'Program dosyası kaldı' }
+              Write-Host "kalan program dosyası: $(@(Get-ChildItem $env:APP -Recurse -File -ErrorAction SilentlyContinue).Count)"
+          }
+          function Invoke-Library($source) {
+              $env:PYTHONPATH = $source
+              python .github\setup-test\library_check.py @args
+              if ($LASTEXITCODE) { throw "library_check $args" }
+          }
+          function Save-AppFiles($target) {
+              Get-ChildItem $env:APP -Recurse -File | Where-Object Name -notlike 'unins000.*' |
+                  ForEach-Object { "$($_.FullName.Substring($env:APP.Length)) $((Get-FileHash $_.FullName).Hash)" } | Sort-Object | Set-Content $target
+              Write-Host "$target $((Get-Content $target).Count) dosya"
+          }
+          function Test-Office($folder) {
+              New-Item -ItemType Directory $folder | Out-Null
+              Set-Content "$folder\tablo.csv" "ad,adet`nkalem,3" -Encoding utf8
+              Set-Content "$folder\yazi.txt" "Türkçe metin ğüşıöç İ ₺" -Encoding utf8
+              function Convert-File($name, $format) {
+                  $p = Start-Process "$env:APP\runtime\libreoffice\program\soffice.exe" "--headless --convert-to $format --outdir `"$PWD\$folder`" `"$PWD\$folder\$name`"" -Wait -PassThru
+                  if ($p.ExitCode) { throw "LibreOffice $name kodu $($p.ExitCode)" }
+              }
+              Convert-File 'tablo.csv' 'xlsx'
+              Convert-File 'yazi.txt' 'docx'
+              Convert-File 'tablo.xlsx' 'pdf'
+              Convert-File 'yazi.docx' 'pdf'
+              foreach ($n in 'tablo.pdf', 'yazi.pdf') { if (-not (Test-Path "$folder\$n")) { throw "LibreOffice $n üretmedi" } }
+              Write-Host "$folder dönüşümleri tamam"
+          }
+          function Compare-Snapshot($a, $b) {
+              if ((Get-FileHash $a).Hash -ne (Get-FileHash $b).Hash) { Compare-Object (Get-Content $a) (Get-Content $b) | Out-Host; throw 'Veri veya ayar değişti' }
+              Write-Host "$a = $b"
+          }
+          '@ | Set-Content helpers.ps1 -Encoding utf8BOM
+      - name: Yönetici izni
+        run: |
+          . .\helpers.ps1
+          $policy = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
+          Get-ItemProperty $policy | Format-List EnableLUA, ConsentPromptBehaviorAdmin, ConsentPromptBehaviorUser
+          Set-ItemProperty $policy ConsentPromptBehaviorUser 0
+          Set-ItemProperty $policy ConsentPromptBehaviorAdmin 0
+          Set-ItemProperty $policy PromptOnSecureDesktop 0
+          $root = 'C:\uac'
+          New-Item -ItemType Directory $root, shots | Out-Null
+          Copy-Item dist\PDF-REME-v1.5.0-Setup.exe, .github\setup-test\update_window.py $root
+          Copy-Item src $root -Recurse
+          icacls $root /grant '*S-1-5-32-545:(OI)(CI)M' /T /Q
+          $python = (Get-Command python).Source
+          $secret = "Aa1!$([guid]::NewGuid())"
+          $secure = ConvertTo-SecureString $secret -AsPlainText -Force
+          foreach ($user in 'standart', 'yonetici') { New-LocalUser $user -Password $secure | Out-Null; Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $user }
+          Add-LocalGroupMember -SID 'S-1-5-32-544' -Member yonetici
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $shell = New-Object -ComObject WScript.Shell
+          function Save-Shot($name) {
+              $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+              $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+              [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+              $bmp.Save("$PWD\shots\$name.png")
+          }
+          function Get-SetupWindow { Get-Process | Where-Object { $_.ProcessName -like 'PDF-REME-v1.5.0-Setup*' -and $_.MainWindowTitle } | Select-Object -First 1 }
+          function Send-Setup($keys) {
+              $w = Get-SetupWindow
+              if (-not $w) { return $false }
+              Write-Host "  '$($w.MainWindowTitle)' <- $keys"
+              [void]$shell.AppActivate($w.Id); Start-Sleep -Milliseconds 400
+              [System.Windows.Forms.SendKeys]::SendWait($keys); Start-Sleep 2
+              return $true
+          }
+          function Invoke-Update($user, $name, [scriptblock]$act) {
+              Write-Host "== $name ($user)"
+              @("@echo off", "set PYTHONPATH=$root\src", "set PYTHONUTF8=1", "set USERPROFILE=C:\Users\$user", "set HOME=C:\Users\$user", "set HOMEPATH=\Users\$user", "set APPDATA=C:\Users\$user\AppData\Roaming", "set LOCALAPPDATA=C:\Users\$user\AppData\Local", "set TEMP=C:\Users\$user\AppData\Local\Temp", "set TMP=C:\Users\$user\AppData\Local\Temp", "set PYTHONDONTWRITEBYTECODE=1", "`"$python`" $root\update_window.py $root\PDF-REME-v1.5.0-Setup.exe $root $name > $root\$name.out 2>&1") | Set-Content "$root\$name.cmd" -Encoding ascii
+              $p = Start-Process cmd.exe "/c $root\$name.cmd" -Credential ([pscredential]::new($user, $secure)) -LoadUserProfile -WorkingDirectory $root -PassThru -WindowStyle Hidden
+              $null = $p.Handle
+              $deadline = (Get-Date).AddSeconds(60)
+              while (-not ((Test-Path "$root\$name.log") -and (Select-String -Path "$root\$name.log" -Pattern 'bekliyor' -Quiet)) -and (Get-Date) -lt $deadline -and -not $p.HasExited) { Start-Sleep 1 }
+              Start-Sleep 5
+              Save-Shot "uac-$name-1"
+              & $act $p
+              if (-not $p.WaitForExit(120000)) { Save-Shot "uac-$name-takildi" }
+              Get-Content "$root\$name.log", "$root\$name.out" -ErrorAction SilentlyContinue | Out-Host
+          }
+          function Assert-Log($name, $text) { if (-not (Select-String -Path "$root\$name.log" -SimpleMatch $text -Quiet)) { throw "$name`: '$text' yok" } }
+
+          Invoke-Update 'standart' 'red' {
+              param($p)
+              for ($i = 0; $i -lt 5 -and -not $p.HasExited; $i++) { [void](Send-Setup '{ENTER}'); Start-Sleep 1; Save-Shot 'uac-red-2' }
+          }
+          Assert-Log 'red' 'AÇIK KALDI'
+          if (Test-Path "$env:APP\PDF-REME.exe") { throw 'Reddedilen kurulum dosya kopyaladı' }
+
+          Invoke-Update 'yonetici' 'vazgec' {
+              param($p)
+              if ((Get-SetupWindow).MainWindowTitle -like '*Language*') { [void](Send-Setup '{ENTER}'); Start-Sleep 3 }
+              Save-Shot 'uac-vazgec-2'
+              [void](Send-Setup '{ESC}'); Save-Shot 'uac-vazgec-3'
+              [System.Windows.Forms.SendKeys]::SendWait('%y'); Start-Sleep 2
+              Save-Shot 'uac-vazgec-4'
+          }
+          Assert-Log 'vazgec' 'AÇIK KALDI'
+          if (Test-Path "$env:APP\PDF-REME.exe") { throw 'Vazgeçilen kurulum dosya kopyaladı' }
+
+          Invoke-Update 'yonetici' 'onay' {
+              param($p)
+              for ($i = 0; $i -lt 12 -and -not $p.HasExited; $i++) { [void](Send-Setup '{ENTER}'); Save-Shot "uac-onay-$($i + 2)" }
+          }
+          Assert-Log 'onay' 'uygulama KAPANDI'
+          $deadline = (Get-Date).AddSeconds(240)
+          do { Start-Sleep 5 } until ((Test-Path 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{6F0B7C52-3D1A-4E0F-9B6A-8C2E5A41D7F3}_is1') -or (Get-Date) -gt $deadline)
+          Start-Sleep 5; Save-Shot 'uac-onay-son'
+          Assert-Version '1.5.0'
+          [void](Send-Setup '{ENTER}')
+          Start-Sleep 20; Save-Shot 'uac-onay-acilis'
+          $app = Get-Process PDF-REME -IncludeUserName -ErrorAction SilentlyContinue
+          $app | Format-Table ProcessName, UserName, MainWindowTitle
+          if (-not $app) { throw 'Kurulum sonunda uygulama açılmadı' }
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: shots-uac
+          path: shots
+          retention-days: 5
