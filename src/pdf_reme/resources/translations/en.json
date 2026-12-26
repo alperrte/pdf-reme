@@ -551,7 +551,7 @@
     "settings.startup_animation": "Show the startup animation",
     "settings.section.defaults": "Defaults",
     "settings.default_compress": "Default compression level",
-    "settings.default_split_keep_rest": "Split PDF: also make the unselected pages a separate PDF",
+    "settings.default_split_keep_rest": "Split PDF: also save the unselected pages as a PDF",
     "settings.section.storage": "Storage & maintenance",
     "settings.data_folder": "Data folder",
     "settings.open_folder": "Open folder",

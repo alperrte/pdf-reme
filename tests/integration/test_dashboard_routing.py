@@ -268,8 +268,9 @@ for key in PAGE_CLASSES:
     window._page(key)
     assert not shown, (key, shown)
 """,
-    "largest_text_is_not_cut_in_the_smallest_window": r"""
-from PySide6.QtWidgets import QLabel, QPushButton
+    "largest_text_is_not_cut": r"""
+from PySide6.QtCore import QSize, Qt
+from PySide6.QtWidgets import QLabel, QPushButton, QScrollArea
 from pdf_reme.__main__ import load_fonts
 from pdf_reme.presentation.i18n import get_language_manager
 from pdf_reme.presentation.windows.main_window import PAGE_CLASSES
@@ -278,24 +279,39 @@ load_fonts()
 app_settings.set_text_size("xlarge")
 load_stylesheet(app)
 window = make_window()
-window.resize(window.minimumSize())
 
-for language in ("tr", "en"):
-    get_language_manager().set_language(language)
+# Geniş pencerede ayarlar önizlemenin yanındaki dar sütunda durur.
+for size in (window.minimumSize(), QSize(1440, 900)):
+    window.resize(size)
 
-    for key in PAGE_CLASSES:
-        window.show_page(key)
-        pump(50)
-        page = window._pages[key]
-        cut = [
-            widget.text()
-            for kind in (QLabel, QPushButton)
-            for widget in page.findChildren(kind)
-            if widget.isVisible()
-            and widget.text()
-            and widget.minimumSizeHint().width() > widget.width()
-        ]
-        assert not cut, (language, key, cut)
+    for language in ("tr", "en"):
+        get_language_manager().set_language(language)
+
+        for key in PAGE_CLASSES:
+            window.show_page(key)
+            pump(50)
+            page = window._pages[key]
+            cut = [
+                widget.text()
+                for kind in (QLabel, QPushButton)
+                for widget in page.findChildren(kind)
+                if widget.isVisible()
+                and widget.text()
+                and widget.minimumSizeHint().width() > widget.width()
+            ]
+            assert not cut, (size, language, key, cut)
+
+            # Yatay kaydırma kapalıysa taşan içeriğe ulaşılamaz.
+            hidden = [
+                area.widget().width() - area.viewport().width()
+                for area in page.findChildren(QScrollArea)
+                if area.isVisible()
+                and area.widget() is not None
+                and area.horizontalScrollBarPolicy()
+                == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+                and area.widget().width() > area.viewport().width()
+            ]
+            assert not hidden, (size, language, key, hidden)
 """,
 }
 

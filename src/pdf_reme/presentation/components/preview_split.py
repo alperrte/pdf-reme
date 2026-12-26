@@ -1,6 +1,6 @@
 """Önizleme ve ayarlar: geniş ekranda yan yana, dar ekranda alt alta."""
 
-from PySide6.QtCore import QEvent, QSize, Qt
+from PySide6.QtCore import QEvent, QSize, Qt, Signal
 from PySide6.QtWidgets import QBoxLayout, QScrollArea, QVBoxLayout, QWidget
 
 from pdf_reme.presentation.stylesheet import scaled_text
@@ -14,6 +14,8 @@ _UNBOUNDED_WIDTH = 16_777_215
 
 class _SettingsScroll(QScrollArea):
     """Yan sütunda kendi içinde kayar; alta inince içeriği kadar yer ister."""
+
+    content_changed = Signal()
 
     def __init__(self, content: QWidget, width: int) -> None:
         super().__init__()
@@ -31,7 +33,13 @@ class _SettingsScroll(QScrollArea):
         self.setWidget(content)
 
     def column_width(self) -> int:
-        return scaled_text(self._column_width)
+        """Yatay kaydırma kapalı olduğundan sütun içerikten dar olamaz."""
+        content = (
+            self.widget().minimumSizeHint().width()
+            + self.verticalScrollBar().sizeHint().width()
+        )
+
+        return max(scaled_text(self._column_width), content)
 
     def set_stacked(self, stacked: bool) -> None:
         self._stacked = stacked
@@ -56,11 +64,10 @@ class _SettingsScroll(QScrollArea):
 
     def eventFilter(self, watched, event) -> bool:
         if (
-            self._stacked
-            and watched is self.widget()
+            watched is self.widget()
             and event.type() == QEvent.Type.LayoutRequest
         ):
-            self.updateGeometry()
+            self.content_changed.emit()
 
         return super().eventFilter(watched, event)
 
@@ -106,6 +113,7 @@ class PreviewSplit(QScrollArea):
         self.setFrameShape(QScrollArea.Shape.NoFrame)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setWidget(body)
+        self._settings_scroll.content_changed.connect(self._arrange)
         self._arrange()
 
     def resizeEvent(self, event) -> None:
