@@ -1,0 +1,163 @@
+{
+  "lang": "en",
+  "locale": "en_US",
+  "path": "en/",
+  "other": { "lang": "tr", "path": "", "label": "Türkçe", "short": "TR" },
+  "short": "EN",
+  "meta": {
+    "title": "PDF-REME: a free PDF app for Windows",
+    "description": "Merge, split, compress, clean up scans, add Bates numbers and convert Office files. Everything runs on your own computer. Free and open source."
+  },
+  "nav": {
+    "label": "Main menu",
+    "menu": "Show links",
+    "home": "PDF-REME home",
+    "features": "Features",
+    "roadmap": "Roadmap",
+    "download": "Download",
+    "language": "Türkçeye geç",
+    "skip": "Skip to content"
+  },
+  "hero": {
+    "title": ["Your PDFs stay", "on your computer."],
+    "text": "Merge, compress, edit and clean up scans. Free and open source, for Windows.",
+    "download": "Download for Windows",
+    "features": "See what it does",
+    "carousel": "Screens from the app",
+    "slide": "screen",
+    "previous": "Previous screen",
+    "next": "Next screen",
+    "pause": "Stop automatic movement",
+    "play": "Start automatic movement"
+  },
+  "screens": {
+    "dashboard": { "name": "Home", "text": "Every tool and your recent documents on one screen." },
+    "compress": { "name": "Compress PDF", "text": "See how small the file will get before you start." },
+    "enhance": { "name": "Enhance scans", "text": "Fix an old scan and compare it with the original." },
+    "bates": { "name": "Bates numbering", "text": "Number pages continuously across several documents." },
+    "edit": { "name": "Edit pages", "text": "Drag to reorder, rotate, delete and insert pages." },
+    "library": { "name": "Document library", "text": "Search, filter and star your documents." },
+    "convert": { "name": "Convert", "text": "Turn Word, PowerPoint, Excel and images into PDF." },
+    "merge": { "name": "Merge PDF", "text": "" },
+    "split": { "name": "Split PDF", "text": "" },
+    "security": { "name": "PDF encryption", "text": "" }
+  },
+  "compress": {
+    "title": "Shrink the PDF that won’t fit in an email",
+    "text": "Pick Light, Balanced or Strong, or type the size you need. The app inspects the document and shows the expected result before you start.",
+    "points": [
+      "Keep the colours, or switch to grey or black and white.",
+      "A document that can’t get smaller is left as it is.",
+      "Your source file never changes; the result is a separate file."
+    ]
+  },
+  "scan": {
+    "title": "Old scans become readable again",
+    "text": "The app straightens the page, whitens the yellowed background and sharpens the text. The page shown here is the app’s own output: drag the line to see the difference.",
+    "before": "Before",
+    "after": "After",
+    "slider": "Before and after comparison line",
+    "beforeAlt": "A yellowed, skewed and shaded scan of a typed page",
+    "afterAlt": "The same page, straightened on a white background",
+    "note": "This improves the image of the page. It does not turn it into text (OCR)."
+  },
+  "pages": {
+    "title": "Put the pages in your order",
+    "text": "Adding an annex to a contract, pulling three pages out of a report or turning a page the right way up takes a few clicks.",
+    "tabs": [
+      { "screen": "edit", "name": "Edit", "text": "Drag pages to reorder them; rotate, delete or duplicate. Insert a blank page or pages from another PDF. Every step can be undone." },
+      { "screen": "merge", "name": "Merge", "text": "Put the files in the order you want and save them as one PDF. You can also convert Office files and images straight into a single PDF." },
+      { "screen": "split", "name": "Split", "text": "Pick pages from the thumbnails and the rest becomes a second PDF. Or cut the document into equal parts." }
+    ]
+  },
+  "bates": {
+    "title": "Give every page in the file a number",
+    "text": "Bates numbers, used in legal and archive work, count pages without a break across documents. Choose a prefix, a suffix, the number of digits and one of nine positions. If a number would cover text, the app warns you.",
+    "ranges": [
+      { "file": "Service Agreement.pdf", "from": "DOS-000001", "to": "DOS-000003" },
+      { "file": "Site Photos.pdf", "from": "DOS-000004", "to": "DOS-000006" }
+    ]
+  },
+  "convert": {
+    "title": "Turn Office files into PDF without Office",
+    "text": "The converter comes with the app, so there is nothing else to install. Drop your files in and the app works out the type.",
+    "from": "From",
+    "to": "To",
+    "rows": [
+      ["DOC, DOCX", "PDF"],
+      ["PPT, PPTX", "PDF"],
+      ["XLS, XLSX", "PDF"],
+      ["JPG, JPEG, PNG", "PDF"],
+      ["PDF", "JPG"]
+    ]
+  },
+  "security": {
+    "title": "Lock it with a password",
+    "text": "Encrypt a PDF with AES-256, or unlock one whose password you know. Encrypted and digitally signed documents are not compressed, so a signature is never broken silently."
+  },
+  "library": {
+    "title": "Your documents together, two clicks away",
+    "text": "Documents you open and create stay in the library. Search, filter by type and star the ones you use often. Anything deleted by mistake waits in the trash for 30 days.",
+    "theme": "Light and dark themes, in English and Turkish."
+  },
+  "privacy": {
+    "title": "Your document is not sent anywhere to be processed",
+    "text": "Merging, compressing, converting and every other tool runs on your own computer. Also when you are offline.",
+    "items": [
+      { "name": "Stays on your computer", "text": "Your PDFs, Office files, images, library and passwords. You are never asked to create an account." },
+      { "name": "Uses the internet", "text": "Only the update check. The app asks GitHub whether there is a new version and sends nothing about your documents. You can turn it off in Settings." },
+      { "name": "See for yourself", "text": "All of the source code is on GitHub under the Apache 2.0 licence." }
+    ],
+    "source": "Browse the source code"
+  },
+  "performance": {
+    "title": "Version 1.4 opens faster and takes less space",
+    "text": "We compared it with the previous version on the same computer, with the same documents.",
+    "old": "1.3.0",
+    "new": "1.4.0",
+    "rows": [
+      { "name": "Start-up time", "old": 7.79, "new": 1.73, "unit": "s" },
+      { "name": "Memory when idle", "old": 154, "new": 86, "unit": "MB" },
+      { "name": "Compressing 36 documents", "old": 48.9, "new": 38.7, "unit": "s" },
+      { "name": "Installer size", "old": 287, "new": 159, "unit": "MB" }
+    ],
+    "note": "Measured on Windows 11 with 16 logical cores. Start-up time is the median of the second and later starts. The Balanced level made these 36 documents 59.5% smaller. Your result depends on your computer and your documents. Not everything improved: Bates numbering and scan enhancement became 7–8% slower.",
+    "link": "All measurements"
+  },
+  "roadmap": {
+    "title": "Roadmap",
+    "text": "V1 is complete. The next versions are planned; they are not in the app today and have no dates yet.",
+    "done": "Complete",
+    "planned": "Planned",
+    "versions": [
+      { "name": "V1", "title": "PDF toolbox", "done": true, "items": [["1.0.0", "PDF tools, Office conversion and the library"], ["1.1.0", "Advanced compression with a target size"], ["1.2.0", "Scan enhancement"], ["1.3.0", "Bates numbering"], ["1.4.0", "Color mode, faster start, smaller packages"]] },
+      { "name": "V2", "title": "A real PDF editor", "items": ["Select, change, add and delete text in the document", "Edit fonts, sizes and images", "Convert PDF to Word, PowerPoint and Excel"] },
+      { "name": "V3", "title": "Translation and digital signatures", "items": ["Turkish–English translation that keeps the layout", "Signing with a certificate and checking signatures"] },
+      { "name": "V4", "title": "Local AI", "items": ["Offline summaries, questions and document comparison", "Finding key points and action items"] }
+    ]
+  },
+  "download": {
+    "title": "Download PDF-REME",
+    "version": "Version",
+    "requirements": "Windows 10 or 11, 64-bit. Free.",
+    "setup": { "name": "Installer", "text": "The right choice for most people. Adds a Start menu entry, and new versions install over it.", "button": "Download the installer" },
+    "portable": { "name": "Portable", "text": "No installation. Extract the ZIP to a folder and open the app from there.", "button": "Download the portable version" },
+    "warningTitle": "If Windows shows a warning",
+    "warning": "The app is not signed with a publisher certificate yet, so Windows may say “Unknown publisher” the first time. You can compare the SHA-256 checksum to make sure your file is the one we published.",
+    "notes": "Release notes",
+    "checksums": "SHA-256 checksums",
+    "all": "All versions"
+  },
+  "footer": {
+    "text": "Open source under the Apache 2.0 licence.",
+    "issues": "Report a problem",
+    "license": "Licence",
+    "source": "Source code",
+    "windows": "Windows is a trademark of Microsoft."
+  },
+  "notFound": {
+    "title": "This page doesn’t exist",
+    "text": "The address may have changed or been mistyped.",
+    "home": "Go to the home page"
+  }
+}

@@ -1,0 +1,163 @@
+{
+  "lang": "tr",
+  "locale": "tr_TR",
+  "path": "",
+  "other": { "lang": "en", "path": "en/", "label": "English", "short": "EN" },
+  "short": "TR",
+  "meta": {
+    "title": "PDF-REME: Windows için ücretsiz PDF programı",
+    "description": "PDF birleştirme, bölme, sıkıştırma, tarama iyileştirme, Bates numaralandırma ve Office dönüşümü. Bütün işlemler kendi bilgisayarınızda yapılır. Ücretsiz ve açık kaynak."
+  },
+  "nav": {
+    "label": "Ana menü",
+    "menu": "Bağlantıları göster",
+    "home": "PDF-REME ana sayfa",
+    "features": "Özellikler",
+    "roadmap": "Yol haritası",
+    "download": "İndir",
+    "language": "Switch to English",
+    "skip": "İçeriğe geç"
+  },
+  "hero": {
+    "title": ["PDF’leriniz", "bilgisayarınızda kalır."],
+    "text": "Birleştirin, sıkıştırın, düzenleyin, taramaları temizleyin. Windows için ücretsiz ve açık kaynak.",
+    "download": "Windows için indir",
+    "features": "Neler yapabildiğini görün",
+    "carousel": "Programdan ekranlar",
+    "slide": "ekran",
+    "previous": "Önceki ekran",
+    "next": "Sonraki ekran",
+    "pause": "Otomatik geçişi durdur",
+    "play": "Otomatik geçişi başlat"
+  },
+  "screens": {
+    "dashboard": { "name": "Ana sayfa", "text": "Bütün araçlar ve son açtığınız belgeler tek ekranda." },
+    "compress": { "name": "PDF sıkıştırma", "text": "Sonucun ne kadar küçüleceğini işlemden önce görün." },
+    "enhance": { "name": "Tarama iyileştirme", "text": "Eski taramayı düzeltin, öncesiyle yan yana karşılaştırın." },
+    "bates": { "name": "Bates numaralandırma", "text": "Birden çok belgeye kesintisiz sıra numarası verin." },
+    "edit": { "name": "Sayfa düzenleme", "text": "Sayfaları sürükleyip sıralayın, döndürün, silin, ekleyin." },
+    "library": { "name": "Belge kütüphanesi", "text": "Belgelerinizi arayın, süzün, favorilere ekleyin." },
+    "convert": { "name": "Dönüştürme", "text": "Word, PowerPoint, Excel ve görselleri PDF yapın." },
+    "merge": { "name": "PDF birleştirme", "text": "" },
+    "split": { "name": "PDF bölme", "text": "" },
+    "security": { "name": "PDF şifreleme", "text": "" }
+  },
+  "compress": {
+    "title": "E-postaya sığmayan PDF’i küçültün",
+    "text": "Hafif, Dengeli ve Güçlü seviyelerinden birini seçin ya da hedef boyutu kendiniz yazın. Program belgeyi inceler ve tahmini sonucu siz başlatmadan önce gösterir.",
+    "points": [
+      "Renkleri koruyun, griye ya da siyah beyaza çevirin.",
+      "Küçülmeyecek belge büyütülmez, olduğu gibi kalır.",
+      "Kaynak dosyanız hiçbir zaman değişmez; sonuç ayrı bir dosyadır."
+    ]
+  },
+  "scan": {
+    "title": "Eski taramalar yeniden okunur",
+    "text": "Program eğikliği düzeltir, sararmış zemini beyazlatır ve yazıyı belirginleştirir. Buradaki sayfa programın kendi çıktısıdır: çizgiyi kaydırıp farkına bakın.",
+    "before": "Öncesi",
+    "after": "Sonrası",
+    "slider": "Önce ve sonra karşılaştırma çizgisi",
+    "beforeAlt": "Sararmış, eğik ve gölgeli bir daktilo taraması",
+    "afterAlt": "Aynı sayfanın düzeltilmiş, beyaz zeminli hâli",
+    "note": "Yazıları tanıyıp metne çevirmez (OCR); sayfanın görüntüsünü iyileştirir."
+  },
+  "pages": {
+    "title": "Sayfaların düzeni sizde",
+    "text": "Bir sözleşmeye ek koymak, bir rapordan üç sayfa ayırmak ya da ters duran bir sayfayı çevirmek birkaç tıklama sürer.",
+    "tabs": [
+      { "screen": "edit", "name": "Düzenle", "text": "Sayfaları sürükleyerek sıralayın; döndürün, silin, çoğaltın. Boş sayfa ya da başka bir PDF’in sayfasını araya ekleyin. Her adım geri alınır." },
+      { "screen": "merge", "name": "Birleştir", "text": "Dosyaları istediğiniz sıraya koyun, tek PDF olarak kaydedin. Aynı belgeleri Word ve görsellerle birlikte dönüştürüp de birleştirebilirsiniz." },
+      { "screen": "split", "name": "Böl", "text": "İstediğiniz sayfaları küçük resimlerden seçin, kalanı ikinci bir PDF olsun. Ya da belgeyi eşit parçalara ayırın." }
+    ]
+  },
+  "bates": {
+    "title": "Dosyadaki her sayfanın bir numarası olsun",
+    "text": "Hukuk ve arşiv işlerinde kullanılan Bates numarası, sayfaları belgeler arasında kesintisiz sayar. Ön ek, son ek, basamak sayısı ve dokuz konumdan birini seçin; numara bir yazının üstüne gelecekse program sizi uyarır.",
+    "ranges": [
+      { "file": "Hizmet Sözleşmesi.pdf", "from": "DOS-000001", "to": "DOS-000003" },
+      { "file": "Saha Fotoğrafları.pdf", "from": "DOS-000004", "to": "DOS-000006" }
+    ]
+  },
+  "convert": {
+    "title": "Office dosyasını PDF yapmak için Office gerekmez",
+    "text": "Dönüştürücü programla birlikte gelir, ayrıca bir şey kurmazsınız. Dosyaları bırakın; türünü program anlar.",
+    "from": "Bundan",
+    "to": "Buna",
+    "rows": [
+      ["DOC, DOCX", "PDF"],
+      ["PPT, PPTX", "PDF"],
+      ["XLS, XLSX", "PDF"],
+      ["JPG, JPEG, PNG", "PDF"],
+      ["PDF", "JPG"]
+    ]
+  },
+  "security": {
+    "title": "Parolayla kilitleyin",
+    "text": "PDF’i AES-256 ile şifreleyin ya da parolasını bildiğiniz bir belgenin kilidini açın. Şifreli ve dijital imzalı belgeler sıkıştırılmaz; imzanız sessizce bozulmaz."
+  },
+  "library": {
+    "title": "Belgeleriniz bir arada, iki tıklama uzakta",
+    "text": "Açtığınız ve ürettiğiniz belgeler kütüphanede durur. Arayın, türüne göre süzün, sık kullandıklarınızı favorilere alın. Yanlışlıkla sildiğiniz belge çöp kutusunda 30 gün bekler.",
+    "theme": "Açık ve koyu tema, Türkçe ve İngilizce arayüz."
+  },
+  "privacy": {
+    "title": "Belgeniz işlenmek için hiçbir yere gönderilmez",
+    "text": "Birleştirme, sıkıştırma, dönüştürme ve diğer bütün araçlar kendi bilgisayarınızda çalışır. İnternet bağlantınız yokken de.",
+    "items": [
+      { "name": "Bilgisayarınızda kalan", "text": "PDF’leriniz, Office dosyalarınız, görselleriniz, kütüphaneniz ve parolalarınız. Hesap açmanız istenmez." },
+      { "name": "İnternete çıkan", "text": "Yalnızca güncelleme denetimi. Program yeni sürüm olup olmadığını GitHub’a sorar; belgelerinizle ilgili bilgi göndermez. Ayarlardan kapatabilirsiniz." },
+      { "name": "Kendiniz bakın", "text": "Kaynak kodun tamamı GitHub’da, Apache 2.0 lisansıyla açık." }
+    ],
+    "source": "Kaynak kodu incele"
+  },
+  "performance": {
+    "title": "1.4 sürümü daha hızlı açılır, daha az yer kaplar",
+    "text": "Aynı bilgisayarda, aynı belgelerle bir önceki sürümle karşılaştırdık.",
+    "old": "1.3.0",
+    "new": "1.4.0",
+    "rows": [
+      { "name": "Açılış süresi", "old": 7.79, "new": 1.73, "unit": "sn" },
+      { "name": "Boştayken bellek", "old": 154, "new": 86, "unit": "MB" },
+      { "name": "36 belgeyi sıkıştırma", "old": 48.9, "new": 38.7, "unit": "sn" },
+      { "name": "Kurulum dosyası", "old": 287, "new": 159, "unit": "MB" }
+    ],
+    "note": "Windows 11 ve 16 mantıksal çekirdekli bir bilgisayarda ölçüldü. Açılış süresi, programın ikinci ve sonraki açılışlarının ortanca değeridir. Dengeli seviye bu 36 belgeyi %59,5 küçülttü. Sizin sonucunuz bilgisayarınıza ve belgelerinize göre değişir. Her ölçüm iyileşmedi: Bates numaralandırma ve tarama iyileştirme %7–8 yavaşladı.",
+    "link": "Ölçümlerin tamamı"
+  },
+  "roadmap": {
+    "title": "Yol haritası",
+    "text": "V1 tamamlandı. Sonraki sürümler planlanıyor; bugün programda yoklar ve tarihleri henüz belli değil.",
+    "done": "Tamamlandı",
+    "planned": "Planlanıyor",
+    "versions": [
+      { "name": "V1", "title": "PDF araç kutusu", "done": true, "items": [["1.0.0", "PDF araçları, Office dönüşümü ve kütüphane"], ["1.1.0", "Gelişmiş sıkıştırma ve hedef boyut"], ["1.2.0", "Tarama iyileştirme"], ["1.3.0", "Bates numaralandırma"], ["1.4.0", "Renk modu, daha hızlı açılış, küçük paketler"]] },
+      { "name": "V2", "title": "Gerçek PDF editörü", "items": ["Belgedeki metni seçme, değiştirme, ekleme ve silme", "Yazı tipi, boyut ve görsel düzenleme", "PDF’den Word, PowerPoint ve Excel’e dönüşüm"] },
+      { "name": "V3", "title": "Çeviri ve dijital imza", "items": ["Sayfa düzenini koruyan Türkçe–İngilizce çeviri", "Sertifikayla imzalama ve imza doğrulama"] },
+      { "name": "V4", "title": "Yerel yapay zekâ", "items": ["İnternetsiz özet, soru-cevap ve belge karşılaştırma", "Önemli noktaları ve yapılacakları çıkarma"] }
+    ]
+  },
+  "download": {
+    "title": "PDF-REME’yi indirin",
+    "version": "Sürüm",
+    "requirements": "Windows 10 veya 11, 64 bit. Ücretsiz.",
+    "setup": { "name": "Kurulum", "text": "Çoğu kişi için doğru seçim. Başlat menüsüne eklenir, yeni sürüm üstüne kurulur.", "button": "Kurulum dosyasını indir" },
+    "portable": { "name": "Taşınabilir", "text": "Kurulum istemez. ZIP’i bir klasöre çıkarın ve programı oradan açın.", "button": "Taşınabilir sürümü indir" },
+    "warningTitle": "Windows uyarı gösterirse",
+    "warning": "Program henüz bir yayıncı sertifikasıyla imzalı değil. Bu yüzden Windows ilk açılışta “Bilinmeyen yayıncı” diyebilir. İndirdiğiniz dosyanın bizim yayınladığımız dosya olduğunu SHA-256 özetiyle karşılaştırabilirsiniz.",
+    "notes": "Sürüm notları",
+    "checksums": "SHA-256 özetleri",
+    "all": "Bütün sürümler"
+  },
+  "footer": {
+    "text": "Apache 2.0 lisansıyla açık kaynak.",
+    "issues": "Sorun bildir",
+    "license": "Lisans",
+    "source": "Kaynak kod",
+    "windows": "Windows, Microsoft’un ticari markasıdır."
+  },
+  "notFound": {
+    "title": "Bu sayfa yok",
+    "text": "Adres değişmiş ya da yanlış yazılmış olabilir.",
+    "home": "Ana sayfaya dön"
+  }
+}

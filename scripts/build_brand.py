@@ -1,4 +1,4 @@
-"""brand/pdf-reme.svg dosyasından uygulama ve kurulum ikonlarını üretir.
+"""brand/pdf-reme.svg dosyasından uygulama, kurulum ve site ikonlarını üretir.
 
 Kullanım (proje kökünden): python scripts/build_brand.py
 """
@@ -18,6 +18,7 @@ APP_ICON = ROOT / "src" / "pdf_reme" / "resources" / "images" / "icon.png"
 WINDOWS_ICON = ROOT / "packaging" / "windows" / "PDF-REME.ico"
 WIZARD_SOURCE = ROOT / "brand" / "installer.svg"
 WIZARD_ASSETS = ROOT / "packaging" / "windows" / "assets"
+WEBSITE_ASSETS = ROOT / "website" / "public"
 
 APP_ICON_SIZE = 512
 # Görev çubuğu ve başlık çubuğu küçük boyutları, masaüstü büyükleri kullanır.
@@ -32,6 +33,12 @@ WIZARD_SIZES = ((164, 314), (246, 459), (328, 604), (410, 797))
 WIZARD_ICON_SIZES = (58, 92, 119, 147)
 # İkon pencerenin köşesine yapışmasın.
 WIZARD_ICON_VIEWBOX = 'viewBox="-48 -48 352 352"'
+
+FAVICON_SIZES = (16, 32, 48)
+# iOS saydam alanı siyaha boyar; ikon burada marka mavisinin üstünde durur.
+TOUCH_ICON_SIZE = 180
+TOUCH_ICON_MARGIN = 26
+BRAND_BLUE = "#1f52e0"
 
 
 def outlined(svg: str) -> str:
@@ -98,6 +105,25 @@ def main() -> None:
         render(padded, size, size).save(
             WIZARD_ASSETS / f"wizard-icon-{size}.png", optimize=True
         )
+
+    build_website_icons(outlined(svg))
+
+
+def build_website_icons(svg: str) -> None:
+    (WEBSITE_ASSETS / "icon.svg").write_text(svg, encoding="utf-8", newline="\n")
+
+    images = [render(svg, size, size) for size in FAVICON_SIZES]
+    images[-1].save(
+        WEBSITE_ASSETS / "favicon.ico",
+        sizes=[image.size for image in images],
+        append_images=images[:-1],
+    )
+
+    touch = Image.new("RGB", (TOUCH_ICON_SIZE, TOUCH_ICON_SIZE), BRAND_BLUE)
+    size = TOUCH_ICON_SIZE - 2 * TOUCH_ICON_MARGIN
+    icon = render(svg, size, size)
+    touch.paste(icon, (TOUCH_ICON_MARGIN, TOUCH_ICON_MARGIN), icon)
+    touch.save(WEBSITE_ASSETS / "apple-touch-icon.png", optimize=True)
 
 
 if __name__ == "__main__":
