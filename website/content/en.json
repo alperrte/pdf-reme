@@ -130,7 +130,7 @@
     "done": "Complete",
     "planned": "Planned",
     "versions": [
-      { "name": "V1", "title": "PDF toolbox", "done": true, "items": [["1.0.0", "PDF tools, Office conversion and the library"], ["1.1.0", "Advanced compression with a target size"], ["1.2.0", "Scan enhancement"], ["1.3.0", "Bates numbering"], ["1.4.0", "Color mode, faster start, smaller packages"]] },
+      { "name": "V1", "title": "PDF toolbox", "done": true, "items": [["1.0.0", "PDF tools, Office conversion and the library"], ["1.1.0", "Advanced compression with a target size"], ["1.2.0", "Scan enhancement"], ["1.3.0", "Bates numbering"], ["1.4.0", "Color mode, faster start, smaller packages"], ["1.5.0", "New interface and adjustable text size"]] },
       { "name": "V2", "title": "A real PDF editor", "items": ["Select, change, add and delete text in the document", "Edit fonts, sizes and images", "Convert PDF to Word, PowerPoint and Excel"] },
       { "name": "V3", "title": "Translation and digital signatures", "items": ["Turkish–English translation that keeps the layout", "Signing with a certificate and checking signatures"] },
       { "name": "V4", "title": "Local AI", "items": ["Offline summaries, questions and document comparison", "Finding key points and action items"] }
