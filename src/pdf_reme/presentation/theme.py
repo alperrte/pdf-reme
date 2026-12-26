@@ -17,46 +17,38 @@ _ON_ACCENT_COLOR = "#FFFFFF"
 THEMES: dict[str, dict[str, str | dict[str, str]]] = {
     LIGHT_THEME: {
         "window_bg": "#F6F8FC",
-        "content_bg": "#F7F9FC",
         "surface": "#FFFFFF",
         "sidebar_bg": "#FFFFFF",
+        "sidebar_icon": "#33415C",
+        "sidebar_theme_icon": "#33415C",
         "text": "#172033",
-        "muted_text": "#64748B",
-        "border": "#E5EAF1",
-        "icon_neutral": "#53637A",
-        "accent_primary": "#2563EB",
-        "accent_secondary": "#E53935",
-        "shadow_color": "#17203314",
+        "muted_text": "#526079",
+        "border": "#D9E1ED",
+        "icon_neutral": "#455471",
+        "accent_primary": "#1D4FE0",
         "accents": {
-            "red": "#E53935",
-            "blue": "#2563EB",
-            "purple": "#7C3AED",
-            "green": "#10B981",
-            "teal": "#0D9488",
-            "sky": "#0EA5E9",
-            "orange": "#E4572E",
+            "red": "#B42318",
+            "blue": "#1D4FE0",
+            "green": "#15803D",
+            "warning": "#B8461B",
         },
     },
     DARK_THEME: {
-        "window_bg": "#0F1420",
-        "content_bg": "#10141F",
+        "window_bg": "#10141F",
         "surface": "#171D2C",
-        "sidebar_bg": "#12141F",
+        "sidebar_bg": "#0A1226",
+        "sidebar_icon": "#C7D2E8",
+        "sidebar_theme_icon": "#93C5FD",
         "text": "#E6EAF2",
         "muted_text": "#A3ADC0",
         "border": "#232B3D",
-        "icon_neutral": "#94A3B8",
-        "accent_primary": "#3B82F6",
-        "accent_secondary": "#F04438",
-        "shadow_color": "#00000066",
+        "icon_neutral": "#A3ADC0",
+        "accent_primary": "#2563EB",
         "accents": {
-            "red": "#F04438",
-            "blue": "#3B82F6",
-            "purple": "#8B5CF6",
-            "green": "#22C55E",
-            "teal": "#2DD4BF",
-            "sky": "#38BDF8",
-            "orange": "#FB7A55",
+            "red": "#F28B82",
+            "blue": "#7FADFB",
+            "green": "#4ADE80",
+            "warning": "#FDBA8C",
         },
     },
 }
@@ -152,12 +144,20 @@ class ThemeManager(QObject):
 
         return accents.get(
             token,
-            str(self.tokens()["accent_primary"]),
+            accents["blue"],
         )
 
-    def shadow_color(self) -> str:
-        return str(
-            self.tokens()["shadow_color"]
+    def sidebar_icon(self, name: str) -> QIcon:
+        """Kenar çubuğunun simgesi; seçili öğede yazısı gibi beyazdır."""
+        color = str(self.tokens()["sidebar_icon"])
+
+        # Belirtilmezse qtawesome odaktaki öğeye de color_on'u verir.
+        return qta.icon(
+            name,
+            color=color,
+            color_on=_ON_ACCENT_COLOR,
+            color_off_active=color,
+            color_off_selected=color,
         )
 
     def apply_palette(
@@ -191,7 +191,7 @@ class ThemeManager(QObject):
 
         palette.setColor(
             QPalette.ColorRole.AlternateBase,
-            QColor(str(tokens["content_bg"])),
+            QColor(str(tokens["window_bg"])),
         )
 
         palette.setColor(

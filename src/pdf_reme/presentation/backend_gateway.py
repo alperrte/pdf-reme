@@ -43,6 +43,7 @@ from pdf_reme.application.compression.errors import (
     CompressionErrorReason,
 )
 from pdf_reme.application.compression.options import (
+    ColorMode,
     PdfCompressionOptions,
 )
 from pdf_reme.application.compression.progress import (
@@ -1453,6 +1454,21 @@ def analyze_for_compression(
         return pipeline.forecast(
             pipeline.analyze(path, cancellation, options.color_mode),
             options,
+        )
+
+    except Exception as error:
+        raise _compression_failure(error) from error
+
+
+def quick_analyze_for_compression(
+    path: str,
+    color_mode: ColorMode,
+    cancellation: CancellationToken | None = None,
+) -> PdfAnalysisResult | None:
+    """Birkaç sayfaya dayanan yaklaşık inceleme; gereksizse None."""
+    try:
+        return PdfCompressionPipeline().quick_analyze(
+            path, color_mode, cancellation
         )
 
     except Exception as error:

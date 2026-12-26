@@ -28,6 +28,9 @@ _DECRYPT_INDEX = 1
 
 _SCROLLBAR_GAP = 12
 
+_EYE_BUTTON_SIZE = 32
+_EYE_BUTTON_GAP = 6
+
 
 class SecurityPage(PdfToolPage):
     """Şifreleme ve kilit açma tek sayfada; dosyanın durumuna göre form seçilir."""
@@ -35,7 +38,6 @@ class SecurityPage(PdfToolPage):
     KEY = "security"
     MULTIPLE = False
     ICON = "fa5s.lock"
-    ACCENT = "purple"
     ALLOW_ENCRYPTED = True
 
     def _init_state(self) -> None:
@@ -132,13 +134,19 @@ class SecurityPage(PdfToolPage):
         )
         action.toggled.connect(lambda _shown: self._apply_eye_icons())
 
-        edit.addAction(action, QLineEdit.ActionPosition.TrailingPosition)
+        # Qt'nin `edit.addAction()` düğmesi 22×18 px'tir ve klavye odağı almaz.
+        button = QToolButton(edit)
+        button.setObjectName("opInputButton")
+        button.setDefaultAction(action)
+        button.setFixedSize(_EYE_BUTTON_SIZE, _EYE_BUTTON_SIZE)
+        button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
 
-        # `QAction`'ın kendisi `setCursor()` sunmaz; Qt'nin bu action için
-        # oluşturduğu dahili buton gerçek bir widget'tır — imleç oraya uygulanır.
-        for button in edit.findChildren(QToolButton):
-            if action in button.actions():
-                button.setCursor(Qt.CursorShape.PointingHandCursor)
+        button_row = QHBoxLayout(edit)
+        button_row.setContentsMargins(0, 0, _EYE_BUTTON_GAP, 0)
+        button_row.addStretch(1)
+        button_row.addWidget(button)
+        edit.setTextMargins(0, 0, _EYE_BUTTON_SIZE, 0)
 
         self._eye_actions.append((edit, action))
 
@@ -302,7 +310,7 @@ class SecurityPage(PdfToolPage):
         )
 
         self._kind_badge.setProperty(
-            "accentColor", "orange" if encrypted else "blue"
+            "accentColor", "warning" if encrypted else "blue"
         )
         self._repolish(self._kind_badge)
 
@@ -310,9 +318,9 @@ class SecurityPage(PdfToolPage):
             qta.icon(
                 "fa5s.lock" if encrypted else "fa5s.lock-open",
                 color=self._theme_manager.accent_hex(
-                    "orange" if encrypted else "blue"
+                    "warning" if encrypted else "blue"
                 ),
-            ).pixmap(16, 16)
+            ).pixmap(18, 18)
         )
         self._kind_text_label.setText(
             tr("security.badge.encrypted")

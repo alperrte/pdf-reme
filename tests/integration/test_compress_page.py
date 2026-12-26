@@ -261,6 +261,25 @@ pick(page, "balanced")
 assert shown(page, page._floor_hint) == floor.format(floor=60)
 assert page._compress_options().target_size_bytes is not None
 
+# --- hedef için kaliteyi düşürme: yalnızca etkisi varken ve izinle ---
+assert not page._quality_check.isVisibleTo(page)
+pick(page, "custom")
+assert page._quality_check.isVisibleTo(page)
+assert not page._quality_check.isChecked()
+assert page._compress_options().allow_quality_reduction is False
+page._quality_check.setChecked(True)
+assert page._compress_options().allow_quality_reduction is True
+assert shown(page, page._floor_hint) == floor.format(floor=45)
+type_into(page._quality_input, "45")
+assert not page._quality_check.isVisibleTo(page)
+assert page._compress_options().allow_quality_reduction is False
+type_into(page._quality_input, "55")
+page._target_check.setChecked(False)
+assert page._compress_options().allow_quality_reduction is False
+page._target_check.setChecked(True)
+pick(page, "balanced")
+assert page._compress_options().allow_quality_reduction is False
+
 # --- görüntüye çevirme: kapalı başlar, dosya değişince kapanır ---
 assert not page._raster_check.isChecked()
 assert shown(page, page._raster_warning) == ""
@@ -278,6 +297,7 @@ order = [
     page._target_check,
     page._target_input,
     *page._unit_buttons.values(),
+    page._quality_check,
     page._raster_check,
     page._name_input,
     page._compress_button,
@@ -291,6 +311,7 @@ assert chain == order
 
 page._add_paths([image_pdf("diger.pdf")])
 assert not page._raster_check.isChecked()
+assert not page._quality_check.isChecked()
 assert page._name_input.text() == "diger_sikistirilmis"
 assert not any("raster" in key for key in QSettings().allKeys())
 wait_analysis(page)
@@ -567,6 +588,22 @@ assert dict(dialog["details"])["Görseller"] == (
     "3 görsel değiştirilmeden korundu"
 )
 
+# --- korunan görsellerin nedeni bellidir ---
+dialog = result_dialog(
+    outcome(
+        skipped_image_count=6,
+        unsupported_image_count=1,
+        within_limits_image_count=4,
+        no_gain_image_count=1,
+    )
+)
+assert dict(dialog["details"])["Görseller"].splitlines() == [
+    translation("compress.result.images_kept").format(count=7),
+    translation("compress.result.images_within_limits").format(count=4),
+    translation("compress.result.images_no_gain").format(count=1),
+    translation("compress.result.images_unsafe").format(count=2),
+]
+
 language.set_language("en")
 page.retranslate_ui()
 dialog = result_dialog(outcome(target_size_bytes=MB // 2))
@@ -707,6 +744,167 @@ assert dict(result_dialog()["details"])["Color"] == " · ".join(
 )
 
 # Süren inceleme, uygulamanın kapanışındaki gibi durdurulup beklenir.
+page.shutdown()
+task_runner.wait_for_abandoned_tasks()
+"""
+
+ESTIMATE = r"""
+import random
+from io import BytesIO
+
+from pikepdf import Dictionary, Name
+from PIL import Image
+
+capture_dialogs()
+page = new_page()
+headline = page._estimate_headline.text
+size = page._format_size
+
+
+def photo_pdf(name, pages, quality=95):
+    path = files / name
+    rng = random.Random(3)
+    with pikepdf.new() as pdf:
+        for _ in range(pages):
+            buffer = BytesIO()
+            Image.frombytes("RGB", (30, 30), rng.randbytes(2700)).resize(
+                (400, 400), Image.Resampling.BICUBIC
+            ).save(buffer, format="JPEG", quality=quality)
+            sheet = pdf.add_blank_page(page_size=(200, 200))
+            image = pdf.make_stream(
+                buffer.getvalue(),
+                Type=Name.XObject,
+                Subtype=Name.Image,
+                Width=400,
+                Height=400,
+                ColorSpace=Name.DeviceRGB,
+                BitsPerComponent=8,
+                Filter=Name.DCTDecode,
+            )
+            sheet.obj.Resources = Dictionary(XObject=Dictionary(Im=image))
+            sheet.obj.Contents = pdf.make_stream(
+                b"q 200 0 0 200 0 0 cm /Im Do Q"
+            )
+        pdf.save(path)
+    return str(path)
+
+
+def color(mode):
+    page._color_buttons[mode].click()
+
+
+source = photo_pdf("uzun.pdf", 20)
+page._add_paths([source])
+wait_analysis(page)
+info = page._estimate_info.text()
+assert "20 sayfa" in info
+
+# --- renk seçilince ilk tahmin tam incelemeyi beklemez ---
+analyzed.clear()
+gate.clear()
+color("grayscale")
+assert headline() == translation("compress.estimate.converting")
+wait_for(lambda: page._analysis is not None)
+assert page._analysis.page_sample is not None
+assert headline().startswith("Tahmini ")
+assert page._estimate_info.text() == info
+assert shown(page, page._estimate_note) == translation(
+    "compress.estimate.preliminary"
+)
+
+# --- tam inceleme arkadan gelip tahmini kesinleştirir ---
+wait_for(lambda: analyzed)
+gate.set()
+wait_for(page._is_analysis_complete)
+assert analyzed == ["uzun.pdf"]
+assert shown(page, page._estimate_note) == translation(
+    "compress.estimate.disclaimer"
+)
+
+# --- incelenmiş moda dönüş anında; PDF yeniden taranmaz ---
+for mode in ("original", "grayscale", "original"):
+    color(mode)
+    assert page._is_analysis_complete() and headline().startswith("Tahmini ")
+wait_analysis(page)
+assert analyzed == ["uzun.pdf"]
+
+# --- mod değişince süren inceleme bırakılır, eskisi kaydedilmez ---
+gate.clear()
+color("black_white")
+wait_for(lambda: len(analyzed) == 2)
+color("grayscale")
+assert page._is_analysis_complete()
+wait_analysis(page)
+assert set(page._full_analyses) == {ColorMode.ORIGINAL, ColorMode.GRAYSCALE}
+gate.set()
+
+# --- dosya değiştiyse saklanan sonuç kullanılmaz ---
+photo_pdf("uzun.pdf", 8, quality=90)
+color("original")
+assert page._analysis is None
+wait_for(page._is_analysis_complete)
+assert page._analysis.page_count == 8
+assert set(page._full_analyses) == {ColorMode.ORIGINAL}
+
+
+# --- ön inceleme çalışmazsa tam inceleme yine yapılır ---
+def broken_quick(*arguments):
+    raise RuntimeError("x")
+
+
+real_quick = Pipeline.quick_analyze
+Pipeline.quick_analyze = broken_quick
+color("grayscale")
+wait_for(page._is_analysis_complete)
+assert page._analysis_error is None
+Pipeline.quick_analyze = real_quick
+
+# --- ulaşılamayan hedefte inilebilecek boyut ve seçenek söylenir ---
+color("original")
+pick(page, "custom")
+type_into(page._min_dpi_input, "140")
+type_into(page._max_dpi_input, "140")
+type_into(page._quality_input, "90")
+assert shown(page, page._reach_advice) == ""
+
+
+def forecast(**changes):
+    return gw.forecast_compression(
+        page._analysis, replace(page._compress_options(), **changes)
+    )
+
+
+page._target_check.setChecked(True)
+type_into(page._target_input, "0,001")
+smallest = forecast().smallest.estimated_midpoint_bytes
+lowered = forecast(
+    allow_quality_reduction=True
+).smallest.estimated_midpoint_bytes
+assert lowered < smallest
+option = translation("compress.quality_check")
+advice = translation("compress.estimate.smallest")
+assert shown(page, page._reach_advice) == " ".join([
+    advice.format(size=size(smallest)),
+    translation("compress.estimate.lower_quality_insufficient").format(
+        size=size(lowered)
+    ),
+])
+
+# --- kaliteyi düşürmek yetiyorsa seçenek önerilir ama açılmaz ---
+type_into(page._target_input, f"{lowered * 1.05 / MB:.4f}")
+assert shown(page, page._reach_advice) == " ".join([
+    advice.format(size=size(smallest)),
+    translation("compress.estimate.lower_quality").format(
+        option=option, size=size(lowered)
+    ),
+])
+assert not page._quality_check.isChecked()
+page._quality_check.setChecked(True)
+assert option not in shown(page, page._reach_advice)
+
+type_into(page._target_input, "50")
+assert shown(page, page._reach_advice) == ""
+assert not dialogs, dialogs
 page.shutdown()
 task_runner.wait_for_abandoned_tasks()
 """
@@ -925,18 +1123,28 @@ assert {"Önce", "2,0 MB", "Sonra", "1,0 MB"} <= set(texts)
     if label.toolTip() == long_name
 ]
 assert "…" in name.text()
-assert name.fontMetrics().horizontalAdvance(name.text()) <= 300
+assert name.fontMetrics().horizontalAdvance(name.text()) <= 350
 """
 
 
 @pytest.mark.parametrize(
     "scenario",
-    [FORM, ANALYSIS, RESULTS, COLORS, CANCEL, SHUTDOWN, OTHER_TOOLS],
+    [
+        FORM,
+        ANALYSIS,
+        RESULTS,
+        COLORS,
+        ESTIMATE,
+        CANCEL,
+        SHUTDOWN,
+        OTHER_TOOLS,
+    ],
     ids=[
         "form",
         "analysis",
         "results",
         "colors",
+        "estimate",
         "cancel",
         "shutdown",
         "other_tools",

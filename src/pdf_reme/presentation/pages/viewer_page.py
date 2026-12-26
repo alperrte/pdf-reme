@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import qtawesome as qta
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QPalette
@@ -13,6 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from pdf_reme.presentation.backend_gateway import OperationError
+from pdf_reme.presentation.document_icons import document_icon
 from pdf_reme.presentation.encrypted_pdf_resolver import EncryptedPdfResolver
 from pdf_reme.presentation.i18n import get_language_manager
 from pdf_reme.presentation.theme import get_theme_manager
@@ -53,6 +56,8 @@ class ViewerPage(QWidget):
         layout.setSpacing(0)
 
         self._stack = QStackedLayout()
+        # Önce sayfaya bağlanır; yoksa ilk içerik ayrı bir pencere olarak açılır.
+        layout.addLayout(self._stack)
 
         # =====================================================
         # EMPTY STATE
@@ -62,8 +67,6 @@ class ViewerPage(QWidget):
 
         empty_layout = QVBoxLayout(empty_widget)
 
-        empty_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
-
         self._empty_icon_label = QLabel()
 
         self._empty_icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -71,6 +74,7 @@ class ViewerPage(QWidget):
         self._empty_title_label = QLabel()
 
         self._empty_title_label.setObjectName("pageTitle")
+        self._empty_title_label.setWordWrap(True)
 
         self._empty_title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
@@ -80,9 +84,13 @@ class ViewerPage(QWidget):
 
         self._empty_description_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
+        self._empty_description_label.setWordWrap(True)
+
         self._empty_open_library_button = QPushButton()
 
-        self._empty_open_library_button.setObjectName("recentDocumentOpenButton")
+        self._empty_open_library_button.setObjectName("opPrimaryButton")
+
+        self._empty_open_library_button.setMinimumHeight(44)
 
         self._empty_open_library_button.setCursor(Qt.CursorShape.PointingHandCursor)
 
@@ -90,6 +98,7 @@ class ViewerPage(QWidget):
             self.open_library_requested
         )
 
+        empty_layout.addStretch()
         empty_layout.addWidget(self._empty_icon_label)
         empty_layout.addSpacing(12)
         empty_layout.addWidget(self._empty_title_label)
@@ -100,6 +109,7 @@ class ViewerPage(QWidget):
             0,
             Qt.AlignmentFlag.AlignCenter,
         )
+        empty_layout.addStretch()
 
         # =====================================================
         # VIEWER CONTENT
@@ -170,8 +180,6 @@ class ViewerPage(QWidget):
         self._stack.addWidget(empty_widget)
         self._stack.addWidget(viewer_widget)
 
-        layout.addLayout(self._stack)
-
     def retranslate_ui(self) -> None:
         self._empty_title_label.setText(
             self._language_manager.tr("viewer.empty_title")
@@ -196,10 +204,7 @@ class ViewerPage(QWidget):
 
     def apply_theme(self) -> None:
         self._empty_icon_label.setPixmap(
-            qta.icon(
-                "fa5s.file-pdf",
-                color=self._theme_manager.accent_hex("red"),
-            ).pixmap(64, 64)
+            document_icon("pdf").pixmap(72, 72)
         )
 
         self._zoom_out_button.setIcon(
@@ -265,6 +270,10 @@ class ViewerPage(QWidget):
         self._stack.setCurrentIndex(1)
 
         self._update_page_indicator()
+
+    def add_files(self, paths: list[str]) -> None:
+        """Ana sayfadan gönderilen PDF'i kütüphaneye eklemeden açar."""
+        self.load_document(paths[0], Path(paths[0]).name)
 
     def _update_page_indicator(self, *_args) -> None:
         page_count = self._document.pageCount()

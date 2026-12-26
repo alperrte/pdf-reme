@@ -27,7 +27,10 @@ from pdf_reme.application.compression.options import (
     CompressionProfile,
     PdfCompressionOptions,
 )
-from pdf_reme.application.compression.presets import get_preset_options
+from pdf_reme.application.compression.presets import (
+    STRONG_QUALITY_FLOOR,
+    get_preset_options,
+)
 from pdf_reme.application.compression.progress import (
     CompressionStage,
     ProgressTracker,
@@ -857,6 +860,59 @@ def test_custom_quality_is_kept_while_searching(
     assert outcome.floor_reached
 
 
+def test_custom_quality_is_lowered_with_permission(
+    tmp_path, monkeypatch, pipeline, output
+):
+    source = _image_pdf(tmp_path / "source.pdf")
+    options = PdfCompressionOptions(
+        profile=CompressionProfile.CUSTOM,
+        min_dpi=72,
+        max_dpi=200,
+        image_quality=83,
+        target_size_bytes=1_000,
+        allow_quality_reduction=True,
+    )
+    attempts = _spy_attempts(monkeypatch, pipeline)
+
+    pipeline.compress(source, output, options)
+
+    assert (
+        min(plan.images[0].target_quality for _, _, plan in attempts)
+        == STRONG_QUALITY_FLOOR
+    )
+
+
+def test_kept_images_are_reported_with_their_reason(
+    tmp_path, pipeline, output
+):
+    """288 DPI, kalite 95 görseller; yalnızca sonuncusu sınırları aşıyor."""
+    source = _mixed_pdf(tmp_path / "source.pdf", images=3)
+
+    with pikepdf.open(source, allow_overwriting_input=True) as pdf:
+        for page in pdf.pages[:2]:
+            image = page.obj.Resources.XObject.Im1
+            buffer = BytesIO()
+            Image.open(BytesIO(image.read_raw_bytes())).save(
+                buffer, format="JPEG", quality=40
+            )
+            image.write(buffer.getvalue(), filter=Name.DCTDecode)
+
+        # Aynı yoğunlukta, daha geniş yerleştirilen görsel 72 DPI olur.
+        for page in pdf.pages[:2]:
+            page.obj.Contents = pdf.make_stream(
+                b"q 600 0 0 400 5 5 cm /Im1 Do Q"
+            )
+
+        pdf.save(source)
+
+    outcome = pipeline.compress(source, output, BALANCED)
+
+    assert outcome.changed_image_count == 1
+    assert outcome.skipped_image_count == 2
+    assert outcome.within_limits_image_count == 2
+    assert outcome.no_gain_image_count == 0
+
+
 def test_incompressible_text_pdf_reports_the_missed_target(
     tmp_path,
     pipeline,
@@ -1280,6 +1336,31 @@ def test_forecast_reuses_the_analysis(tmp_path, monkeypatch, pipeline):
     assert plain.reachability is None
     assert targeted.estimate == plain.estimate
     assert targeted.reachability is TargetReachability.ALREADY_MET
+
+
+def test_forecast_reports_the_smallest_reachable_size(tmp_path, pipeline):
+    analysis = pipeline.analyze(_photo_pdf(tmp_path / "source.pdf"))
+    options = PdfCompressionOptions(
+        profile=CompressionProfile.CUSTOM,
+        min_dpi=150,
+        max_dpi=200,
+        image_quality=90,
+    )
+    target = replace(options, target_size_bytes=1_000)
+
+    plain = pipeline.forecast(analysis, options)
+    kept = pipeline.forecast(analysis, target)
+    lowered = pipeline.forecast(
+        analysis, replace(target, allow_quality_reduction=True)
+    )
+
+    assert plain.smallest is None
+    assert kept.reachability is TargetReachability.UNLIKELY
+    assert (
+        lowered.smallest.estimated_midpoint_bytes
+        < kept.smallest.estimated_midpoint_bytes
+        < kept.estimate.estimated_midpoint_bytes
+    )
 
 
 def _photo_pdf(path):

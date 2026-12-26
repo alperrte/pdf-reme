@@ -5,12 +5,14 @@ from PySide6.QtCore import QSettings
 from pdf_reme.presentation.i18n import DEFAULT_LANGUAGE, SUPPORTED_LANGUAGES
 from pdf_reme.presentation.theme import DEFAULT_THEME, THEMES
 
+TEXT_SIZES = ("normal", "large", "xlarge")
 COMPRESS_LEVELS = ("light", "balanced", "strong")
 UPDATE_CHECK_INTERVAL = timedelta(hours=24)
 
 _KEY_STARTUP_ANIMATION = "startup/animation"
 _KEY_THEME_ANIMATION = "appearance/theme_animation"
 _KEY_LANGUAGE_ANIMATION = "appearance/language_animation"
+_KEY_TEXT_SIZE = "appearance/text_size"
 _KEY_COMPRESS_LEVEL = "defaults/compress_level"
 _KEY_SPLIT_KEEP_REST = "defaults/split_keep_rest"
 _KEY_AUTO_UPDATE_CHECK = "updates/auto_check"
@@ -65,6 +67,17 @@ def language_animation() -> bool:
 
 def set_language_animation(enabled: bool) -> None:
     _settings().setValue(_KEY_LANGUAGE_ANIMATION, bool(enabled))
+
+
+def text_size() -> str:
+    value = _settings().value(_KEY_TEXT_SIZE)
+
+    return value if value in TEXT_SIZES else TEXT_SIZES[0]
+
+
+def set_text_size(size: str) -> None:
+    if size in TEXT_SIZES:
+        _settings().setValue(_KEY_TEXT_SIZE, size)
 
 
 def default_compress_level() -> str:

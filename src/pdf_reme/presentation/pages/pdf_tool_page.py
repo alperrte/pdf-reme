@@ -25,15 +25,18 @@ from pdf_reme.presentation.document_format import (
     format_file_size,
     page_count_text,
     signature_note,
-    type_icon,
 )
+from pdf_reme.presentation.document_icons import FILE_ICON_SIZE, document_icon
 from pdf_reme.presentation.encrypted_pdf_resolver import EncryptedPdfResolver
 from pdf_reme.presentation.i18n import get_language_manager
 from pdf_reme.presentation.theme import get_theme_manager
 from pdf_reme.presentation.widgets.app_dialog import AppDialog, DialogItem
 from pdf_reme.presentation.widgets.busy_overlay import BusyOverlay
 from pdf_reme.presentation.widgets.elided_label import ElidedLabel
-from pdf_reme.presentation.widgets.file_drop_area import DropOverlay
+from pdf_reme.presentation.widgets.file_drop_area import (
+    DropOverlay,
+    local_file_paths,
+)
 from pdf_reme.presentation.widgets.icon_button import icon_button
 from pdf_reme.presentation.widgets.pdf_picker_dialog import PdfPickerDialog
 from pdf_reme.presentation.widgets.reorderable_list import move_item
@@ -45,17 +48,6 @@ from pdf_reme.presentation.widgets.task_runner import (
 )
 
 logger = logging.getLogger(__name__)
-
-
-def _local_pdf_paths_from_mime(mime_data) -> list[str]:
-    if not mime_data.hasUrls():
-        return []
-
-    return [
-        url.toLocalFile()
-        for url in mime_data.urls()
-        if url.isLocalFile() and Path(url.toLocalFile()).is_file()
-    ]
 
 
 class PdfToolPage(QWidget):
@@ -74,8 +66,7 @@ class PdfToolPage(QWidget):
 
     KEY = ""
     MULTIPLE = False
-    ICON = "fa5s.file-pdf"
-    ACCENT = "blue"
+    ICON = ""
     # Şifreli PDF'in seçilmesine izin verilir mi (yalnız Şifreleme sayfası).
     ALLOW_ENCRYPTED = False
     # İmzalı PDF'i kendisi reddeden araçta ayrıca uyarı gösterilmez.
@@ -177,10 +168,11 @@ class PdfToolPage(QWidget):
         layout.addWidget(self._signature_note)
 
         self._stack = QStackedLayout()
+        # Önce sayfaya bağlanır; yoksa ilk içerik ayrı bir pencere olarak açılır.
+        layout.addLayout(self._stack, 1)
+
         self._stack.addWidget(self._build_empty_state())
         self._stack.addWidget(self._build_content())
-
-        layout.addLayout(self._stack, 1)
 
     def _build_empty_state(self) -> QWidget:
         page = QWidget()
@@ -200,6 +192,7 @@ class PdfToolPage(QWidget):
 
         self._drop_title_label = QLabel()
         self._drop_title_label.setObjectName("opDropZoneTitle")
+        self._drop_title_label.setWordWrap(True)
         self._drop_title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         self._drop_hint_label = QLabel()
@@ -243,7 +236,7 @@ class PdfToolPage(QWidget):
     def _make_line_edit(self) -> QLineEdit:
         edit = QLineEdit()
         edit.setObjectName("opInput")
-        edit.setFixedHeight(38)
+        edit.setMinimumHeight(44)
 
         return edit
 
@@ -349,11 +342,10 @@ class PdfToolPage(QWidget):
     ) -> QWidget:
         tr = self._language_manager.tr
         file_name = Path(path).name
-        icon_name, accent = type_icon("pdf")
 
         row = QFrame()
         row.setObjectName("opFileRow")
-        row.setFixedHeight(56)
+        row.setMinimumHeight(64)
 
         if selectable:
             row.setProperty("selected", path in self._selected_paths)
@@ -373,10 +365,7 @@ class PdfToolPage(QWidget):
 
         icon_label = QLabel()
         icon_label.setPixmap(
-            qta.icon(
-                icon_name,
-                color=self._theme_manager.accent_hex(accent),
-            ).pixmap(22, 22)
+            document_icon("pdf").pixmap(FILE_ICON_SIZE, FILE_ICON_SIZE)
         )
 
         name_label = ElidedLabel(file_name)
@@ -455,8 +444,7 @@ class PdfToolPage(QWidget):
     def apply_theme(self) -> None:
         self._drop_icon_label.setPixmap(
             qta.icon(
-                self.ICON,
-                color=self._theme_manager.accent_hex(self.ACCENT),
+                self.ICON, color=self._theme_manager.accent_hex("blue")
             ).pixmap(44, 44)
         )
 
@@ -538,6 +526,10 @@ class PdfToolPage(QWidget):
 
         if paths:
             self._add_paths(paths)
+
+    def add_files(self, paths: list[str]) -> None:
+        """Bu sayfaya bırakılan ya da ana sayfadan gönderilen dosyalar."""
+        self._add_paths(paths)
 
     def _add_paths(self, paths: list[str]) -> None:
         if self._runner.is_running:
@@ -791,8 +783,6 @@ class PdfToolPage(QWidget):
         items = []
 
         for document in documents:
-            item_icon, accent = type_icon(document.document_type)
-
             items.append(
                 DialogItem(
                     name=document.display_name,
@@ -800,8 +790,7 @@ class PdfToolPage(QWidget):
                         document,
                         date=document.created_at,
                     ),
-                    icon_name=item_icon,
-                    accent=accent,
+                    icon=document_icon(document.document_type),
                 )
             )
 
@@ -864,7 +853,7 @@ class PdfToolPage(QWidget):
 
     def _can_accept_drop(self, mime_data) -> bool:
         return not self._runner.is_running and bool(
-            _local_pdf_paths_from_mime(mime_data)
+            local_file_paths(mime_data)
         )
 
     def dragEnterEvent(self, event) -> None:
@@ -893,7 +882,7 @@ class PdfToolPage(QWidget):
     def dropEvent(self, event) -> None:
         self._drop_overlay.hide()
 
-        paths = _local_pdf_paths_from_mime(event.mimeData())
+        paths = local_file_paths(event.mimeData())
 
         if not paths:
             event.ignore()
@@ -901,4 +890,4 @@ class PdfToolPage(QWidget):
 
         event.acceptProposedAction()
 
-        self._add_paths(paths)
+        self.add_files(paths)

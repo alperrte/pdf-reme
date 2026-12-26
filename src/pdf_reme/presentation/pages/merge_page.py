@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
 
 from pdf_reme.presentation import backend_gateway
 from pdf_reme.presentation.pages.pdf_tool_page import PdfToolPage
+from pdf_reme.presentation.widgets.flow_layout import FlowLayout
 from pdf_reme.presentation.widgets.reorderable_list import ReorderableRowList
 
 
@@ -18,7 +19,6 @@ class MergePage(PdfToolPage):
     KEY = "merge"
     MULTIPLE = True
     ICON = "fa5s.object-group"
-    ACCENT = "blue"
 
     def _build_content(self) -> QWidget:
         page = QWidget()
@@ -35,8 +35,7 @@ class MergePage(PdfToolPage):
         card_layout.setContentsMargins(18, 16, 18, 16)
         card_layout.setSpacing(10)
 
-        header = QHBoxLayout()
-        header.setSpacing(10)
+        header = FlowLayout(trailing_from=1)
 
         self._summary_label = QLabel()
         self._summary_label.setObjectName("opFieldLabel")
@@ -66,7 +65,7 @@ class MergePage(PdfToolPage):
             self._on_remove_selected
         )
 
-        header.addWidget(self._summary_label, 1)
+        header.addWidget(self._summary_label)
         header.addWidget(self._remove_selected_button)
         header.addWidget(self._add_button)
         header.addWidget(self._library_button)

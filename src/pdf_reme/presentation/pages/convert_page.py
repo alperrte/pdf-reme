@@ -31,14 +31,18 @@ from pdf_reme.presentation.document_format import (
     file_version,
     format_document_meta,
     format_file_size,
-    type_icon,
 )
+from pdf_reme.presentation.document_icons import FILE_ICON_SIZE, document_icon
 from pdf_reme.presentation.encrypted_pdf_resolver import EncryptedPdfResolver
 from pdf_reme.presentation.i18n import get_language_manager
 from pdf_reme.presentation.theme import get_theme_manager
 from pdf_reme.presentation.widgets.app_dialog import AppDialog, DialogItem
 from pdf_reme.presentation.widgets.busy_overlay import BusyOverlay
-from pdf_reme.presentation.widgets.file_drop_area import DropOverlay
+from pdf_reme.presentation.widgets.file_drop_area import (
+    DropOverlay,
+    local_file_paths,
+)
+from pdf_reme.presentation.widgets.flow_layout import FlowLayout
 from pdf_reme.presentation.widgets.icon_button import icon_button
 from pdf_reme.presentation.widgets.pdf_picker_dialog import PdfPickerDialog
 from pdf_reme.presentation.widgets.reorderable_list import (
@@ -53,55 +57,33 @@ from pdf_reme.presentation.widgets.task_runner import (
 
 logger = logging.getLogger(__name__)
 
-# Algılanan tür -> rozet aksan rengi
-_KIND_ACCENTS = {
-    "images_to_pdf": "sky",
-    "pdf_to_images": "red",
-    "office_to_pdf": "blue",
-    "mixed": "orange",
-    "unsupported": "orange",
-}
-
 _KIND_ICONS = {
     "images_to_pdf": "fa5s.file-image",
-    "pdf_to_images": "fa5s.file-pdf",
+    "pdf_to_images": "fa5s.images",
     "office_to_pdf": "fa5s.file-word",
-    "mixed": "fa5s.exclamation-triangle",
-    "unsupported": "fa5s.exclamation-triangle",
 }
+_WARNING_ICON = "fa5s.exclamation-triangle"
 
 _CONVERTIBLE_KINDS = ("images_to_pdf", "pdf_to_images", "office_to_pdf")
 
 _EXTENSION_TYPES = dict(SUPPORTED_EXTENSIONS)
 
-_LIBRARY_TYPES = ("pdf", "image", "word", "powerpoint", "excel")
-
-
-def _dialog_filter() -> str:
-    extensions = " ".join(
-        f"*{extension}" for extension in sorted(CONVERT_SUPPORTED_EXTENSIONS)
-    )
-    return f"{extensions} ({extensions})"
-
-
-def _local_paths_from_mime(mime_data) -> list[str]:
-    if not mime_data.hasUrls():
-        return []
-
-    return [
-        url.toLocalFile()
-        for url in mime_data.urls()
-        if url.isLocalFile() and Path(url.toLocalFile()).is_file()
-    ]
-
 
 class ConvertPage(QWidget):
-    """Dosya türünü otomatik algılayan tek dönüştürme sayfası.
+    """Görsel ve Office dosyalarını PDF'e dönüştüren sayfa.
 
-    JPG/PNG → PDF, PDF → JPG ve Word/PowerPoint/Excel → PDF.
+    Dönüştürme türü listedeki dosyalardan algılanır; ters yön aynı akışı
+    kullanan `PdfToImagesPage` sayfasındadır.
     """
 
     page_requested = Signal(str)
+    # Dosyalar diğer yönün sayfasına ait: sayfa anahtarı, dosya yolları.
+    files_requested = Signal(str, list)
+
+    KEY = "convert"
+    OTHER_KEY = "pdf_to_images"
+    ICON = "fa5s.file-import"
+    SOURCE_TYPES: tuple[str, ...] = ("image", "word", "powerpoint", "excel")
 
     def __init__(
         self,
@@ -160,10 +142,11 @@ class ConvertPage(QWidget):
         layout.addSpacing(18)
 
         self._stack = QStackedLayout()
+        # Önce sayfaya bağlanır; yoksa ilk içerik ayrı bir pencere olarak açılır.
+        layout.addLayout(self._stack, 1)
+
         self._stack.addWidget(self._build_empty_state())
         self._stack.addWidget(self._build_files_state())
-
-        layout.addLayout(self._stack, 1)
 
     def _build_empty_state(self) -> QWidget:
         page = QWidget()
@@ -183,6 +166,7 @@ class ConvertPage(QWidget):
 
         self._drop_title_label = QLabel()
         self._drop_title_label.setObjectName("opDropZoneTitle")
+        self._drop_title_label.setWordWrap(True)
         self._drop_title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         self._drop_hint_label = QLabel()
@@ -230,8 +214,7 @@ class ConvertPage(QWidget):
         layout.setSpacing(12)
 
         # Algılanan tür rozeti + araç düğmeleri
-        top_row = QHBoxLayout()
-        top_row.setSpacing(10)
+        top_row = FlowLayout(trailing_from=1)
 
         self._kind_badge = QFrame()
         self._kind_badge.setObjectName("convertKindBadge")
@@ -268,13 +251,13 @@ class ConvertPage(QWidget):
         self._clear_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self._clear_button.clicked.connect(self._on_clear_clicked)
 
-        top_row.addWidget(self._kind_badge, 0)
-        top_row.addWidget(self._kind_hint_label, 1)
+        top_row.addWidget(self._kind_badge)
         top_row.addWidget(self._add_button)
         top_row.addWidget(self._library_button)
         top_row.addWidget(self._clear_button)
 
         layout.addLayout(top_row)
+        layout.addWidget(self._kind_hint_label)
 
         # Dosya listesi
         self._files_scroll = QScrollArea()
@@ -417,7 +400,7 @@ class ConvertPage(QWidget):
     def _make_line_edit(self) -> QLineEdit:
         edit = QLineEdit()
         edit.setObjectName("opInput")
-        edit.setFixedHeight(38)
+        edit.setMinimumHeight(44)
 
         return edit
 
@@ -434,7 +417,7 @@ class ConvertPage(QWidget):
         spin.setValue(value)
         spin.setSuffix(suffix)
         spin.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
-        spin.setFixedHeight(38)
+        spin.setMinimumHeight(44)
 
         return spin
 
@@ -468,11 +451,11 @@ class ConvertPage(QWidget):
     def retranslate_ui(self) -> None:
         tr = self._language_manager.tr
 
-        self._title_label.setText(tr("sidebar.nav.convert"))
-        self._description_label.setText(tr("convert.description"))
+        self._title_label.setText(tr(f"sidebar.nav.{self.KEY}"))
+        self._description_label.setText(tr(f"{self.KEY}.description"))
 
-        self._drop_title_label.setText(tr("convert.drop_title"))
-        self._drop_hint_label.setText(tr("convert.drop_hint"))
+        self._drop_title_label.setText(tr(f"{self.KEY}.drop_title"))
+        self._drop_hint_label.setText(tr(f"{self.KEY}.drop_hint"))
         self._pick_button.setText(tr("convert.pick_files"))
         self._pick_library_button.setText(tr("convert.pick_library"))
         self._library_button.setText(tr("convert.pick_library"))
@@ -508,8 +491,7 @@ class ConvertPage(QWidget):
     def apply_theme(self) -> None:
         self._drop_icon_label.setPixmap(
             qta.icon(
-                "fa5s.exchange-alt",
-                color=self._theme_manager.accent_hex("blue"),
+                self.ICON, color=self._theme_manager.accent_hex("blue")
             ).pixmap(44, 44)
         )
 
@@ -559,19 +541,16 @@ class ConvertPage(QWidget):
         self._rebuild_file_rows(kind)
 
         # Rozet
-        self._kind_badge.setProperty(
-            "accentColor",
-            _KIND_ACCENTS.get(kind, "orange"),
-        )
+        accent = "blue" if kind in _KIND_ICONS else "warning"
+
+        self._kind_badge.setProperty("accentColor", accent)
         self._repolish(self._kind_badge)
 
         self._kind_icon_label.setPixmap(
             qta.icon(
-                _KIND_ICONS.get(kind, "fa5s.exclamation-triangle"),
-                color=self._theme_manager.accent_hex(
-                    _KIND_ACCENTS.get(kind, "orange")
-                ),
-            ).pixmap(16, 16)
+                _KIND_ICONS.get(kind, _WARNING_ICON),
+                color=self._theme_manager.accent_hex(accent),
+            ).pixmap(18, 18)
         )
         self._kind_text_label.setText(tr(f"convert.kind.{kind}"))
         self._kind_hint_label.setText(tr(f"convert.kind_hint.{kind}"))
@@ -732,13 +711,9 @@ class ConvertPage(QWidget):
         tr = self._language_manager.tr
         file_path = Path(path)
 
-        icon_name, accent = type_icon(
-            _EXTENSION_TYPES.get(file_path.suffix.lower())
-        )
-
         row = QFrame()
         row.setObjectName("opFileRow")
-        row.setFixedHeight(56)
+        row.setMinimumHeight(64)
 
         row_layout = QHBoxLayout(row)
         row_layout.setContentsMargins(14, 0, 10, 0)
@@ -746,10 +721,9 @@ class ConvertPage(QWidget):
 
         icon_label = QLabel()
         icon_label.setPixmap(
-            qta.icon(
-                icon_name,
-                color=self._theme_manager.accent_hex(accent),
-            ).pixmap(22, 22)
+            document_icon(
+                _EXTENSION_TYPES.get(file_path.suffix.lower())
+            ).pixmap(FILE_ICON_SIZE, FILE_ICON_SIZE)
         )
 
         text_column = QVBoxLayout()
@@ -820,11 +794,11 @@ class ConvertPage(QWidget):
             self,
             self._language_manager.tr("convert.dialog_title"),
             "",
-            _dialog_filter(),
+            self._dialog_filter(),
         )
 
         if paths:
-            self._add_paths(paths)
+            self.add_files(paths)
 
     def _on_pick_library_clicked(self) -> None:
         if self._runner.is_running:
@@ -835,12 +809,36 @@ class ConvertPage(QWidget):
         paths = PdfPickerDialog.pick_many(
             self,
             documents=backend_gateway.fetch_library_documents(),
-            types=_LIBRARY_TYPES,
+            types=self.SOURCE_TYPES,
             title=tr("convert.library_title"),
             body=tr("convert.library_body"),
         )
 
         if paths:
+            self.add_files(paths)
+
+    def _dialog_filter(self) -> str:
+        extensions = " ".join(
+            f"*{extension}"
+            for extension in sorted(CONVERT_SUPPORTED_EXTENSIONS)
+            if _EXTENSION_TYPES[extension] in self.SOURCE_TYPES
+        )
+
+        return f"{extensions} ({extensions})"
+
+    def _belongs_to_other_page(self, path: str) -> bool:
+        extension = Path(path).suffix.lower()
+
+        return (
+            extension in CONVERT_SUPPORTED_EXTENSIONS
+            and _EXTENSION_TYPES[extension] not in self.SOURCE_TYPES
+        )
+
+    def add_files(self, paths: list[str]) -> None:
+        """Dosyaları listeye ekler; hepsi ters yöne aitse o sayfaya yollar."""
+        if not self._paths and all(map(self._belongs_to_other_page, paths)):
+            self.files_requested.emit(self.OTHER_KEY, paths)
+        else:
             self._add_paths(paths)
 
     def _add_paths(self, paths: list[str]) -> None:
@@ -1021,16 +1019,13 @@ class ConvertPage(QWidget):
         items = []
 
         for document in documents:
-            icon_name, accent = type_icon(document.document_type)
-
             items.append(
                 DialogItem(
                     name=document.display_name,
                     detail=format_document_meta(
                         document, date=document.created_at
                     ),
-                    icon_name=icon_name,
-                    accent=accent,
+                    icon=document_icon(document.document_type),
                 )
             )
 
@@ -1118,7 +1113,7 @@ class ConvertPage(QWidget):
             self._busy_overlay.setGeometry(self.rect())
 
     def dragEnterEvent(self, event) -> None:
-        if not self._runner.is_running and _local_paths_from_mime(
+        if not self._runner.is_running and local_file_paths(
             event.mimeData()
         ):
             event.acceptProposedAction()
@@ -1132,7 +1127,7 @@ class ConvertPage(QWidget):
         event.ignore()
 
     def dragMoveEvent(self, event) -> None:
-        if not self._runner.is_running and _local_paths_from_mime(
+        if not self._runner.is_running and local_file_paths(
             event.mimeData()
         ):
             event.acceptProposedAction()
@@ -1147,7 +1142,7 @@ class ConvertPage(QWidget):
     def dropEvent(self, event) -> None:
         self._drop_overlay.hide()
 
-        paths = _local_paths_from_mime(event.mimeData())
+        paths = local_file_paths(event.mimeData())
 
         if not paths:
             event.ignore()
@@ -1155,4 +1150,13 @@ class ConvertPage(QWidget):
 
         event.acceptProposedAction()
 
-        self._add_paths(paths)
+        self.add_files(paths)
+
+
+class PdfToImagesPage(ConvertPage):
+    """PDF sayfalarını JPG görsellerine dönüştüren sayfa."""
+
+    KEY = "pdf_to_images"
+    OTHER_KEY = "convert"
+    ICON = "fa5s.images"
+    SOURCE_TYPES = ("pdf",)

@@ -50,6 +50,11 @@ class CompressionOutcome:
     # Renk dönüşümü istenmediyse None.
     conversion: ColorConversionSummary | None = None
 
+    # Atlanan görsellerden seçilen sınırları zaten aşmayanlar ve yeniden
+    # kodlanınca küçülmeyenler.
+    within_limits_image_count: int = 0
+    no_gain_image_count: int = 0
+
     @property
     def original_preserved(self) -> bool:
         return self.original_preserved_reason is not None
@@ -101,3 +106,5 @@ class CompressionForecast:
     estimate: PdfCompressionEstimate
     # Hedef boyut verilmediyse None. Görüntüye çevirme hesaba katılmaz.
     reachability: TargetReachability | None
+    # Hedef boyut verildiyse taban ayarının tahmini.
+    smallest: PdfCompressionEstimate | None = None

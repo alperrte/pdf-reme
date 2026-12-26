@@ -67,7 +67,7 @@ class _AngleSpinBox(QDoubleSpinBox):
         super().__init__()
 
         self.setObjectName("opInput")
-        self.setFixedHeight(34)
+        self.setMinimumHeight(40)
         self.setButtonSymbols(QDoubleSpinBox.ButtonSymbols.NoButtons)
         self.setDecimals(_ANGLE_DECIMALS)
         self.setSingleStep(1 / _ANGLE_SCALE)

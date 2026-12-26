@@ -44,7 +44,7 @@ from pdf_reme.presentation.widgets.reorderable_list import ReorderableRowList
 from pdf_reme.presentation.widgets.task_runner import call_in_background
 
 # Satır yüksekliği ve satır arası boşluk.
-_ROW_PITCH = 64
+_ROW_PITCH = 72
 # Yarım satır, listenin kaydığını belli eder.
 _MAX_VISIBLE_ROWS = 2.5
 # Kısa pencerede yer önizlemeye kalır.
@@ -63,7 +63,6 @@ class BatesPage(PreviewToolPage):
     KEY = "bates"
     MULTIPLE = True
     ICON = "fa5s.sort-numeric-down"
-    ACCENT = "orange"
     REJECTS_SIGNED = True
 
     def _init_state(self) -> None:
@@ -101,7 +100,10 @@ class BatesPage(PreviewToolPage):
             self._make_segment, self._make_field, self._make_line_edit
         )
         self._split = PreviewSplit(
-            self._preview, self._settings, self._build_documents_card()
+            self._preview,
+            self._preview.view,
+            self._settings,
+            self._build_documents_card(),
         )
 
         layout.addWidget(self._split, 1)
@@ -627,7 +629,7 @@ class BatesPage(PreviewToolPage):
                 Path(path).name,
                 self._language_manager.tr("bates.range.none"),
                 "fa5s.minus-circle",
-                "orange",
+                "warning",
             )
             for path in result.skipped
         ]

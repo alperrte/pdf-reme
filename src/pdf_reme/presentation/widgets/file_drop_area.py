@@ -1,9 +1,23 @@
+from pathlib import Path
+
 import qtawesome as qta
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QMimeData, Qt
 from PySide6.QtWidgets import QFrame, QLabel, QVBoxLayout, QWidget
 
 from pdf_reme.presentation.i18n import get_language_manager
 from pdf_reme.presentation.theme import get_theme_manager
+
+
+def local_file_paths(mime_data: QMimeData) -> list[str]:
+    """Sürüklenen öğelerden bu bilgisayarda bulunan dosyalar."""
+    if not mime_data.hasUrls():
+        return []
+
+    return [
+        url.toLocalFile()
+        for url in mime_data.urls()
+        if url.isLocalFile() and Path(url.toLocalFile()).is_file()
+    ]
 
 
 class DropOverlay(QFrame):

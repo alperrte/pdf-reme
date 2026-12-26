@@ -1,9 +1,7 @@
 import qtawesome as qta
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QFrame,
-    QGraphicsDropShadowEffect,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -12,7 +10,7 @@ from PySide6.QtWidgets import (
 )
 
 from pdf_reme.infrastructure.database.models.document import Document
-from pdf_reme.presentation.document_format import type_icon
+from pdf_reme.presentation.document_icons import document_icon
 from pdf_reme.presentation.i18n import get_language_manager
 from pdf_reme.presentation.theme import get_theme_manager
 from pdf_reme.presentation.thumbnails import show_image_thumbnail
@@ -20,19 +18,17 @@ from pdf_reme.presentation.widgets.elided_label import ElidedLabel
 from pdf_reme.presentation.widgets.icon_button import describe_button
 from pdf_reme.presentation.widgets.selection_check import SelectionCheck
 
-CARD_SHADOW_BLUR_REST = 20
-CARD_SHADOW_BLUR_HOVER = 34
-CARD_SHADOW_Y_REST = 4
-CARD_SHADOW_Y_HOVER = 10
-
 _FAVORITE_COLOR = "#F5A623"
 
-_ICON_BOX_SIZE = 48
+_ICON_SIZE = 44
+_ICON_BOX_SIZE = 52
 _THUMBNAIL_BOX_SIZE = 64
 _ICON_BOX_RADIUS = 12
 
 _MARGIN_X = 16
-_MARGIN_Y = 14
+_MARGIN_Y = 12
+
+_ACTION_BUTTON_SIZE = 38
 
 OPEN_KEYS = (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space)
 
@@ -77,9 +73,7 @@ class DocumentCard(QFrame):
         self._selection_mode = False
         self._box_size = _box_size(document)
 
-        self._icon_name, self._icon_accent = type_icon(
-            document.document_type
-        )
+        self._document_type = document.document_type
 
         self._image_path = (
             document.stored_path
@@ -121,23 +115,11 @@ class DocumentCard(QFrame):
 
         layout.addWidget(self._selection_check)
 
-        icon_container = QFrame()
-
-        icon_container.setObjectName("dashboardActionIconContainer")
-
-        icon_container.setProperty("accentColor", self._icon_accent)
-
-        icon_container.setFixedSize(self._box_size, self._box_size)
-
-        icon_layout = QVBoxLayout(icon_container)
-
-        icon_layout.setContentsMargins(0, 0, 0, 0)
-
         self._icon_label = QLabel()
 
-        self._icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._icon_label.setFixedSize(self._box_size, self._box_size)
 
-        icon_layout.addWidget(self._icon_label)
+        self._icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         text_container = QWidget()
 
@@ -167,7 +149,7 @@ class DocumentCard(QFrame):
 
         self._reveal_button.setObjectName("documentCardIconButton")
 
-        self._reveal_button.setFixedSize(34, 34)
+        self._reveal_button.setFixedSize(_ACTION_BUTTON_SIZE, _ACTION_BUTTON_SIZE)
 
         self._reveal_button.setCursor(Qt.CursorShape.PointingHandCursor)
 
@@ -178,7 +160,7 @@ class DocumentCard(QFrame):
         if self._variant == "trash":
             self._restore_button = QPushButton()
 
-            self._restore_button.setObjectName("recentDocumentOpenButton")
+            self._restore_button.setObjectName("opSecondaryButton")
 
             self._restore_button.setCursor(Qt.CursorShape.PointingHandCursor)
 
@@ -192,7 +174,7 @@ class DocumentCard(QFrame):
 
             self._delete_forever_button.setProperty("danger", True)
 
-            self._delete_forever_button.setFixedSize(34, 34)
+            self._delete_forever_button.setFixedSize(_ACTION_BUTTON_SIZE, _ACTION_BUTTON_SIZE)
 
             self._delete_forever_button.setCursor(Qt.CursorShape.PointingHandCursor)
 
@@ -208,7 +190,7 @@ class DocumentCard(QFrame):
 
             self._favorite_button.setObjectName("documentCardIconButton")
 
-            self._favorite_button.setFixedSize(34, 34)
+            self._favorite_button.setFixedSize(_ACTION_BUTTON_SIZE, _ACTION_BUTTON_SIZE)
 
             self._favorite_button.setCursor(Qt.CursorShape.PointingHandCursor)
 
@@ -220,7 +202,7 @@ class DocumentCard(QFrame):
 
             self._trash_button.setObjectName("documentCardIconButton")
 
-            self._trash_button.setFixedSize(34, 34)
+            self._trash_button.setFixedSize(_ACTION_BUTTON_SIZE, _ACTION_BUTTON_SIZE)
 
             self._trash_button.setCursor(Qt.CursorShape.PointingHandCursor)
 
@@ -238,7 +220,7 @@ class DocumentCard(QFrame):
 
         self._actions_widget.setLayout(button_row)
 
-        layout.addWidget(icon_container)
+        layout.addWidget(self._icon_label)
         layout.addWidget(text_container, 1)
         layout.addWidget(self._actions_widget)
 
@@ -298,15 +280,14 @@ class DocumentCard(QFrame):
             _ICON_BOX_RADIUS,
         ):
             self._icon_label.setPixmap(
-                qta.icon(
-                    self._icon_name,
-                    color=self._theme_manager.accent_hex(self._icon_accent),
-                ).pixmap(24, 24)
+                document_icon(self._document_type).pixmap(
+                    _ICON_SIZE, _ICON_SIZE
+                )
             )
 
         if self._variant == "trash":
             self._delete_forever_button.setIcon(
-                qta.icon("fa5s.trash", color="#E5484D")
+                qta.icon("fa5s.trash", color=self._theme_manager.accent_hex("red"))
             )
 
             self._restore_button.setIcon(
@@ -333,8 +314,6 @@ class DocumentCard(QFrame):
                     color=self._theme_manager.icon_color(),
                 )
             )
-
-        self._apply_shadow(hovered=False)
 
     @property
     def document_id(self) -> str:
@@ -426,28 +405,3 @@ class DocumentCard(QFrame):
                 self.open_requested.emit(self._document_id)
 
         super().mouseReleaseEvent(event)
-
-    def _apply_shadow(self, *, hovered: bool) -> None:
-        shadow = QGraphicsDropShadowEffect(self)
-
-        shadow.setBlurRadius(
-            CARD_SHADOW_BLUR_HOVER if hovered else CARD_SHADOW_BLUR_REST
-        )
-
-        shadow.setXOffset(0)
-
-        shadow.setYOffset(CARD_SHADOW_Y_HOVER if hovered else CARD_SHADOW_Y_REST)
-
-        shadow.setColor(QColor(self._theme_manager.shadow_color()))
-
-        self.setGraphicsEffect(shadow)
-
-    def enterEvent(self, event) -> None:
-        self._apply_shadow(hovered=True)
-
-        super().enterEvent(event)
-
-    def leaveEvent(self, event) -> None:
-        self._apply_shadow(hovered=False)
-
-        super().leaveEvent(event)

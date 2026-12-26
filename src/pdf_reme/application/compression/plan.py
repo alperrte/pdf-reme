@@ -1,6 +1,9 @@
 from dataclasses import dataclass
 from enum import Enum
 
+# Görselin, seçilen sınırları zaten aşmadığı için korunduğu gerekçe.
+WITHIN_DPI_LIMIT = "already_within_dpi_limit"
+
 
 class ImageCompressionAction(str, Enum):
     KEEP = "keep"
@@ -33,6 +36,10 @@ class ImageCompressionPlan:
     @property
     def resizes_image(self) -> bool:
         return self.action == ImageCompressionAction.DOWNSAMPLE
+
+    @property
+    def within_limits(self) -> bool:
+        return self.reason == WITHIN_DPI_LIMIT
 
 
 @dataclass(frozen=True)

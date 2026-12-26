@@ -56,7 +56,7 @@ from pdf_reme.application.compression.target_optimizer import (
     assess_target,
     options_at,
 )
-from pdf_reme.application.pdf_analysis import PdfAnalysisResult
+from pdf_reme.application.pdf_analysis import PageSample, PdfAnalysisResult
 from pdf_reme.infrastructure.pdf.output_publisher import OutputPublisher
 from pdf_reme.infrastructure.pdf.pdf_analysis_service import (
     PdfAnalysisService,
@@ -67,6 +67,7 @@ from pdf_reme.infrastructure.pdf.pdf_compression_estimator import (
 from pdf_reme.infrastructure.pdf.pdf_output_validator import (
     PdfOutputValidator,
 )
+from pdf_reme.infrastructure.pdf.pdf_page_sampler import write_page_sample
 from pdf_reme.infrastructure.pdf.pdf_raster_compressor import (
     PdfRasterCompressor,
 )
@@ -278,6 +279,12 @@ class PdfCompressionPipeline:
             ),
             elapsed_seconds=time.perf_counter() - started,
             conversion=conversion,
+            within_limits_image_count=(
+                0 if counted is None else counted.within_limits_image_count
+            ),
+            no_gain_image_count=(
+                0 if counted is None else counted.no_gain_image_count
+            ),
         )
 
     def analyze(
@@ -318,19 +325,72 @@ class PdfCompressionPipeline:
                 conversion=conversion,
             )
 
+    def quick_analyze(
+        self,
+        source_path: str | Path,
+        color_mode: ColorMode,
+        cancellation: CancellationToken | None = None,
+    ) -> PdfAnalysisResult | None:
+        """`analyze`in renk çevirirken yalnızca birkaç sayfayı inceleyen,
+        sonucu yaklaşık olan hali. Örneklemek zaman kazandırmıyorsa None."""
+        source = Path(source_path)
+        token = cancellation or CancellationToken()
+        check_source_file(source)
+        fingerprint = source_fingerprint(source)
+
+        with TemporaryDirectory(
+            prefix="pdf-reme-",
+            ignore_cleanup_errors=True,
+        ) as directory:
+            workspace = Path(directory)
+            sample = workspace / "sample.pdf"
+
+            try:
+                with open_compressible_source(source) as pdf:
+                    page_count = len(pdf.pages)
+                    scale = write_page_sample(pdf, sample, token)
+            except pikepdf.PdfError as error:
+                raise source_rejected(
+                    CompressionErrorReason.SOURCE_CORRUPT
+                ) from error
+
+            if scale is None:
+                return None
+
+            sample_fingerprint = source_fingerprint(sample)
+            base, conversion = self._convert_colors(
+                sample,
+                sample_fingerprint,
+                workspace,
+                color_mode,
+                token,
+                lambda stage, ratio: None,
+            )
+            ensure_source_unchanged(source, fingerprint)
+
+            return replace(
+                self._analyze(base, token),
+                source_path=source,
+                page_count=page_count,
+                conversion=replace(
+                    conversion, source_size_bytes=fingerprint[0]
+                ),
+                page_sample=PageSample(
+                    fingerprint[0], sample_fingerprint[0], scale
+                ),
+            )
+
     def forecast(
         self,
         analysis: PdfAnalysisResult,
         options: PdfCompressionOptions,
     ) -> CompressionForecast:
         """Dosyaya dokunmaz; seçenek değiştikçe yeniden çağrılabilir."""
-        reachability = None
+        reachability = smallest = None
 
         if options.target_size_bytes is not None:
-            reachability = assess_target(
-                self._estimate(analysis, options_at(options, 1.0)),
-                options.target_size_bytes,
-            )
+            smallest = self._estimate(analysis, options_at(options, 1.0))
+            reachability = assess_target(smallest, options.target_size_bytes)
 
         return CompressionForecast(
             analysis,
@@ -341,6 +401,7 @@ class PdfCompressionPipeline:
                 original_size_bytes=analysis.original_size_bytes,
             ),
             reachability,
+            smallest,
         )
 
     def _estimate(

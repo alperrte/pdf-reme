@@ -25,6 +25,7 @@ from pdf_reme.presentation.document_format import (
 from pdf_reme.presentation.i18n import get_language_manager
 from pdf_reme.presentation.release_notes import short_notes
 from pdf_reme.presentation.runtime_paths import downloads_dir, updates_dir
+from pdf_reme.presentation.stylesheet import scaled_text
 from pdf_reme.presentation.update_checker import UpdateResult
 from pdf_reme.presentation.update_downloader import (
     DownloadError,
@@ -108,7 +109,7 @@ class UpdateDialog(CardDialog):
         downloader: UpdateDownloader | None = None,
         current_version: str = APP_VERSION,
     ) -> None:
-        super().__init__(parent, _DIALOG_WIDTH)
+        super().__init__(parent, scaled_text(_DIALOG_WIDTH))
 
         self._result = result
         self._language = get_language_manager().current_language
@@ -246,7 +247,9 @@ class UpdateDialog(CardDialog):
         scroll.setWidget(container)
 
         # Kart genişliğinden iç boşluklar ve 1 px kenarlık düşülür.
-        height = rows.heightForWidth(_DIALOG_WIDTH - 2 * _CARD_PADDING - 2)
+        height = rows.heightForWidth(
+            scaled_text(_DIALOG_WIDTH) - 2 * _CARD_PADDING - 2
+        )
         scroll.setFixedHeight(min(height, _NOTES_MAX_HEIGHT))
 
         if height <= _NOTES_MAX_HEIGHT:

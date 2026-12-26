@@ -16,22 +16,20 @@ from PySide6.QtWidgets import (
 )
 
 from pdf_reme.infrastructure.database.models.document import Document
-from pdf_reme.presentation.document_format import (
-    format_document_meta,
-    type_icon,
-)
+from pdf_reme.presentation.document_format import format_document_meta
+from pdf_reme.presentation.document_icons import document_icon
 from pdf_reme.presentation.i18n import get_language_manager
 from pdf_reme.presentation.theme import get_theme_manager
 from pdf_reme.presentation.widgets.elided_label import ElidedLabel
 from pdf_reme.presentation.widgets.selection_check import SelectionCheck
 
 _SHADOW_MARGIN = 26
-_DIALOG_WIDTH = 480
-_ROW_HEIGHT = 58
+_DIALOG_WIDTH = 540
+_ROW_HEIGHT = 64
 _ROW_SPACING = 4
 # QListWidget boşluğu her satırın hem üstüne hem altına koyar.
 _ROW_STEP = _ROW_HEIGHT + 2 * _ROW_SPACING
-_LIST_HEIGHT = 292
+_LIST_HEIGHT = 328
 
 
 def _document_meta(document: Document) -> str:
@@ -254,13 +252,8 @@ class PdfPickerDialog(QDialog):
             self._row_checks[document.stored_path] = check
 
         icon_label = QLabel()
-        icon_name, accent = type_icon(document.document_type)
-
         icon_label.setPixmap(
-            qta.icon(
-                icon_name,
-                color=self._theme_manager.accent_hex(accent),
-            ).pixmap(20, 20)
+            document_icon(document.document_type).pixmap(28, 28)
         )
 
         text_column = QVBoxLayout()

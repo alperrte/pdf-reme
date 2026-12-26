@@ -17,7 +17,7 @@ from pdf_reme.infrastructure.pdf.pypdf_errors import PDF_READ_ERRORS
 from pdf_reme.presentation.i18n import get_language_manager
 
 _SHADOW_MARGIN = 26
-_DIALOG_WIDTH = 420
+_DIALOG_WIDTH = 480
 
 
 class EncryptedPdfPasswordDialog(QDialog):
@@ -100,7 +100,7 @@ class EncryptedPdfPasswordDialog(QDialog):
 
         self._password = QLineEdit()
         self._password.setObjectName("opInput")
-        self._password.setFixedHeight(38)
+        self._password.setMinimumHeight(44)
         self._password.setEchoMode(QLineEdit.EchoMode.Password)
         self._password.setPlaceholderText(
             tr("tool.encrypted_dialog.placeholder")

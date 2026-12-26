@@ -19,14 +19,17 @@ from pdf_reme.infrastructure.pdf.pypdf_errors import PDF_READ_ERRORS
 from pdf_reme.presentation import backend_gateway
 from pdf_reme.presentation.document_format import (
     format_file_size,
-    type_icon,
 )
+from pdf_reme.presentation.document_icons import document_icon
 from pdf_reme.presentation.pages.document_list_page import DocumentListPage
 from pdf_reme.presentation.widgets.app_dialog import AppDialog, DialogItem
 from pdf_reme.presentation.widgets.encrypted_pdf_password_dialog import (
     EncryptedPdfPasswordDialog,
 )
-from pdf_reme.presentation.widgets.file_drop_area import DropOverlay
+from pdf_reme.presentation.widgets.file_drop_area import (
+    DropOverlay,
+    local_file_paths,
+)
 from pdf_reme.presentation.widgets.selection_bar import BulkAction
 from pdf_reme.presentation.widgets.task_runner import call_in_background
 
@@ -51,17 +54,6 @@ def _file_dialog_filter() -> str:
         f"*{extension}" for extension in SUPPORTED_EXTENSIONS
     )
     return f"{extensions} ({extensions})"
-
-
-def _local_paths_from_mime(mime_data) -> list[str]:
-    if not mime_data.hasUrls():
-        return []
-
-    return [
-        url.toLocalFile()
-        for url in mime_data.urls()
-        if url.isLocalFile() and Path(url.toLocalFile()).is_file()
-    ]
 
 
 class LibraryPage(DocumentListPage):
@@ -142,7 +134,7 @@ class LibraryPage(DocumentListPage):
             self._drop_overlay.setGeometry(self.rect())
 
     def dragEnterEvent(self, event) -> None:
-        if _local_paths_from_mime(event.mimeData()):
+        if local_file_paths(event.mimeData()):
             event.acceptProposedAction()
 
             self._drop_overlay.setGeometry(self.rect())
@@ -154,7 +146,7 @@ class LibraryPage(DocumentListPage):
         event.ignore()
 
     def dragMoveEvent(self, event) -> None:
-        if _local_paths_from_mime(event.mimeData()):
+        if local_file_paths(event.mimeData()):
             event.acceptProposedAction()
         else:
             event.ignore()
@@ -167,7 +159,7 @@ class LibraryPage(DocumentListPage):
     def dropEvent(self, event) -> None:
         self._drop_overlay.hide()
 
-        paths = _local_paths_from_mime(event.mimeData())
+        paths = local_file_paths(event.mimeData())
 
         if not paths:
             event.ignore()
@@ -183,10 +175,6 @@ class LibraryPage(DocumentListPage):
     def _dialog_item_for(self, path: str) -> DialogItem:
         file_path = Path(path)
 
-        icon_name, accent = type_icon(
-            SUPPORTED_EXTENSIONS.get(file_path.suffix.lower())
-        )
-
         try:
             size_text = format_file_size(file_path.stat().st_size)
         except OSError:
@@ -195,8 +183,9 @@ class LibraryPage(DocumentListPage):
         return DialogItem(
             name=file_path.name,
             detail=size_text,
-            icon_name=icon_name,
-            accent=accent,
+            icon=document_icon(
+                SUPPORTED_EXTENSIONS.get(file_path.suffix.lower())
+            ),
         )
 
     def _confirm_and_import(self, paths: list[str]) -> None:

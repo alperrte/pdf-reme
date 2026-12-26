@@ -103,12 +103,6 @@ class PreviewToolPage(PdfToolPage):
         self._session.failed.connect(self._on_preview_failed)
         self._session.busy_changed.connect(self._preview.set_updating)
 
-    def resizeEvent(self, event) -> None:
-        super().resizeEvent(event)
-
-        margins = self.layout().contentsMargins()
-        self._split.fit_to(self.width() - margins.left() - margins.right())
-
     def hideEvent(self, event) -> None:
         super().hideEvent(event)
 
@@ -133,7 +127,7 @@ class PreviewToolPage(PdfToolPage):
     def _retranslate_content(self) -> None:
         tr = self._language_manager.tr
 
-        self._title_label.setText(tr(f"{self.KEY}.title"))
+        self._title_label.setText(tr(f"sidebar.nav.{self.KEY}"))
         self._preview.retranslate_ui()
         self._reset_button.setText(tr(f"{self.KEY}.reset"))
         self._run_button.setText(tr(f"{self.KEY}.action"))

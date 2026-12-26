@@ -19,7 +19,10 @@ from pdf_reme.presentation import app_settings, backend_gateway
 from pdf_reme.presentation.i18n import get_language_manager
 from pdf_reme.presentation.pages.bates_page import BatesPage
 from pdf_reme.presentation.pages.compress_page import CompressPage
-from pdf_reme.presentation.pages.convert_page import ConvertPage
+from pdf_reme.presentation.pages.convert_page import (
+    ConvertPage,
+    PdfToImagesPage,
+)
 from pdf_reme.presentation.pages.dashboard_page import DashboardPage
 from pdf_reme.presentation.pages.edit_page import EditPage
 from pdf_reme.presentation.pages.enhance_page import EnhancePage
@@ -32,6 +35,7 @@ from pdf_reme.presentation.pages.settings_page import SettingsPage
 from pdf_reme.presentation.pages.split_page import SplitPage
 from pdf_reme.presentation.pages.trash_page import TrashPage
 from pdf_reme.presentation.pages.viewer_page import ViewerPage
+from pdf_reme.presentation.stylesheet import load_stylesheet
 from pdf_reme.presentation.theme import get_theme_manager
 from pdf_reme.presentation.update_flow import UpdateFlow
 from pdf_reme.presentation.widgets.focus_ring import FocusRing
@@ -54,6 +58,7 @@ PAGE_CLASSES: dict[str, type[QWidget]] = {
     "viewer": ViewerPage,
     "edit": EditPage,
     "convert": ConvertPage,
+    "pdf_to_images": PdfToImagesPage,
     "merge": MergePage,
     "split": SplitPage,
     "compress": CompressPage,
@@ -235,6 +240,7 @@ class MainWindow(QMainWindow):
         elif isinstance(page, SettingsPage):
             page.defaults_changed.connect(self._apply_tool_defaults)
             page.update_requested.connect(self._update_flow.show_update)
+            page.text_size_changed.connect(self._apply_text_size)
 
         # Ortak gezinme sinyalleri: yalnızca gerek duyan sayfalar tanımlar.
         if hasattr(page, "page_requested"):
@@ -242,6 +248,9 @@ class MainWindow(QMainWindow):
 
         if hasattr(page, "document_open_requested"):
             page.document_open_requested.connect(self._open_document)
+
+        if hasattr(page, "files_requested"):
+            page.files_requested.connect(self._open_files)
 
     def closeEvent(self, event) -> None:
         # Arka plan işi sürerken pencere kapanırsa iş parçacığı yarıda kalmasın;
@@ -345,6 +354,10 @@ class MainWindow(QMainWindow):
             QDesktopServices.openUrl(
                 QUrl.fromLocalFile(document.stored_path)
             )
+
+    def _open_files(self, page_key: str, paths: list[str]) -> None:
+        self.show_page(page_key)
+        self._pages[page_key].add_files(paths)
 
     def _on_language_changed(
         self,
@@ -464,6 +477,13 @@ class MainWindow(QMainWindow):
                 app.styleSheet()
             )
 
+        self._refresh_theme()
+
+    def _apply_text_size(self) -> None:
+        load_stylesheet(QApplication.instance())
+        self._refresh_theme()
+
+    def _refresh_theme(self) -> None:
         self.sidebar.apply_theme()
 
         for page in self._pages.values():

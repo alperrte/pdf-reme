@@ -26,7 +26,7 @@ class _Spinner(QWidget):
         super().__init__(parent)
 
         self._angle = 0
-        self._color = QColor("#2563EB")
+        self._color = QColor(get_theme_manager().accent_hex("blue"))
 
         self.setFixedSize(_SPINNER_SIZE, _SPINNER_SIZE)
 

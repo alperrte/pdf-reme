@@ -4,10 +4,11 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import QObject
-from PySide6.QtGui import QFontDatabase, QIcon
+from PySide6.QtGui import QFont, QFontDatabase, QIcon
 from PySide6.QtWidgets import QApplication, QWidget
 
 from pdf_reme.presentation.icons import use_only_app_icon_fonts
+from pdf_reme.presentation.stylesheet import load_stylesheet
 from pdf_reme.presentation.theme import get_theme_manager
 from pdf_reme.presentation.widgets.task_runner import (
     TaskRunner,
@@ -24,9 +25,9 @@ BASE_DIR = Path(__file__).resolve().parent
 # yüzlerce kat hızlı verir.
 _WINDOWS_QT_PLATFORM = "windows:fontengine=gdi"
 
-# Plus Jakarta Sans'ın boşluğu gövde metninde 2 piksele yuvarlanır ve
-# kelimeler bitişik görünür.
+# Plus Jakarta Sans'ın boşluğu dardır; ekran yazısında kelimeler bitişik görünür.
 _EXTRA_WORD_SPACING = 1
+
 # Arayüz tek bir çizimde defalarca Python'a döner ve her seferinde arka plan
 # işinin sırasını bırakmasını bekler. Varsayılan 5 ms'lik bekleyişler birikip
 # görünür takılma olur.
@@ -41,32 +42,6 @@ def get_app_icon() -> QIcon:
             / "images"
             / "icon.png"
         )
-    )
-
-
-def load_stylesheet(
-    app: QApplication,
-) -> None:
-    qss_path = (
-        BASE_DIR
-        / "resources"
-        / "styles"
-        / "app.qss"
-    )
-
-    if not qss_path.exists():
-        print(
-            f"UYARI: QSS bulunamadı: {qss_path}"
-        )
-
-        return
-
-    stylesheet = qss_path.read_text(
-        encoding="utf-8"
-    )
-
-    app.setStyleSheet(
-        stylesheet
     )
 
 
@@ -99,6 +74,11 @@ def load_fonts() -> None:
             )
 
     app_font = QApplication.font()
+    # Tam hinting harf genişliklerini tam piksele yuvarlar; aralıklar bozulur ve
+    # yazı bulanık görünür. Yalnızca dikey hinting aralıkları korur.
+    app_font.setHintingPreference(
+        QFont.HintingPreference.PreferVerticalHinting
+    )
     app_font.setWordSpacing(_EXTRA_WORD_SPACING)
     QApplication.setFont(app_font)
 

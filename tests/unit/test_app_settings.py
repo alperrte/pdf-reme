@@ -198,3 +198,16 @@ def test_unreadable_trash_retention_start_begins_again():
 
     assert app_settings.trash_retention_start(now) == now
     assert app_settings.trash_retention_start(now + timedelta(days=1)) == now
+
+
+def test_text_size_is_stored_and_unknown_values_are_ignored():
+    assert app_settings.text_size() == "normal"
+
+    app_settings.set_text_size("xlarge")
+    assert app_settings.text_size() == "xlarge"
+
+    app_settings.set_text_size("huge")
+    assert app_settings.text_size() == "xlarge"
+
+    QSettings().setValue(app_settings._KEY_TEXT_SIZE, "broken")
+    assert app_settings.text_size() == "normal"

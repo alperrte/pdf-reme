@@ -29,14 +29,17 @@ from pdf_reme.application.compression.options import (
     PdfCompressionOptions,
 )
 from pdf_reme.application.compression.presets import (
+    STRONG_QUALITY_FLOOR,
     get_preset_options,
     quality_floor,
 )
+from pdf_reme.application.compression.result import CompressionForecast
 from pdf_reme.application.compression.selection import MIN_SAVINGS_RATIO
 from pdf_reme.application.compression.target_optimizer import TargetReachability
+from pdf_reme.application.pdf_analysis import PdfAnalysisResult
 from pdf_reme.presentation import app_settings, backend_gateway
 from pdf_reme.presentation.backend_gateway import OperationError
-from pdf_reme.presentation.document_format import localize_number
+from pdf_reme.presentation.document_format import file_version, localize_number
 from pdf_reme.presentation.pages.pdf_tool_page import PdfToolPage
 from pdf_reme.presentation.widgets.option_check_box import OptionCheckBox
 from pdf_reme.presentation.widgets.task_runner import (
@@ -102,7 +105,6 @@ class CompressPage(PdfToolPage):
     KEY = "compress"
     MULTIPLE = False
     ICON = "fa5s.compress-arrows-alt"
-    ACCENT = "orange"
     REJECTS_SIGNED = True
 
     def _init_state(self) -> None:
@@ -113,9 +115,15 @@ class CompressPage(PdfToolPage):
         # Geç gelen eski sonuç bu sıra numarasıyla ayırt edilir.
         self._analysis_id = 0
         self._running_analysis_id = 0
-        self._analysis = None
+        # Örnek sayfalara dayanan ön inceleme de olabilir; tam inceleme
+        # arkasından gelir.
+        self._analysis: PdfAnalysisResult | None = None
         self._analysis_error: str | None = None
         self._analyzed_color_mode = ColorMode.ORIGINAL
+        self._quick_analysis_done = True
+        self._file_version: tuple[int, int] | None = None
+        # Seçili dosyanın tam incelemeleri; mod değişince yinelenmez.
+        self._full_analyses: dict[ColorMode, PdfAnalysisResult] = {}
         self._custom_values: tuple[str, ...] | None = None
         self._unit = "MB"
         self._closing = False
@@ -182,6 +190,7 @@ class CompressPage(PdfToolPage):
         self._estimate_info = _make_label("opHint")
         self._estimate_headline = _make_label("opFileName")
         self._reach_label = _make_label("opHint")
+        self._reach_advice = _make_label("opHint")
         self._estimate_note = _make_label("opHint")
         self._estimate_warning = _make_label("opWarning")
 
@@ -190,6 +199,7 @@ class CompressPage(PdfToolPage):
             self._estimate_info,
             self._estimate_headline,
             self._reach_label,
+            self._reach_advice,
             self._estimate_note,
             self._estimate_warning,
         ):
@@ -314,7 +324,7 @@ class CompressPage(PdfToolPage):
 
         for unit, button in self._unit_buttons.items():
             button.setText(unit)
-            button.setFixedHeight(self._target_input.height())
+            button.setMinimumHeight(self._target_input.minimumHeight())
             button.clicked.connect(self._on_unit_changed)
 
         self._unit_buttons[self._unit].setChecked(True)
@@ -327,9 +337,12 @@ class CompressPage(PdfToolPage):
 
         self._target_error = _make_label("opWarning")
         self._floor_hint = _make_label("opHint")
+        self._quality_check = OptionCheckBox()
+        self._quality_check.toggled.connect(self._update_view)
 
         column.addLayout(row)
         column.addWidget(self._target_error)
+        column.addWidget(self._quality_check)
         column.addWidget(self._floor_hint)
 
         return self._target_box
@@ -343,6 +356,7 @@ class CompressPage(PdfToolPage):
             self._target_check,
             self._target_input,
             *self._unit_buttons.values(),
+            self._quality_check,
             self._raster_check,
             self._name_input,
             self._compress_button,
@@ -443,6 +457,17 @@ class CompressPage(PdfToolPage):
 
         return round(value * _UNIT_BYTES[self._unit]) or None
 
+    def _can_lower_quality(self) -> bool:
+        """Hedef için girilen kalitenin altına inmenin bir etkisi var mı."""
+        quality = _parse_int(self._quality_input.text())
+
+        return (
+            self._target_check.isChecked()
+            and self._level() == CompressionProfile.CUSTOM.value
+            and quality is not None
+            and quality > STRONG_QUALITY_FLOOR
+        )
+
     def _options(self) -> PdfCompressionOptions | None:
         """Hedef dışındaki seçenekler; alanlardan biri geçersizse None."""
         values = [_parse_int(edit.text()) for edit in self._number_inputs()]
@@ -456,6 +481,10 @@ class CompressPage(PdfToolPage):
                 *values,
                 allow_raster_fallback=self._raster_check.isChecked(),
                 color_mode=self._color_mode(),
+                allow_quality_reduction=(
+                    self._quality_check.isChecked()
+                    and self._can_lower_quality()
+                ),
             )
         except ValueError:
             return None
@@ -575,6 +604,7 @@ class CompressPage(PdfToolPage):
             )
 
         self._target_box.setVisible(self._target_check.isChecked())
+        self._quality_check.setVisible(self._can_lower_quality())
         _set_optional_text(
             self._target_error,
             tr("compress.invalid_target") if invalid else "",
@@ -583,7 +613,7 @@ class CompressPage(PdfToolPage):
 
     def _update_estimate(self) -> None:
         tr = self._language_manager.tr
-        info = headline = reach = note = warning = ""
+        info = headline = reach = advice = note = warning = ""
 
         if self._analysis_error is not None:
             headline = tr("compress.estimate.failed")
@@ -598,44 +628,62 @@ class CompressPage(PdfToolPage):
                 headline = tr("compress.estimate.converting")
 
         else:
-            info = tr("compress.estimate.info").format(
-                size=self._format_size(self._analysis.original_size_bytes),
-                pages=self._analysis.page_count,
-                images=self._analysis.image_count,
-            )
-            masks = self._analysis.stencil_mask_count
-
-            if masks:
-                info += tr("compress.estimate.masks").format(
-                    count=masks,
-                    size=self._format_size(self._analysis.stencil_mask_bytes),
-                )
-
+            info = self._document_info()
             options = self._options()
 
             if options is None:
                 headline = tr("compress.estimate.invalid")
             else:
-                headline, reach, note = self._forecast_texts(options)
+                headline, reach, advice, note = self._forecast_texts(options)
 
-            warning = " ".join(self._kept_page_texts(self._analysis.conversion))
+            if self._is_analysis_complete():
+                warning = " ".join(
+                    self._kept_page_texts(self._analysis.conversion)
+                )
 
         _set_optional_text(self._estimate_info, info)
         self._estimate_headline.setText(headline)
         _set_optional_text(self._reach_label, reach)
+        _set_optional_text(self._reach_advice, advice)
         _set_optional_text(self._estimate_note, note)
         _set_optional_text(self._estimate_warning, warning)
+
+    def _document_info(self) -> str:
+        """Örnek sayfaların görsel sayısı belgeninki değildir; onun yerine
+        varsa özgün renklerin incelemesi anlatılır."""
+        analysis = self._analysis
+
+        if not self._is_analysis_complete():
+            analysis = self._full_analyses.get(ColorMode.ORIGINAL)
+
+        if analysis is None:
+            return ""
+
+        tr = self._language_manager.tr
+        info = tr("compress.estimate.info").format(
+            size=self._format_size(analysis.original_size_bytes),
+            pages=analysis.page_count,
+            images=analysis.image_count,
+        )
+
+        if analysis.stencil_mask_count:
+            info += tr("compress.estimate.masks").format(
+                count=analysis.stencil_mask_count,
+                size=self._format_size(analysis.stencil_mask_bytes),
+            )
+
+        return info
 
     def _forecast_texts(
         self,
         options: PdfCompressionOptions,
-    ) -> tuple[str, str, str]:
-        """(tahmin, hedefe ulaşılabilirlik, not). PDF yeniden taranmaz ve
+    ) -> tuple[str, str, str, str]:
+        """(tahmin, hedefe ulaşılabilirlik, öneri, not). PDF yeniden taranmaz ve
         hesap birkaç ms sürdüğü için arayüz iş parçacığında yapılır."""
         tr = self._language_manager.tr
+        options = replace(options, target_size_bytes=self._target_bytes())
         forecast = backend_gateway.forecast_compression(
-            self._analysis,
-            replace(options, target_size_bytes=self._target_bytes()),
+            self._analysis, options
         )
         reachability = forecast.reachability
 
@@ -646,7 +694,7 @@ class CompressPage(PdfToolPage):
             if conversion is not None and conversion.changed:
                 key = "met_by_conversion"
 
-            return tr(f"compress.estimate.reach.{key}"), "", ""
+            return tr(f"compress.estimate.reach.{key}"), "", "", ""
 
         estimate = forecast.estimate
         best = estimate.best_case_savings_percent
@@ -683,7 +731,52 @@ class CompressPage(PdfToolPage):
             else "compress.estimate.disclaimer"
         )
 
-        return headline, reach, note
+        if not self._is_analysis_complete():
+            note = tr("compress.estimate.preliminary")
+
+        return headline, reach, self._target_advice(options, forecast), note
+
+    def _target_advice(
+        self,
+        options: PdfCompressionOptions,
+        forecast: CompressionForecast,
+    ) -> str:
+        """Hedef kesin görünmüyorsa inilebilecek boyut ve hedefe
+        yaklaştıracak seçenek. Hiçbir seçenek kendiliğinden açılmaz."""
+        if forecast.smallest is None or forecast.reachability not in (
+            TargetReachability.UNCERTAIN,
+            TargetReachability.UNLIKELY,
+        ):
+            return ""
+
+        tr = self._language_manager.tr
+        advice = [
+            tr("compress.estimate.smallest").format(
+                size=self._format_size(
+                    forecast.smallest.estimated_midpoint_bytes
+                )
+            )
+        ]
+
+        if self._can_lower_quality() and not options.allow_quality_reduction:
+            lowered = backend_gateway.forecast_compression(
+                self._analysis, replace(options, allow_quality_reduction=True)
+            )
+            key = "lower_quality"
+
+            if lowered.reachability is TargetReachability.UNLIKELY:
+                key = "lower_quality_insufficient"
+
+            advice.append(
+                tr(f"compress.estimate.{key}").format(
+                    option=tr("compress.quality_check"),
+                    size=self._format_size(
+                        lowered.smallest.estimated_midpoint_bytes
+                    ),
+                )
+            )
+
+        return " ".join(advice)
 
     def _kept_page_texts(
         self,
@@ -745,6 +838,7 @@ class CompressPage(PdfToolPage):
 
         self._unit_caption.setText(tr("compress.unit"))
         self._target_check.setText(tr("compress.target_check"))
+        self._quality_check.setText(tr("compress.quality_check"))
         self._raster_check.setText(tr("compress.raster_check"))
         self._compress_button.setText(tr("compress.action"))
 
@@ -766,6 +860,8 @@ class CompressPage(PdfToolPage):
 
     def _on_files_changed(self) -> None:
         self._closing = False
+        self._full_analyses.clear()
+        self._quality_check.setChecked(False)
         self._raster_check.setChecked(False)
         self._color_buttons[ColorMode.ORIGINAL.value].setChecked(True)
 
@@ -779,20 +875,34 @@ class CompressPage(PdfToolPage):
 
         self._restart_analysis()
 
+    def _is_analysis_complete(self) -> bool:
+        return self._analysis is not None and self._analysis.page_sample is None
+
     def _restart_analysis(self) -> None:
+        version = file_version(self._paths[0]) if self._paths else None
+
+        if version is None or version != self._file_version:
+            self._full_analyses.clear()
+
+        self._file_version = version
+        self._analyzed_color_mode = self._color_mode()
+        self._quick_analysis_done = (
+            self._analyzed_color_mode is ColorMode.ORIGINAL
+        )
         self._analysis_id += 1
-        self._analysis = None
+        self._analysis = self._full_analyses.get(self._analyzed_color_mode)
         self._analysis_error = None
         self._analysis_runner.cancel()
         self._resume_analysis()
 
     def _resume_analysis(self) -> None:
-        """Seçili dosyanın sonucu yoksa analizi başlatır. Süren eski iş
+        """Seçili dosyanın tam sonucu yoksa analizi başlatır; renk
+        çevrilecekse önce birkaç sayfalık ön incelemeyi. Süren eski iş
         bitince veya sıkıştırma durunca yeniden çağrılır."""
         if (
             self._closing
             or not self._paths
-            or self._analysis is not None
+            or self._is_analysis_complete()
             or self._analysis_error is not None
             or self._runner.is_running
             or self._analysis_runner.is_running
@@ -800,32 +910,55 @@ class CompressPage(PdfToolPage):
             return
 
         path = self._paths[0]
-        self._analyzed_color_mode = self._color_mode()
+        mode = self._analyzed_color_mode
         # Analiz renk modu dışındaki seçeneklerden bağımsızdır; tahmin
         # ekrandakilerle yeniden hesaplanır.
         options = replace(
             get_preset_options(CompressionProfile.BALANCED),
-            color_mode=self._analyzed_color_mode,
+            color_mode=mode,
         )
 
-        def task(cancellation):
-            return backend_gateway.analyze_for_compression(
-                path, options, cancellation
+        def quick_task(cancellation):
+            return backend_gateway.quick_analyze_for_compression(
+                path, mode, cancellation
             )
 
+        def full_task(cancellation):
+            return backend_gateway.analyze_for_compression(
+                path, options, cancellation
+            ).analysis
+
+        task = full_task if self._quick_analysis_done else quick_task
         self._running_analysis_id = self._analysis_id
         self._analysis_runner.run(task, cancellable=True)
 
-    def _on_analysis_succeeded(self, forecast) -> None:
+    def _on_analysis_succeeded(
+        self,
+        analysis: PdfAnalysisResult | None,
+    ) -> None:
         if self._running_analysis_id != self._analysis_id:
             self._resume_analysis()
             return
 
-        self._analysis = forecast.analysis
+        self._quick_analysis_done = True
+        self._analysis = analysis
+
+        if self._is_analysis_complete():
+            self._full_analyses[self._analyzed_color_mode] = analysis
+        else:
+            self._resume_analysis()
+
         self._update_view()
 
     def _on_analysis_errored(self, error) -> None:
         if self._running_analysis_id != self._analysis_id:
+            self._resume_analysis()
+            return
+
+        if not self._quick_analysis_done:
+            # Gerekçeyi, ayrı bir yol izleyen tam inceleme bildirir.
+            logger.warning("Ön inceleme yapılamadı: %s", type(error).__name__)
+            self._quick_analysis_done = True
             self._resume_analysis()
             return
 
@@ -878,6 +1011,7 @@ class CompressPage(PdfToolPage):
         super()._on_errored(error)
 
         # Hata dosyanın değiştiğini gösterebilir; tahmin yeniden üretilir.
+        self._full_analyses.clear()
         self._restart_analysis()
         self._update_view()
 
@@ -975,11 +1109,35 @@ class CompressPage(PdfToolPage):
         kept = outcome.skipped_image_count + outcome.unsupported_image_count
 
         if kept and not outcome.original_preserved:
-            rows.append(
-                ("images", tr("compress.result.images_kept").format(count=kept))
-            )
+            rows.append(("images", self._kept_images_text(outcome, kept)))
 
         return [(tr(f"compress.result.{key}"), value) for key, value in rows]
+
+    def _kept_images_text(self, outcome, kept: int) -> str:
+        tr = self._language_manager.tr
+        text = tr("compress.result.images_kept").format(count=kept)
+        within_limits = outcome.within_limits_image_count
+        no_gain = outcome.no_gain_image_count
+
+        if not within_limits and not no_gain:
+            return text
+
+        reasons = (
+            ("within_limits", within_limits),
+            ("no_gain", no_gain),
+            ("unsafe", kept - within_limits - no_gain),
+        )
+
+        return "\n".join(
+            [
+                text,
+                *(
+                    tr(f"compress.result.images_{key}").format(count=count)
+                    for key, count in reasons
+                    if count
+                ),
+            ]
+        )
 
     def shutdown(self) -> None:
         self._closing = True

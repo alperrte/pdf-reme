@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <title>Word</title>
+  <path fill="#FFFFFF" stroke="#1B5EBE" stroke-width="14" stroke-linejoin="round" d="M56 16 H152 L216 80 V224 A16 16 0 0 1 200 240 H56 A16 16 0 0 1 40 224 V32 A16 16 0 0 1 56 16 Z"/>
+  <path fill="#1B5EBE" d="M150 14 L218 82 H166 A16 16 0 0 1 150 66 Z"/>
+  <path fill="none" stroke="#1B5EBE" stroke-width="20" stroke-linecap="round" stroke-linejoin="round" d="M76 118 L98 200 L128 134 L158 200 L180 118"/>
+</svg>

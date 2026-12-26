@@ -3,7 +3,6 @@ from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QFrame,
-    QHBoxLayout,
     QLabel,
     QPushButton,
     QSpinBox,
@@ -14,6 +13,7 @@ from PySide6.QtWidgets import (
 
 from pdf_reme.presentation import app_settings, backend_gateway
 from pdf_reme.presentation.backend_gateway import OperationError
+from pdf_reme.presentation.components.preview_split import PreviewSplit
 from pdf_reme.presentation.pages.pdf_tool_page import PdfToolPage
 from pdf_reme.presentation.widgets.option_check_box import OptionCheckBox
 from pdf_reme.presentation.widgets.pdf_thumbnail_panel import (
@@ -21,6 +21,8 @@ from pdf_reme.presentation.widgets.pdf_thumbnail_panel import (
 )
 
 _MODES = ("pages", "parts")
+_THUMBS_MIN_WIDTH = 240
+_OPTIONS_WIDTH = 380
 
 
 def _format_page_ranges(pages: set[int]) -> str:
@@ -46,7 +48,6 @@ class SplitPage(PdfToolPage):
     KEY = "split"
     MULTIPLE = False
     ICON = "fa5s.cut"
-    ACCENT = "green"
 
     def _init_state(self) -> None:
         self._file_row: QWidget | None = None
@@ -64,9 +65,6 @@ class SplitPage(PdfToolPage):
         self._file_holder.setContentsMargins(0, 0, 0, 0)
 
         layout.addLayout(self._file_holder)
-
-        body = QHBoxLayout()
-        body.setSpacing(14)
 
         # Sayfa küçük resimleri
         thumb_card = QFrame()
@@ -86,12 +84,9 @@ class SplitPage(PdfToolPage):
         thumb_layout.addWidget(self._thumb_hint)
         thumb_layout.addWidget(self._thumbs, 1)
 
-        body.addWidget(thumb_card, 1)
-
         # Seçenekler
         options = QFrame()
         options.setObjectName("opCard")
-        options.setFixedWidth(340)
 
         options_layout = QVBoxLayout(options)
         options_layout.setContentsMargins(20, 18, 20, 18)
@@ -132,11 +127,19 @@ class SplitPage(PdfToolPage):
         self._split_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self._split_button.clicked.connect(self._on_split)
 
-        options_layout.addWidget(self._split_button)
-
-        body.addWidget(options)
-
-        layout.addLayout(body, 1)
+        layout.addWidget(
+            PreviewSplit(
+                thumb_card,
+                self._thumbs,
+                options,
+                preview_min_width=_THUMBS_MIN_WIDTH,
+                settings_width=_OPTIONS_WIDTH,
+            ),
+            1,
+        )
+        layout.addWidget(
+            self._split_button, 0, Qt.AlignmentFlag.AlignRight
+        )
 
         return page
 
@@ -175,7 +178,7 @@ class SplitPage(PdfToolPage):
 
         self._parts_spin = QSpinBox()
         self._parts_spin.setObjectName("opInput")
-        self._parts_spin.setFixedHeight(38)
+        self._parts_spin.setMinimumHeight(44)
         self._parts_spin.setRange(2, 2)
         self._parts_spin.valueChanged.connect(self._update_hints)
 

@@ -27,6 +27,7 @@ from pdf_reme.application.compression.plan import (
     PdfCompressionPlan,
 )
 from pdf_reme.application.compression.presets import (
+    STRONG_QUALITY_FLOOR,
     get_preset_options,
     quality_floor,
 )
@@ -178,8 +179,33 @@ def test_custom_quality_is_never_lowered():
         assert options.min_dpi <= attempted.max_dpi <= options.max_dpi
 
 
-def test_floor_never_raises_the_requested_quality():
-    options = replace(BALANCED, image_quality=40)
+def test_custom_quality_is_lowered_only_with_permission():
+    options = PdfCompressionOptions(
+        profile=CompressionProfile.CUSTOM,
+        min_dpi=72,
+        max_dpi=300,
+        image_quality=83,
+        allow_quality_reduction=True,
+    )
+
+    assert options_at(options, 0.0).image_quality == 83
+    assert options_at(options, 1.0).image_quality == STRONG_QUALITY_FLOOR
+
+
+def test_permission_does_not_change_the_ready_made_profiles():
+    options = replace(BALANCED, allow_quality_reduction=True)
+
+    assert quality_floor(options) == quality_floor(BALANCED)
+
+
+@pytest.mark.parametrize("profile", [CompressionProfile.BALANCED, CompressionProfile.CUSTOM])
+def test_floor_never_raises_the_requested_quality(profile):
+    options = replace(
+        BALANCED,
+        profile=profile,
+        image_quality=40,
+        allow_quality_reduction=True,
+    )
 
     assert quality_floor(options) == 40
     assert options_at(options, 1.0).image_quality == 40
