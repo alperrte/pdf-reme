@@ -31,6 +31,7 @@ Yenilenen arayüz, seçilebilir yazı boyutu ve ne yapacağını önceden söyle
 
 - Yazılarda bozuk harf aralığı ve bulanık görünüm.
 - Bazı sayfalar ilk açıldığında bir an görünen boş pencere.
+- Parolayı gösterme düğmesi büyüdü ve artık klavyeyle de kullanılabiliyor.
 
 ## [1.4.1] - 2026-12-26
 

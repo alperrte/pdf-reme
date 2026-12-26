@@ -23,6 +23,7 @@ data = Path(os.environ["PDFREME_TEST_DATA"])
 app_paths.get_app_data_dir = lambda: data
 
 from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLineEdit, QToolButton
 
 app = QApplication(sys.argv)
@@ -56,6 +57,16 @@ edit, action = page._eye_actions[0]
 
 button = eye_button(edit, action)
 assert button.cursor().shape() == Qt.CursorShape.PointingHandCursor
+
+# Düğme rahat tıklanır, metnin üstüne binmez ve klavyeyle çalışır.
+assert button.width() >= 24 and button.height() >= 24
+assert edit.rect().contains(button.geometry())
+assert edit.textMargins().right() >= button.width()
+assert edit.nextInFocusChain() is button
+QTest.keyClick(button, Qt.Key.Key_Space)
+assert edit.echoMode() == QLineEdit.EchoMode.Normal
+QTest.keyClick(button, Qt.Key.Key_Space)
+assert edit.echoMode() == QLineEdit.EchoMode.Password
 
 edit.setText("gizli-parola-123")
 
