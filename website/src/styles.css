@@ -280,9 +280,19 @@ footer nav a { display: inline-grid; align-items: center; min-height: 2.75rem; }
   .download .button { width: 100%; }
 }
 
-@media (max-width: 359px) {
+@media (max-width: 379px) {
+  .brand { gap: .4rem; font-size: 1rem; }
+  .brand img { width: 30px; height: 30px; }
+  .nav .button { padding-inline: .7rem; font-size: .875rem; }
+}
+
+@media (max-width: 339px) {
+  .nav:lang(en) .brand span { display: none; }
+}
+
+@media (max-width: 429px) {
   .chart [role=tablist] { margin-inline: -.75rem; }
-  .chart [role=tab] { font-size: .75rem; letter-spacing: -.02em; }
+  .chart [role=tab] { font-size: .75rem; letter-spacing: -.04em; }
   .chart [aria-selected=true] span { font-weight: 600; }
 }
 

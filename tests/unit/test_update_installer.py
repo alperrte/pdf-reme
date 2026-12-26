@@ -104,3 +104,17 @@ def test_setup_script_uses_the_same_names():
     assert f"'{system.INSTALLING_MUTEX}'" in script
     assert f"'{system.WAITING_MUTEX}'" in script
     assert "{param:APPUPDATE|0}" in script
+
+
+def test_setup_script_gives_shortcuts_the_versioned_icon():
+    # Windows simgeyi yola göre saklar: exe'ye bağlı kısayol güncellemeden sonra eski simgeyi gösterir.
+    script = SETUP_SCRIPT.read_text(encoding="utf-8-sig")
+    shortcuts = [
+        line
+        for line in script.splitlines()
+        if line.startswith("Name:") and r'Filename: "{app}\{#AppExeName}"' in line
+    ]
+
+    assert len(shortcuts) == 2
+    assert all(r'IconFilename: "{app}\{#AppIconName}"' in line for line in shortcuts)
+    assert 'DestName: "{#AppIconName}"' in script

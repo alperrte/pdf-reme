@@ -5,6 +5,20 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/) düzenini izler;
 
 ## [Yayınlanmadı]
 
+## [1.5.3] - 2026-12-26
+
+Güncelleyen kullanıcılar da yeni simgeyi görür.
+
+### Düzeltildi
+
+- **Kısayol simgesi:** Eski bir sürümün üzerine kurulduğunda masaüstü ve Başlat menüsü kısayolları eski
+  simgeyi göstermeye devam edebiliyordu. Windows simgeyi dosya yoluna göre sakladığı için kısayollar artık
+  yeni adlı bir simge dosyası kullanır.
+
+### Belgeler
+
+- İndirilen Setup dosyasının ilk açılışta neden birkaç saniye bekletebildiği README'de ve sitede açıklandı.
+
 ## [1.5.2] - 2026-12-26
 
 Dört renkli açılış animasyonu geri geldi.
