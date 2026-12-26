@@ -52,6 +52,8 @@ class Handler(BaseHTTPRequestHandler):
             if mode == "error":
                 return self.answer(503, b"{}", Content_Type="application/json")
             return self.answer(200, self.release(folder, version, mode), Content_Type="application/json")
+        if mode == "nosums" and path.endswith("/SHA256SUMS.txt"):
+            return self.answer(404, b"yok")
         prefix = f"{REPO}/releases/download/v{version}/"
         if host == "github.com" and path.startswith(prefix) and (folder / path[len(prefix):]).is_file():
             target = f"https://release-assets.githubusercontent.com/trial/{path[len(prefix):]}?sig=x"
