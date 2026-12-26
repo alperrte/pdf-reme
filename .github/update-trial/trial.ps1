@@ -74,8 +74,8 @@ function Wait-Element($processId, $name, $seconds = 60, $type = 'Button') {
     Get-Texts $processId | Select-Object -First 80 | Out-Host
     throw "'$name' ekranda yok"
 }
-function Press($processId, $name, $seconds = 60) {
-    $e = Wait-Element $processId $name $seconds
+function Press($processId, $name, $seconds = 60, $type = 'Button') {
+    $e = Wait-Element $processId $name $seconds $type
     Write-Host "   düğme: $($e.Current.Name)"
     # Invoke, açılan modal pencere kapanana kadar dönmeyebilir; gerçek tıklama kullanılır.
     $r = $e.Current.BoundingRectangle

@@ -32,7 +32,7 @@ Write-Host '== Çevrimdışı/hatalı denetim: açılışta sessiz, elle denetim
 Close-App $exe; Reset-Check; Set-Mode '1.5.2' 'error'
 $id = Open-App $exe
 Assert-Absent $id $Update
-Press $id '^(Settings|Ayarlar)$'
+Press $id '^(Settings|Ayarlar)$' 60 'CheckBox'
 $check = '^(Check for updates|Güncellemeleri denetle|Güncelleme denetle|Güncellemeleri kontrol et)$'
 $e = Wait-Element $id $check 20
 try { $e.GetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView() } catch { }

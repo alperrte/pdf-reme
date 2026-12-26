@@ -4,7 +4,7 @@ $policy = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
 Get-ItemProperty $policy | Format-List EnableLUA, ConsentPromptBehaviorAdmin, ConsentPromptBehaviorUser, PromptOnSecureDesktop
 # Yalnızca bu deneme makinesinde: standart kullanıcı reddedilir, yöneticiye gerçek izin penceresi sorulur.
 Set-ItemProperty $policy ConsentPromptBehaviorUser 0
-Set-ItemProperty $policy ConsentPromptBehaviorAdmin 2
+Set-ItemProperty $policy ConsentPromptBehaviorAdmin 4
 Set-ItemProperty $policy PromptOnSecureDesktop 0
 Install-Setup packages\v1.5.1\PDF-REME-v1.5.1-Setup.exe
 $secure = ConvertTo-SecureString "Aa1!$([guid]::NewGuid())" -AsPlainText -Force
@@ -46,10 +46,11 @@ Press $id $Update
 $deadline = (Get-Date).AddSeconds(120)
 do { Start-Sleep 1; $consent = Get-Process consent -ErrorAction SilentlyContinue } until ($consent -or (Get-Date) -gt $deadline)
 if (-not $consent) { Save-Shot 'izin-yok'; throw 'Windows izin penceresi açılmadı' }
-Start-Sleep 3; Save-Shot 'uac-izin-penceresi'
+Start-Sleep 3; try { Save-Shot 'uac-izin-penceresi' } catch { Write-Host '   izin penceresi güvenli masaüstünde' }
 if (-not (Get-App $exe)) { throw 'İzin beklenirken uygulama kapandı' }
 Assert-Text $id 'Approve the Windows permission prompt|Windows izin penceresini onaylayın' 5
 Stop-Process -Id $consent.Id -Force
+for ($i = 0; $i -lt 40 -and -not (Find-Element $id $InstallNow); $i++) { [void](Invoke-SetupButton '1.5.2' '^(OK|Tamam)$' 'uac-vazgec-kutu'); Start-Sleep 1 }
 Assert-StillOpen $id; Save-Shot 'uac-vazgecildi'
 # Onay düğmesine güvenli masaüstü dışından basılamaz; bu makinede ilke onaylar.
 Set-ItemProperty $policy ConsentPromptBehaviorAdmin 0
