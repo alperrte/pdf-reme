@@ -5,6 +5,16 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/) düzenini izler;
 
 ## [Yayınlanmadı]
 
+## [1.5.2] - 2026-12-26
+
+Dört renkli açılış animasyonu geri geldi.
+
+### Düzeltildi
+
+- **Açılış animasyonu:** Oku, Düzenle, Birleştir ve Kolayca yeniden mavi, kırmızı, mor ve yeşil. V1.5.0'da
+  dördü de tek renge dönmüştü.
+- Açılış kartı genişledi; V1.5.0'da büyüyen yazı kartın kenarlarına dayanıyordu.
+
 ## [1.5.1] - 2026-12-26
 
 Güncelleme tarayıcı açmadan, uygulamanın içinde tamamlanır.

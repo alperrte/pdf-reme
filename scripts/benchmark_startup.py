@@ -22,7 +22,7 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 WINDOW_TITLE = "PDF-REME"
-# Açılış ekranı 440 piksel; ana pencere en az 1100.
+# Açılış ekranı 500 piksel; ana pencere en az 1100.
 MIN_WINDOW_WIDTH = 900
 TIMEOUT_SECONDS = 60
 

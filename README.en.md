@@ -68,7 +68,7 @@ Turkish and English interface, light and dark theme, three text sizes.
 - Encrypted and digitally signed PDFs are not compressed.
 - Editing works on pages; changing the text inside a document is planned for V2.
 
-Measurements and limits: [V1.4](docs/benchmarks/v1.4.md) · [Bates](docs/benchmarks/v1.3.md) · [Scan enhancement](docs/benchmarks/v1.2.md) · [Compression](docs/benchmarks/v1.1.md) (in Turkish)
+Measurements and limits: [V1.5](docs/benchmarks/v1.5.md) · [V1.4](docs/benchmarks/v1.4.md) · [Bates](docs/benchmarks/v1.3.md) · [Scan enhancement](docs/benchmarks/v1.2.md) · [Compression](docs/benchmarks/v1.1.md) (in Turkish)
 
 ## Supported formats
 
@@ -113,6 +113,7 @@ Every tool works without the internet, and documents are not sent to any service
 | V1.4.0 | Complete | Color mode, faster start, smaller packages |
 | V1.5.0 | Complete | New interface and adjustable text size |
 | V1.5.1 | Complete | Updates from inside the app, without a browser |
+| V1.5.2 | Complete | The four-color opening animation is back |
 | V2 | Planned | A real PDF editor and PDF to Office conversion |
 | V3 | Planned | Translation and digital signatures |
 | V4 | Planned | AI that works offline |

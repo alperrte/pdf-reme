@@ -168,6 +168,48 @@ assert not failures, failures
     )
 
 
+def test_splash_words_keep_their_four_colors_and_fit_the_card(tmp_path):
+    _run_ok(
+        r"""
+from PySide6.QtGui import QPalette
+
+from pdf_reme.presentation.i18n import get_language_manager
+from pdf_reme.presentation.theme import get_theme_manager
+from pdf_reme.presentation.windows import splash_screen
+
+WORDS_WIDTH = splash_screen._CARD_WIDTH - 2 * splash_screen._CARD_MARGIN
+
+
+def before_start(self):
+    try:
+        for theme in ("light", "dark"):
+            for language in ("tr", "en"):
+                get_theme_manager().set_theme(theme)
+                get_language_manager().set_language(language)
+                splash = splash_screen.SplashScreen()
+
+                colors = set()
+                for label in splash._word_labels:
+                    label.ensurePolished()
+                    colors.add(label.palette().color(QPalette.WindowText).name())
+                assert len(colors) == 4, (theme, language, colors)
+
+                first, *_, last = splash._word_final_rects
+                # Kelimeler kenarlara yapışmaz: iki yanda da pay kalır.
+                assert first.left() >= 8, (theme, language, first)
+                assert last.right() + 8 <= WORDS_WIDTH, (theme, language, last)
+    except BaseException as error:
+        failures.append(error)
+    when_open(lambda window: None)
+
+
+assert program.main() == 0
+assert not failures, failures
+""",
+        tmp_path,
+    )
+
+
 def test_startup_does_not_import_heavy_modules_before_the_splash(tmp_path):
     _run_ok(
         r"""
