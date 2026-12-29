@@ -117,6 +117,7 @@ Every tool works without the internet, and documents are not sent to any service
 | V1.5.1 | Complete | Updates from inside the app, without a browser |
 | V1.5.2 | Complete | The four-color opening animation is back |
 | V1.5.3 | Complete | The new shortcut icon, also after an update |
+| V1.5.4 | Complete | Security updates and stronger document protection |
 | V2 | Planned | A real PDF editor and PDF to Office conversion |
 | V3 | Planned | Translation and digital signatures |
 | V4 | Planned | AI that works offline |

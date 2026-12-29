@@ -142,7 +142,8 @@
       "1.5.0": { "title": "Yenilenen arayüz", "items": ["Dosya bırakma alanı, araç kartları ve son belgelerle yeni ana sayfa", "Daha büyük yazılar; Normal, Büyük ve Çok büyük seçenekleri", "Hedef boyuta ulaşılamayacaksa sıkıştırmadan önce uyarı"] },
       "1.5.1": { "title": "Uygulama içinden güncelleme", "items": ["Güncellemeyi programdan ayrılmadan indirip kurma", "Kurmadan önce dosyanın SHA-256 özetini doğrulama", "Kurulum yarıda kalırsa eski sürüme dönme"] },
       "1.5.2": { "title": "Dört renkli açılış", "items": ["PDF-REME’nin dört renkli açılış animasyonu geri geldi", "Sözcüklerin rahat sığdığı daha geniş açılış kartı"] },
-      "1.5.3": { "title": "Yeni simge kısayollarda", "items": ["Eski sürümü güncelleyince masaüstü ve Başlat menüsü kısayolları da yeni simgeyi gösterir"] }
+      "1.5.3": { "title": "Yeni simge kısayollarda", "items": ["Eski sürümü güncelleyince masaüstü ve Başlat menüsü kısayolları da yeni simgeyi gösterir"] },
+      "1.5.4": { "title": "Güvenlik ve belge koruması", "items": ["PDF ve şifreleme kütüphanelerinde güvenlik güncellemeleri", "Şifreli kopya, kaydedilmeden önce bütün içeriğiyle kaynakla karşılaştırılır", "Okunamayan sayfası olan PDF’te sayfalar sessizce atlanmaz; program sizi uyarır"] }
     }
   },
   "roadmap": {
@@ -151,7 +152,7 @@
     "done": "Tamamlandı",
     "planned": "Planlanıyor",
     "versions": [
-      { "name": "V1", "title": "PDF araç kutusu", "done": true, "items": [["1.0.0", "PDF araçları, Office dönüşümü ve kütüphane"], ["1.1.0", "Gelişmiş sıkıştırma ve hedef boyut"], ["1.2.0", "Tarama iyileştirme"], ["1.3.0", "Bates numaralandırma"], ["1.4.0", "Renk modu, daha hızlı açılış, küçük paketler"], ["1.5.0", "Yenilenen arayüz ve seçilebilir yazı boyutu"], ["1.5.1", "Uygulama içinden güncelleme"], ["1.5.2", "Dört renkli açılış animasyonu"], ["1.5.3", "Kısayollarda yeni simge"]] },
+      { "name": "V1", "title": "PDF araç kutusu", "done": true, "items": [["1.0.0", "PDF araçları, Office dönüşümü ve kütüphane"], ["1.1.0", "Gelişmiş sıkıştırma ve hedef boyut"], ["1.2.0", "Tarama iyileştirme"], ["1.3.0", "Bates numaralandırma"], ["1.4.0", "Renk modu, daha hızlı açılış, küçük paketler"], ["1.5.0", "Yenilenen arayüz ve seçilebilir yazı boyutu"], ["1.5.1", "Uygulama içinden güncelleme"], ["1.5.2", "Dört renkli açılış animasyonu"], ["1.5.3", "Kısayollarda yeni simge"], ["1.5.4", "Güvenlik ve belge koruması"]] },
       { "name": "V2", "title": "Gerçek PDF editörü", "items": ["Belgedeki metni seçme, değiştirme, ekleme ve silme", "Yazı tipi, boyut ve görsel düzenleme", "PDF’den Word, PowerPoint ve Excel’e dönüşüm"] },
       { "name": "V3", "title": "Çeviri ve dijital imza", "items": ["Sayfa düzenini koruyan Türkçe–İngilizce çeviri", "Sertifikayla imzalama ve imza doğrulama"] },
       { "name": "V4", "title": "Yerel yapay zekâ", "items": ["İnternetsiz özet, soru-cevap ve belge karşılaştırma", "Önemli noktaları ve yapılacakları çıkarma"] }
