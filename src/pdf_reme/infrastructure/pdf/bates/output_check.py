@@ -18,14 +18,17 @@ from pdf_reme.application.bates.errors import (
 from pdf_reme.application.compression.cancellation import (
     CancellationToken,
 )
-from pdf_reme.application.compression.errors import CompressionError
+from pdf_reme.application.compression.errors import (
+    CompressionError,
+    SourceRejectedError,
+)
 from pdf_reme.infrastructure.pdf.bates.stamp import StampedPage
 from pdf_reme.infrastructure.pdf.pdf_image_usage import PDF_OBJECT_ERRORS
 from pdf_reme.infrastructure.pdf.pdf_page_renderer import open_document
 from pdf_reme.infrastructure.pdf.structure_check import (
     document_difference,
+    has_same_images,
     page_frame_difference,
-    page_images,
     page_streams,
 )
 from pdf_reme.infrastructure.pdf.syntax_check import (
@@ -55,7 +58,8 @@ def check_output(
     progress: Callable[[float], None],
 ) -> None:
     """`stamped`: sayfa sırası → yazılan numara. Numara dışında bir şey
-    değiştiyse veya numara yerinde okunamıyorsa BatesError yükseltir."""
+    değiştiyse veya numara yerinde okunamıyorsa BatesError, kaynaktaki
+    görsel hasarlıysa SourceRejectedError yükseltir."""
     try:
         with (
             pikepdf.open(source) as original,
@@ -88,6 +92,8 @@ def check_output(
             lambda ratio: progress(_PAGES_END + (1 - _PAGES_END) * ratio),
         ):
             raise _invalid("sözdizimi")
+    except SourceRejectedError:
+        raise
     except (*PDF_OBJECT_ERRORS, CompressionError) as error:
         raise _invalid("okunamıyor") from error
 
@@ -105,9 +111,9 @@ def _has_same_content(
 
         expected = [stamp.before, *expected, stamp.after]
 
-    return expected == page_streams(changed) and page_images(
-        page
-    ) == page_images(changed)
+    return expected == page_streams(changed) and has_same_images(
+        page, changed
+    )
 
 
 def _shows(

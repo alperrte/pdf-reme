@@ -11,6 +11,7 @@ import pikepdf
 from pdf_reme.application.compression.cancellation import (
     CancellationToken,
 )
+from pdf_reme.application.compression.errors import SourceRejectedError
 from pdf_reme.application.enhancement.errors import (
     EnhancementError,
     EnhancementErrorReason,
@@ -31,8 +32,8 @@ from pdf_reme.infrastructure.pdf.pdf_image_usage import PDF_OBJECT_ERRORS
 from pdf_reme.infrastructure.pdf.pdf_page_renderer import open_document
 from pdf_reme.infrastructure.pdf.structure_check import (
     document_difference,
+    has_same_images,
     page_frame_difference,
-    page_images,
     page_streams,
 )
 from pdf_reme.infrastructure.pdf.syntax_check import (
@@ -60,7 +61,8 @@ def check_output(
 ) -> None:
     """`enhanced`: sayfa sırası → yapılan iş. Listede olmayan sayfa
     değişmişse, olan sayfa beklenenden farklı görünüyorsa veya metin,
-    bağlantı, yer imi kaybolmuşsa EnhancementError yükseltir."""
+    bağlantı, yer imi kaybolmuşsa EnhancementError, kaynaktaki görsel
+    hasarlıysa SourceRejectedError yükseltir."""
     try:
         with (
             pikepdf.open(source) as original,
@@ -87,7 +89,7 @@ def check_output(
                 if done is None:
                     _require(
                         page_streams(page) == page_streams(changed)
-                        and page_images(page) == page_images(changed),
+                        and has_same_images(page, changed),
                         "seçilmeyen sayfa",
                     )
                     continue
@@ -109,6 +111,8 @@ def check_output(
             ),
             "sözdizimi",
         )
+    except SourceRejectedError:
+        raise
     except (*PDF_OBJECT_ERRORS, LookupError, PageSkipped) as error:
         raise _invalid("okunamıyor") from error
 
