@@ -79,7 +79,7 @@ def reason_of(action):
 
 source = pdf("kaynak.pdf")
 other = pdf("öteki.pdf", 2, 500)
-locked = gw.encrypt_pdf(source, "hazır", "parola").stored_path
+locked = gw.encrypt_pdf(source, "hazır", "parola").document.stored_path
 number = BatesOptions()
 enhancement = ScanEnhancementOptions()
 
@@ -92,7 +92,7 @@ TOOLS = {
         gw.SplitRequest(source, "parts", name, part_count=3)
     ),
     "compress": lambda name: gw.compress_pdf(IMAGE_PDF, name, BALANCED),
-    "encrypt": lambda name: gw.encrypt_pdf(source, name, "parola"),
+    "encrypt": lambda name: gw.encrypt_pdf(source, name, "parola").document,
     "decrypt": lambda name: gw.decrypt_pdf(locked, name, "parola"),
     "edit": lambda name: gw.save_edit_result(
         source, gw.EditOperation("reorder_pages", {"page_order": [3, 1, 2]}), name

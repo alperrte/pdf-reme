@@ -61,7 +61,7 @@ def exceeds_decode_limits(pdf: pikepdf.Pdf) -> bool:
             else MAX_STREAM_BYTES
         )
 
-        if _size_bound(item, limit) > limit and _decoded_size(item, limit) > limit:
+        if _size_bound(item, limit) > limit and decoded_size(item, limit) > limit:
             return True
 
     return any(_exceeds_content_limit(page) for page in pdf.pages)
@@ -85,7 +85,7 @@ def _exceeds_content_limit(page: pikepdf.Page) -> bool:
     total = 0
 
     for item in streams:
-        total += _decoded_size(item, MAX_CONTENT_BYTES)
+        total += decoded_size(item, MAX_CONTENT_BYTES)
 
         if total > MAX_CONTENT_BYTES:
             return True
@@ -125,7 +125,7 @@ def _size_bound(stream, limit: int) -> int:
         return limit + 1
 
 
-def _decoded_size(stream, limit: int) -> int:
+def decoded_size(stream, limit: int) -> int:
     """Açık boyut; `limit` aşılınca açmayı bırakır. Son Flate katmanı
     yalnızca sayılır, bellekte tutulmaz."""
     try:

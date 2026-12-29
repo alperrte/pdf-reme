@@ -10,6 +10,7 @@ from pdf_reme.application.services.page_selection_parser import (
 )
 from pdf_reme.domain.repositories.document_repository import DocumentRepository
 from pdf_reme.infrastructure.database.models.document import Document
+from pdf_reme.infrastructure.pdf.page_count import read_page_count
 from pdf_reme.infrastructure.pdf.pdf_split_service import PdfSplitService
 from pdf_reme.shared.paths.app_paths import AppPaths
 
@@ -42,7 +43,7 @@ class SplitPdfUseCase:
 
         selected_pages = self._parser.parse(
             expression=page_expression,
-            total_pages=len(reader.pages),
+            total_pages=read_page_count(source_path, reader),
         )
         self._split_service.extract_pages(
             input_path=source_path,

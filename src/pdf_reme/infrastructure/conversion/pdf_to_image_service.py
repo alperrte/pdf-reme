@@ -5,7 +5,10 @@ from pypdf import PdfReader
 from PySide6.QtCore import QSize
 from PySide6.QtPdf import QPdfDocument
 
+from pdf_reme.application.compression.errors import CompressionErrorReason
+from pdf_reme.infrastructure.pdf.page_count import read_page_count
 from pdf_reme.infrastructure.pdf.page_drawing import draw_page
+from pdf_reme.infrastructure.pdf.pdf_source import source_rejected
 from pdf_reme.infrastructure.pdf.staged_output import (
     all_or_nothing,
     staged_output,
@@ -53,7 +56,7 @@ class PdfToImageService:
                 "Şifreli PDF doğrudan JPG formatına dönüştürülemez."
             )
 
-        total_pages = len(reader.pages)
+        total_pages = read_page_count(source_path, reader)
 
         selected_pages = self._resolve_pages(
             page_numbers=page_numbers,
@@ -75,6 +78,10 @@ class PdfToImageService:
         scale = dpi / 72.0
 
         try:
+            # Sayfaları çizen okuyucu da aynı sayfaları görmelidir.
+            if document.pageCount() != total_pages:
+                raise source_rejected(CompressionErrorReason.SOURCE_CORRUPT)
+
             with all_or_nothing() as output_paths:
                 for page_number in selected_pages:
                     page_index = page_number - 1

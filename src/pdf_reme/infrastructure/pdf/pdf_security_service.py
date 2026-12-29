@@ -1,15 +1,35 @@
+import stringprep
+import unicodedata
 from dataclasses import dataclass
+from itertools import product
 from pathlib import Path
 
+import pikepdf
 from pypdf import (
     PasswordType,
     PdfReader,
-    PdfWriter,
 )
 
-from pdf_reme.application.compression.errors import CompressionErrorReason
-from pdf_reme.infrastructure.pdf.pdf_source import source_rejected
+from pdf_reme.infrastructure.filesystem.file_hash import calculate_sha256
+from pdf_reme.infrastructure.pdf.copy_integrity import (
+    IncompleteCopyError,
+    ensure_complete_copy,
+)
+from pdf_reme.infrastructure.pdf.page_count import complete_page_count
+from pdf_reme.infrastructure.pdf.pdf_source import (
+    REPAIR_WARNING,
+    ensure_same_content,
+    rejecting_unreadable,
+)
+from pdf_reme.infrastructure.pdf.source_integrity import (
+    ensure_readable_source,
+)
 from pdf_reme.infrastructure.pdf.staged_output import staged_output
+
+_AES_256_REVISION = 6
+_MAX_PASSWORD_BYTES = 127
+# pikepdf varsayılanı sayfa düzenlemeyi kapatır.
+_ALL_PERMISSIONS = pikepdf.Permissions(modify_assembly=True)
 
 
 @dataclass(frozen=True)
@@ -17,11 +37,10 @@ class PdfSecurityResult:
     output_path: Path
     page_count: int
     encrypted: bool
+    source_sha256: str
 
 
 class PdfSecurityService:
-    ENCRYPTION_ALGORITHM = "AES-256"
-
     def encrypt(
         self,
         input_path: str | Path,
@@ -39,49 +58,42 @@ class PdfSecurityService:
 
         self._validate_password(password)
 
-        reader = PdfReader(
-            str(source_path)
-        )
+        owner_password = owner_password or password
 
-        if reader.is_encrypted:
+        # Yalnızca görünmez karakterlerden oluşan parola boşa iner.
+        if not _prepared(password) or not _prepared(owner_password):
+            raise ValueError(
+                "PDF parolası boş olamaz."
+            )
+
+        source_sha256 = calculate_sha256(source_path)
+
+        with rejecting_unreadable():
+            reader = PdfReader(str(source_path))
+            encrypted = reader.is_encrypted
+
+        if encrypted:
             raise ValueError(
                 "PDF zaten şifreli."
             )
 
-        page_count = self._count_pages(reader)
+        with (
+            _open(source_path, None) as source,
+            staged_output(target_path) as candidate,
+        ):
+            with rejecting_unreadable():
+                page_count = complete_page_count(reader, source)
+                ensure_readable_source(reader, source)
 
-        with staged_output(target_path) as candidate:
-            writer = PdfWriter(
-                clone_from=reader
-            )
-
-            writer.encrypt(
-                user_password=password,
-                owner_password=(
-                    owner_password
-                    if owner_password
-                    else password
-                ),
-                algorithm=(
-                    self.ENCRYPTION_ALGORITHM
-                ),
-            )
-
-            with candidate.open(
-                "wb"
-            ) as file:
-                writer.write(file)
-
-            self._validate_encrypted_output(
-                candidate,
-                password,
-                page_count,
-            )
+            _write_encrypted(source, candidate, password, owner_password)
+            _ensure_verified(source, candidate, password)
+            ensure_same_content(source_path, source_sha256)
 
         return PdfSecurityResult(
             output_path=target_path,
             page_count=page_count,
             encrypted=True,
+            source_sha256=source_sha256,
         )
 
     def decrypt(
@@ -100,11 +112,13 @@ class PdfSecurityService:
 
         self._validate_password(password)
 
-        reader = PdfReader(
-            str(source_path)
-        )
+        source_sha256 = calculate_sha256(source_path)
 
-        if not reader.is_encrypted:
+        with rejecting_unreadable():
+            reader = PdfReader(str(source_path))
+            encrypted = reader.is_encrypted
+
+        if not encrypted:
             raise ValueError(
                 "PDF şifreli değil."
             )
@@ -121,27 +135,23 @@ class PdfSecurityService:
                 "PDF parolası yanlış."
             )
 
-        page_count = self._count_pages(reader)
+        with (
+            _open(source_path, password) as source,
+            staged_output(target_path) as candidate,
+        ):
+            with rejecting_unreadable():
+                page_count = complete_page_count(reader, source)
+                ensure_readable_source(reader, source)
 
-        with staged_output(target_path) as candidate:
-            writer = PdfWriter(
-                clone_from=reader
-            )
-
-            with candidate.open(
-                "wb"
-            ) as file:
-                writer.write(file)
-
-            self._validate_decrypted_output(
-                candidate,
-                page_count,
-            )
+            _save(source, candidate, encryption=False)
+            _ensure_verified(source, candidate, None)
+            ensure_same_content(source_path, source_sha256)
 
         return PdfSecurityResult(
             output_path=target_path,
             page_count=page_count,
             encrypted=False,
+            source_sha256=source_sha256,
         )
 
     def _validate_paths(
@@ -200,94 +210,112 @@ class PdfSecurityService:
                 "boşluklardan oluşamaz."
             )
 
-    def _count_pages(
-        self,
-        reader: PdfReader,
-    ) -> int:
-        """pypdf hasarlı sayfa ağacında okuyamadığı sayfaları atlar;
-        çıktı eksik kalmasın diye belgenin bildirdiği sayı aranır."""
-        page_count = len(reader.pages)
-        page_tree = reader.root_object["/Pages"]
 
-        if (
-            page_count == 0
-            or "/Count" not in page_tree
-            or page_tree["/Count"] != page_count
-        ):
-            raise source_rejected(
-                CompressionErrorReason.SOURCE_CORRUPT
-            )
-
-        return page_count
-
-    def _validate_encrypted_output(
-        self,
-        output_path: Path,
-        password: str,
-        expected_page_count: int,
-    ) -> None:
-        if (
-            not output_path.exists()
-            or output_path.stat().st_size == 0
-        ):
-            raise RuntimeError(
-                "Şifreli PDF oluşturulamadı."
-            )
-
-        reader = PdfReader(
-            str(output_path)
+def _write_encrypted(
+    source: pikepdf.Pdf, candidate: Path, password: str, owner_password: str
+) -> None:
+    """SASLprep bazı karakterleri yasaklar; öyle bir parola olduğu gibi
+    kullanılır. Hangisinin geçerli olduğunu parolayı deneyen pypdf söyler."""
+    for user_form, owner_form in product((_prepared, str), repeat=2):
+        _save(
+            source,
+            candidate,
+            encryption=pikepdf.Encryption(
+                user=_password_bytes(user_form(password)),
+                owner=_password_bytes(owner_form(owner_password)),
+                R=_AES_256_REVISION,
+                allow=_ALL_PERMISSIONS,
+            ),
         )
 
-        if not reader.is_encrypted:
-            raise RuntimeError(
-                "Oluşturulan PDF şifreli değil."
-            )
-
-        result = reader.decrypt(
-            password
-        )
-
-        if result == PasswordType.NOT_DECRYPTED:
-            raise RuntimeError(
-                "Şifreli PDF doğrulanamadı."
-            )
-
-        if (
-            len(reader.pages)
-            != expected_page_count
+        if all(
+            PdfReader(str(candidate)).decrypt(entered)
+            != PasswordType.NOT_DECRYPTED
+            for entered in (password, owner_password)
         ):
-            raise RuntimeError(
-                "Şifreleme sonrasında "
-                "sayfa sayısı değişti."
-            )
+            return
 
-    def _validate_decrypted_output(
-        self,
-        output_path: Path,
-        expected_page_count: int,
-    ) -> None:
-        if (
-            not output_path.exists()
-            or output_path.stat().st_size == 0
-        ):
-            raise RuntimeError(
-                "Kilidi açılmış PDF oluşturulamadı."
-            )
+    raise IncompleteCopyError("Kopya verilen parolayla açılmıyor.")
 
-        reader = PdfReader(
-            str(output_path)
-        )
 
-        if reader.is_encrypted:
-            raise RuntimeError(
-                "PDF kilidi kaldırılamadı."
-            )
+def _save(
+    source: pikepdf.Pdf,
+    candidate: Path,
+    encryption: pikepdf.Encryption | bool,
+) -> None:
+    """Bütün nesneler ve akışlar olduğu gibi yazılır."""
+    source.save(
+        candidate,
+        encryption=encryption,
+        fix_metadata_version=False,
+        compress_streams=False,
+    )
 
-        if (
-            len(reader.pages)
-            != expected_page_count
-        ):
-            raise RuntimeError(
-                "Şifre çözme sonrasında "
-                "sayfa sayısı değişti."
-            )
+
+def _ensure_verified(
+    source: pikepdf.Pdf, candidate: Path, password: str | None
+) -> None:
+    """Kaynağın içeriğini eksiksiz taşımayan kopya yayınlanmaz."""
+    try:
+        with _open(candidate, password) as copy:
+            if copy.is_encrypted != (password is not None):
+                raise IncompleteCopyError("Kopyanın şifreleme durumu yanlış.")
+
+            ensure_complete_copy(source, copy)
+
+            if any(
+                REPAIR_WARNING in str(warning)
+                for warning in copy.get_warnings()
+            ):
+                raise IncompleteCopyError("Kopya hatasız okunamadı.")
+
+    # Hasarlı nesnede qpdf ve pikepdf bu hataları verir.
+    except (
+        pikepdf.PdfError,
+        AttributeError,
+        LookupError,
+        TypeError,
+        ValueError,
+    ) as error:
+        raise IncompleteCopyError("Kopya doğrulanamadı.") from error
+
+
+def _open(path: Path, password: str | None) -> pikepdf.Pdf:
+    if password is None:
+        return pikepdf.open(path)
+
+    *forms, last = _password_forms(password)
+
+    for form in forms:
+        try:
+            return pikepdf.open(path, password=form)
+        except pikepdf.PasswordError:
+            continue
+
+    return pikepdf.open(path, password=last)
+
+
+def _password_forms(password: str) -> list[str | bytes]:
+    """pypdf parolayı PDF sürümüne göre SASLprep ile sadeleştirir veya
+    Latin-1'e çevirir; qpdf ise verildiği gibi dener."""
+    return [
+        password,
+        _prepared(password),
+        password.encode("latin-1", errors="ignore"),
+    ]
+
+
+def _prepared(password: str) -> str:
+    """SASLprep (RFC 4013) sadeleştirmesi."""
+    mapped = "".join(
+        " " if stringprep.in_table_c12(character) else character
+        for character in password
+        if not stringprep.in_table_b1(character)
+    )
+
+    return unicodedata.normalize("NFKC", mapped)
+
+
+def _password_bytes(password: str) -> bytes:
+    """qpdf uzun parolayı kendisi kesmez; dosya hiçbir parolayla açılmazdı."""
+    return password.encode()[:_MAX_PASSWORD_BYTES]

@@ -1,7 +1,6 @@
 from pathlib import Path
 
 import qtawesome as qta
-from pypdf import PdfReader
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
@@ -17,11 +16,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from pdf_reme.infrastructure.pdf.pypdf_errors import PDF_READ_ERRORS
 from pdf_reme.presentation import backend_gateway
 from pdf_reme.presentation.pages.pdf_tool_page import PdfToolPage
 from pdf_reme.presentation.widgets.app_dialog import AppDialog
 from pdf_reme.presentation.widgets.option_check_box import OptionCheckBox
+from pdf_reme.presentation.widgets.task_runner import call_in_background
 
 _ENCRYPT_INDEX = 0
 _DECRYPT_INDEX = 1
@@ -192,11 +191,9 @@ class SecurityPage(PdfToolPage):
         self._enc_warning.setWordWrap(True)
         self._enc_warning.hide()
 
+        # Kullanıcı istemedikçe şifresiz dosyalara dokunulmaz.
         self._enc_trash_library_check = OptionCheckBox()
-        self._enc_trash_library_check.setChecked(True)
-
         self._enc_remove_source_check = OptionCheckBox()
-        self._enc_remove_source_check.setChecked(True)
 
         self._enc_button = QPushButton()
         self._enc_button.setObjectName("opPrimaryButton")
@@ -462,18 +459,20 @@ class SecurityPage(PdfToolPage):
         )
         self._update_action()
 
-    def _handle_result(self, document) -> None:
+    def _handle_result(self, result) -> None:
         tr = self._language_manager.tr
 
         # Parolalar iş biter bitmez temizlenir.
         self._clear_passwords()
 
         if self._running_encrypt:
-            self._cleanup_after_encrypt(document)
+            document = result.document
+            self._cleanup_after_encrypt(result)
 
             title = tr("security.encrypt_success_title")
             body = tr("security.encrypt_success_body")
         else:
+            document = result
             title = tr("security.decrypt_success_title")
             body = tr("security.decrypt_success_body")
 
@@ -481,15 +480,10 @@ class SecurityPage(PdfToolPage):
 
         self.clear_files()
 
-    def _cleanup_after_encrypt(self, document) -> None:
-        """Şifreleme sonrası isteğe bağlı temizlik.
-
-        Sıra zorunlu: (1) şifreli çıktı zaten üretildi (buraya gelindiyse
-        `encrypt_pdf` başarılı demektir), (2) burada `PdfReader` ile açılabilirliği
-        doğrulanır — doğrulama başarısız olursa hiçbir temizlik adımı çalışmaz,
-        (3) ancak bundan sonra kütüphane kopyası çöpe taşınır ve/veya kaynak
-        dosya (son bir onay istenerek) diskten kaldırılır.
-        """
+    def _cleanup_after_encrypt(self, encrypted) -> None:
+        """Kullanıcının seçtiği temizlik. Kopyanın içeriği `encrypt_pdf`
+        içinde doğrulandı; kaynağın hâlâ aynı dosya olduğuna her adımda
+        yeniden bakılır. Başarısız adımdan sonra devam edilmez."""
         tr = self._language_manager.tr
 
         source_path = self._pending_source_path
@@ -500,60 +494,57 @@ class SecurityPage(PdfToolPage):
         self._pending_trash_library = False
         self._pending_remove_source = False
 
-        if source_path is None or not (trash_library or remove_source):
+        if trash_library:
+            try:
+                trashed = call_in_background(
+                    backend_gateway.trash_unencrypted_copy,
+                    source_path,
+                    encrypted,
+                )
+            except backend_gateway.OperationError as error:
+                self._inform_cleanup_failure(
+                    "trash.action_failed_title", error
+                )
+                return
+
+            # Kaynak, çöpe taşınan kütüphane kopyasının kendisiydi.
+            if trashed:
+                return
+
+        if not remove_source:
+            return
+
+        confirmed = AppDialog.ask(
+            self,
+            title=tr("security.remove_source_confirm_title"),
+            body=tr("security.remove_source_confirm_body"),
+            confirm_text=tr("security.remove_source_confirm_button"),
+            variant="danger",
+        )
+
+        if not confirmed:
             return
 
         try:
-            PdfReader(document.stored_path)
-
-        except PDF_READ_ERRORS:
-            # Şifreli çıktı doğrulanamadı; hiçbir temizlik adımı çalıştırılmaz.
-            return
-
-        if trash_library:
-            library_document = backend_gateway.find_active_document_by_path(
-                source_path
+            call_in_background(
+                backend_gateway.remove_unencrypted_source,
+                source_path,
+                encrypted,
+            )
+        except backend_gateway.OperationError as error:
+            self._inform_cleanup_failure(
+                "security.remove_source_failed_title", error
             )
 
-            if library_document is not None:
-                try:
-                    backend_gateway.move_to_trash(library_document.id)
+    def _inform_cleanup_failure(self, title_key: str, error) -> None:
+        tr = self._language_manager.tr
 
-                except backend_gateway.OperationError as error:
-                    AppDialog.inform(
-                        self,
-                        title=tr("trash.action_failed_title"),
-                        body=tr(f"op.error.{error.reason}"),
-                        variant="danger",
-                    )
-
-        if remove_source and not Path(source_path).exists():
-            # Kaynak, kütüphane kopyasıyla birlikte zaten çöpe taşınmış
-            # (aynı dosya) olabilir; bu durumda yapılacak ek bir şey yok.
-            remove_source = False
-
-        if remove_source:
-            confirmed = AppDialog.ask(
-                self,
-                title=tr("security.remove_source_confirm_title"),
-                body=tr("security.remove_source_confirm_body"),
-                confirm_text=tr("security.remove_source_confirm_button"),
-                variant="danger",
-            )
-
-            if not confirmed:
-                return
-
-            try:
-                Path(source_path).unlink()
-
-            except OSError:
-                AppDialog.inform(
-                    self,
-                    title=tr("security.remove_source_failed_title"),
-                    body=tr("security.remove_source_failed_body"),
-                    variant="danger",
-                )
+        AppDialog.inform(
+            self,
+            title=tr(title_key),
+            body=tr(f"op.error.{error.reason}"),
+            variant="danger",
+        )
 
     def _handle_error_reason(self, reason: str) -> bool:
         tr = self._language_manager.tr

@@ -111,7 +111,7 @@ def main() -> None:
                     "manual-locked.pdf"
                 ),
                 password=PASSWORD,
-            )
+            ).document
         )
 
         encrypted_path = Path(
