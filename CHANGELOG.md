@@ -5,7 +5,9 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/) düzenini izler;
 
 ## [Yayınlanmadı]
 
-V1.5.4 olarak hazırlanıyor: güvenlik güncellemeleri, Python 3.13 ve belge kaybına karşı korumalar.
+## [1.5.4] - 2026-12-29
+
+Güvenlik güncellemeleri, Python 3.13 ve belge kaybına karşı korumalar.
 
 ### Güvenlik
 
@@ -326,7 +328,10 @@ Bilinen sınırlamalar ve ölçümler: [docs/benchmarks/v1.2.md](docs/benchmarks
 İlk kararlı sürüm: PDF görüntüleme, sayfa düzenleme, birleştirme, bölme, dönüştürme, sıkıştırma,
 şifreleme ve yerel kütüphane.
 
-[Yayınlanmadı]: https://github.com/alperrte/pdf-reme/compare/v1.5.1...HEAD
+[Yayınlanmadı]: https://github.com/alperrte/pdf-reme/compare/v1.5.4...HEAD
+[1.5.4]: https://github.com/alperrte/pdf-reme/compare/v1.5.3...v1.5.4
+[1.5.3]: https://github.com/alperrte/pdf-reme/compare/v1.5.2...v1.5.3
+[1.5.2]: https://github.com/alperrte/pdf-reme/compare/v1.5.1...v1.5.2
 [1.5.1]: https://github.com/alperrte/pdf-reme/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/alperrte/pdf-reme/compare/v1.4.1...v1.5.0
 [1.4.1]: https://github.com/alperrte/pdf-reme/compare/v1.4.0...v1.4.1

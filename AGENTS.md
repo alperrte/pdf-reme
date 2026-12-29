@@ -1,8 +1,7 @@
 # PDF-REME geliştirme kuralları
 
-Bu dosya repoda çalışan herkes ve her ajan için geçerlidir. Hazırlanan V1.5.4'ün durumu
-[docs/roadmap/v1.5.4.md](docs/roadmap/v1.5.4.md), yayındaki son sürüm V1.5.3'ünki
-[docs/roadmap/v1.5.3.md](docs/roadmap/v1.5.3.md) dosyasındadır; çalışmaya oradan başla.
+Bu dosya repoda çalışan herkes ve her ajan için geçerlidir. Son sürüm V1.5.4'ün durumu ve kararları
+[docs/roadmap/v1.5.4.md](docs/roadmap/v1.5.4.md) dosyasındadır; çalışmaya oradan başla.
 
 ## Ortam
 
