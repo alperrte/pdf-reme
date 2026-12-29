@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 import pikepdf
-from pikepdf import Dictionary, Name
+from pikepdf import Array, Dictionary, Name
 
 from pdf_reme.application.bates.preview import (
     BatesPreviewRequest,
@@ -166,13 +166,14 @@ def _with_number(
     text = request.format.text(request.number)
 
     with pikepdf.new() as blank:
-        # Kutular ve dönüş üst düğümden miras alınmış olabilir.
+        # Kutular ve dönüş üst düğümden miras alınmış olabilir. Kutular
+        # kaynağa ait olduğundan değerleriyle yeniden kurulur.
         copied = Dictionary(
             Type=Name.Page,
-            MediaBox=page.mediabox,
-            CropBox=page.cropbox,
+            MediaBox=Array(list(page.mediabox)),
+            CropBox=Array(list(page.cropbox)),
             Rotate=page.rotation,
-            UserUnit=page.obj.get("/UserUnit", 1),
+            UserUnit=PageFrame.of(page).user_unit,
         )
         blank.pages.append(pikepdf.Page(blank.make_indirect(copied)))
         stamped = PageStamper(blank, request.style, request.format).stamp(

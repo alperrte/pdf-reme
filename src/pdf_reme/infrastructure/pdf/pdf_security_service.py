@@ -7,6 +7,8 @@ from pypdf import (
     PdfWriter,
 )
 
+from pdf_reme.application.compression.errors import CompressionErrorReason
+from pdf_reme.infrastructure.pdf.pdf_source import source_rejected
 from pdf_reme.infrastructure.pdf.staged_output import staged_output
 
 
@@ -46,7 +48,7 @@ class PdfSecurityService:
                 "PDF zaten şifreli."
             )
 
-        page_count = len(reader.pages)
+        page_count = self._count_pages(reader)
 
         with staged_output(target_path) as candidate:
             writer = PdfWriter(
@@ -119,7 +121,7 @@ class PdfSecurityService:
                 "PDF parolası yanlış."
             )
 
-        page_count = len(reader.pages)
+        page_count = self._count_pages(reader)
 
         with staged_output(target_path) as candidate:
             writer = PdfWriter(
@@ -197,6 +199,26 @@ class PdfSecurityService:
                 "PDF parolası yalnızca "
                 "boşluklardan oluşamaz."
             )
+
+    def _count_pages(
+        self,
+        reader: PdfReader,
+    ) -> int:
+        """pypdf hasarlı sayfa ağacında okuyamadığı sayfaları atlar;
+        çıktı eksik kalmasın diye belgenin bildirdiği sayı aranır."""
+        page_count = len(reader.pages)
+        page_tree = reader.root_object["/Pages"]
+
+        if (
+            page_count == 0
+            or "/Count" not in page_tree
+            or page_tree["/Count"] != page_count
+        ):
+            raise source_rejected(
+                CompressionErrorReason.SOURCE_CORRUPT
+            )
+
+        return page_count
 
     def _validate_encrypted_output(
         self,
