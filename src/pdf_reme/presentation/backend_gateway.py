@@ -1816,7 +1816,7 @@ def remove_unencrypted_source(source: str, encrypted: EncryptedCopy) -> None:
             cleanup.trash_library_copy(trash, document.id)
 
         with _trash() as trash:
-            trash.permanently_delete(document.id)
+            cleanup.delete_trashed_copy(trash, document.id)
 
     except Exception as error:
         raise _logged_failure("Şifreleme temizliği", error) from error

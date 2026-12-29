@@ -43,6 +43,9 @@ from pdf_reme.infrastructure.database.models.document import Document
 assert "pdfreme_test" in str(engine.url)
 Base.metadata.create_all(bind=engine)
 
+from pdf_reme.application.services.encryption_cleanup import (
+    EncryptionCleanup,
+)
 from pdf_reme.presentation import backend_gateway
 from pdf_reme.presentation.widgets.app_dialog import AppDialog
 from pdf_reme.presentation.pages.security_page import SecurityPage
@@ -162,6 +165,59 @@ def after_encryption(action):
 
 def replace_source_after_encryption(path):
     after_encryption(lambda _result: Path(path).write_bytes(b"baska dosya"))
+
+
+def after_check(count, action):
+    # Temizliğin verilen sıradaki doğrulaması geçer geçmez işi yapar.
+    check = EncryptionCleanup._require_unchanged
+    calls = []
+
+    def check_then_act(cleanup):
+        check(cleanup)
+        calls.append(cleanup)
+
+        if len(calls) == count:
+            action()
+
+    EncryptionCleanup._require_unchanged = check_then_act
+
+
+def before_permanent_delete(action):
+    # Belge çöpe taşınıp kaydedildikten sonra, kalıcı silmeden önce çalışır.
+    delete = EncryptionCleanup.delete_trashed_copy
+
+    def act_then_delete(cleanup, trash, document_id):
+        action()
+        delete(cleanup, trash, document_id)
+
+    EncryptionCleanup.delete_trashed_copy = act_then_delete
+
+
+def fail_to_delete_in_files(action):
+    unlink = Path.unlink
+
+    def act_then_fail(path, *args, **kwargs):
+        if path.parent == files:
+            action()
+            raise PermissionError("kilitli")
+
+        unlink(path, *args, **kwargs)
+
+    Path.unlink = act_then_fail
+
+
+def trashed_path():
+    return Path(backend_gateway.fetch_trashed()[0].stored_path)
+
+
+def assert_kept_in_trash(original, content):
+    assert informed == [tr("op.error.cleanup_kept_in_trash")]
+    assert trash_ids() == {original.id} and original.id not in library_ids()
+    assert trashed_path().read_bytes() == content
+
+    backend_gateway.restore_from_trash(original.id)
+    assert Path(original.stored_path).read_bytes() == content
+    assert original.id in library_ids() and not trash_ids()
 """
 
 # Varsayılan: kullanıcı istemedikçe hiçbir dosyaya dokunulmaz.
@@ -285,12 +341,10 @@ def fail(*args):
 
 
 backend_gateway.TrashFileManager.permanently_delete = fail
+content = Path(original.stored_path).read_bytes()
 encrypt(original.stored_path, remove=True)
 
-assert informed == [tr("op.error.permission_denied")]
-assert trash_ids() == {original.id}
-backend_gateway.restore_from_trash(original.id)
-assert Path(original.stored_path).exists()
+assert_kept_in_trash(original, content)
 """
 
 # Dosyası silinen belgenin kaydı silinemezse kayıt kütüphaneye dönmez.
@@ -361,6 +415,140 @@ assert not list(generated.iterdir())
 """
 
 
+# Çöpe taşınan dosya kalıcı silinmeden önce değişirse silinmez.
+SCENARIO_TRASHED_FILE_CHANGED = r"""
+original = add_to_library("belge.pdf")
+before_permanent_delete(lambda: trashed_path().write_bytes(b"baska dosya"))
+encrypt(original.stored_path, remove=True)
+
+assert_kept_in_trash(original, b"baska dosya")
+"""
+
+# Kontrol ile taşıma arasında değişen dosya çöpe gider ama silinmez.
+SCENARIO_CHANGED_BEFORE_MOVE = r"""
+original = add_to_library("belge.pdf")
+stored = Path(original.stored_path)
+after_check(1, lambda: stored.write_bytes(b"baska dosya"))
+encrypt(original.stored_path, remove=True)
+
+assert_kept_in_trash(original, b"baska dosya")
+"""
+
+SCENARIO_COPY_LOST_BEFORE_DELETE = r"""
+original = add_to_library("belge.pdf")
+content = Path(original.stored_path).read_bytes()
+copies = []
+after_encryption(
+    lambda result: copies.append(Path(result.document.stored_path))
+)
+before_permanent_delete(lambda: copies[0].unlink())
+encrypt(original.stored_path, remove=True)
+
+assert_kept_in_trash(original, content)
+"""
+
+# Kontrol ile ad değişikliği arasında gelen dosya eski adına döner.
+SCENARIO_OUTSIDE_CHANGED_AFTER_CHECK = r"""
+source = Path(make_pdf("disarida.pdf"))
+after_check(1, lambda: source.write_bytes(b"baska dosya"))
+encrypt(str(source), remove=True)
+
+assert informed == [tr("op.error.cleanup_source_changed")]
+assert source.read_bytes() == b"baska dosya"
+assert list(files.iterdir()) == [source]
+"""
+
+# Son kontrolden sonra eski yola yazılan yeni dosya silinmez.
+SCENARIO_NEW_FILE_DURING_REMOVAL = r"""
+source = Path(make_pdf("disarida.pdf"))
+after_check(2, lambda: source.write_bytes(b"yeni dosya"))
+encrypt(str(source), remove=True)
+
+assert not informed
+assert source.read_bytes() == b"yeni dosya"
+assert list(files.iterdir()) == [source]
+"""
+
+SCENARIO_OUTSIDE_DELETE_FAILS = r"""
+source = Path(make_pdf("disarida.pdf"))
+content = source.read_bytes()
+fail_to_delete_in_files(lambda: None)
+encrypt(str(source), remove=True)
+
+assert informed == [tr("op.error.permission_denied")]
+assert source.read_bytes() == content
+assert list(files.iterdir()) == [source]
+"""
+
+# Silinemeyen dosyanın eski adı dolduysa iki dosya da kalır.
+SCENARIO_OLD_NAME_TAKEN = r"""
+source = Path(make_pdf("disarida.pdf"))
+content = source.read_bytes()
+fail_to_delete_in_files(lambda: source.write_bytes(b"yeni dosya"))
+encrypt(str(source), remove=True)
+
+assert informed == [tr("op.error.cleanup_kept_renamed")]
+assert source.read_bytes() == b"yeni dosya"
+(kept,) = set(files.iterdir()) - {source}
+assert kept.name.startswith("disarida_") and kept.suffix == ".pdf"
+assert kept.read_bytes() == content
+"""
+
+# Ortadan kaybolan dosya için "yerinde duruyor" denmez.
+SCENARIO_TRASHED_FILE_VANISHED = r"""
+original = add_to_library("belge.pdf")
+before_permanent_delete(lambda: trashed_path().unlink())
+encrypt(original.stored_path, remove=True)
+
+assert informed == [tr("op.error.cleanup_source_changed")]
+assert trash_ids() == {original.id}
+"""
+
+SCENARIO_OUTSIDE_VANISHED = r"""
+source = Path(make_pdf("disarida.pdf"))
+after_check(2, lambda: next(files.iterdir()).unlink())
+encrypt(str(source), remove=True)
+
+assert informed == [tr("op.error.not_found")]
+assert not list(files.iterdir())
+"""
+
+# Bir belge için yapılan seçim sonraki belgeye geçmez.
+SCENARIO_CHOICES_RESET = r"""
+page = SecurityPage()
+checks = (page._enc_trash_library_check, page._enc_remove_source_check)
+
+
+def choose_both():
+    for check in checks:
+        check.click()
+
+    assert all(check.isChecked() for check in checks)
+
+
+page._add_paths([make_pdf("ilk.pdf")])
+choose_both()
+page._add_paths([make_pdf("ikinci.pdf")])
+assert not any(check.isChecked() for check in checks)
+
+choose_both()
+page._remove_file(0)
+assert not any(check.isChecked() for check in checks)
+
+source = make_pdf("disarida.pdf")
+page._add_paths([source])
+page._enc_remove_source_check.click()
+page._enc_password.setText("gizli-123")
+page._enc_confirm.setText("gizli-123")
+page._enc_name.setText("kilitli")
+page._enc_button.click()
+wait_idle(page)
+
+assert len(asked) == 1 and not Path(source).exists()
+assert not any(check.isChecked() for check in checks)
+"""
+
+
 def _run(scenario: str, tmp_path: Path) -> None:
     src_dir = Path(__file__).resolve().parents[2] / "src"
 
@@ -404,6 +592,16 @@ def _run(scenario: str, tmp_path: Path) -> None:
         SCENARIO_RECORD_NOT_DELETED,
         SCENARIO_OTHER_NAMES,
         SCENARIO_INCOMPLETE_COPY,
+        SCENARIO_TRASHED_FILE_CHANGED,
+        SCENARIO_CHANGED_BEFORE_MOVE,
+        SCENARIO_COPY_LOST_BEFORE_DELETE,
+        SCENARIO_OUTSIDE_CHANGED_AFTER_CHECK,
+        SCENARIO_NEW_FILE_DURING_REMOVAL,
+        SCENARIO_OUTSIDE_DELETE_FAILS,
+        SCENARIO_OLD_NAME_TAKEN,
+        SCENARIO_TRASHED_FILE_VANISHED,
+        SCENARIO_OUTSIDE_VANISHED,
+        SCENARIO_CHOICES_RESET,
     ],
     ids=[
         "defaults_keep_everything",
@@ -420,6 +618,16 @@ def _run(scenario: str, tmp_path: Path) -> None:
         "record_not_deleted",
         "other_names_of_the_file",
         "incomplete_copy",
+        "trashed_file_changed",
+        "changed_before_move",
+        "copy_lost_before_delete",
+        "outside_changed_after_check",
+        "new_file_during_removal",
+        "outside_delete_fails",
+        "old_name_taken",
+        "trashed_file_vanished",
+        "outside_vanished",
+        "choices_reset",
     ],
 )
 def test_cleanup_after_encryption(tmp_path, scenario):

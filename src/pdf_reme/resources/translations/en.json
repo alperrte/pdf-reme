@@ -218,6 +218,8 @@
     "op.error.copy_incomplete": "The PDF's content couldn't be copied completely; the file may be damaged. The copy wasn't saved and your original file wasn't touched.",
     "op.error.cleanup_source_changed": "The unencrypted file was changed or moved after encryption. To be safe, it wasn't touched.",
     "op.error.cleanup_copy_changed": "The encrypted copy couldn't be verified. To be safe, the unencrypted file wasn't touched.",
+    "op.error.cleanup_kept_in_trash": "The file wasn't permanently deleted because it didn't pass the final check or couldn't be deleted. It's in Trash, and you can restore it from there.",
+    "op.error.cleanup_kept_renamed": "The file wasn't deleted, but it couldn't be given its old name back either. It's in the same folder with a random suffix added to its name.",
     "op.error.source_too_large": "The data inside this PDF expands too much; it was not compressed for safety.",
     "op.error.compression_failed": "The compressed output couldn't be verified; no file was saved.",
     "op.error.raster_unavailable": "The pages couldn't be converted to images.",

@@ -20,6 +20,7 @@ V1.5.4 olarak hazırlanıyor: güvenlik güncellemeleri, Python 3.13 ve belge ka
   PDF'i artık işlemez ve dosyanın bozuk olduğunu bildirir. Önceden bu ölçüler denetlenmiyordu.
 - **Şifreleme sonrası temizlik kapalı başlar:** Şifresiz kütüphane kopyasını çöp kutusuna taşıma ve şifresiz
   kaynak dosyayı kaldırma seçenekleri artık işaretsizdir; siz seçmedikçe şifresiz dosyaya dokunulmaz.
+  Seçiminiz yalnızca o belge için geçerlidir, yeni dosya seçince kutular yeniden boşalır.
 - Kütüphanedeki bir belge şifrelenip kaynağı kaldırıldığında kütüphane kaydı da kalkar; dosyasız kayıt kalmaz.
 
 ### Düzeltildi
@@ -29,7 +30,8 @@ V1.5.4 olarak hazırlanıyor: güvenlik güncellemeleri, Python 3.13 ve belge ka
 - **Şifrelemede içerik kaybı:** Hasarlı bir PDF'in okunamayan sayfa içeriği şifreli kopyada sessizce boş
   kalabiliyordu. Kopya artık kaydedilmeden önce bütün içeriğiyle kaynakla karşılaştırılır; eksikse kaydedilmez
   ve kaynağa dokunulmaz. Kilidi açılan kopyalar da aynı denetimden geçer.
-- Şifreleme sırasında veya sonrasında değişen ya da yerine başka dosya konan kaynak kaldırılmaz.
+- Şifreleme sırasında veya sonrasında değişen ya da yerine başka dosya konan kaynak kaldırılmaz. Kütüphanedeki
+  belge kalıcı silinmeden hemen önce çöp kutusunda yeniden doğrulanır; doğrulanamazsa orada kalır.
 - **Eksik sayfa:** Sayfa ağacı hasarlı PDF'lerde bölme, birleştirme, sayfa düzenleme ve PDF → görsel, okunamayan
   sayfaları sessizce atlıyordu. Bütün sayfaları okunamayan belge artık açık bir hatayla reddedilir.
 

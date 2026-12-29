@@ -270,6 +270,10 @@ class SecurityPage(PdfToolPage):
     def _on_files_changed(self) -> None:
         self._clear_passwords()
 
+        # Kaldırma seçimi yalnızca yapıldığı belge için geçerlidir.
+        self._enc_trash_library_check.setChecked(False)
+        self._enc_remove_source_check.setChecked(False)
+
         if not self._paths:
             self._enc_name.clear()
             self._dec_name.clear()

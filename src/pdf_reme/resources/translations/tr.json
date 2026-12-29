@@ -218,6 +218,8 @@
     "op.error.copy_incomplete": "PDF'in içeriği yeni kopyaya eksiksiz aktarılamadı; dosya hasarlı olabilir. Kopya kaydedilmedi, özgün dosyanıza dokunulmadı.",
     "op.error.cleanup_source_changed": "Şifresiz dosya şifrelemeden sonra değişmiş veya taşınmış. Güvenlik için ona dokunulmadı.",
     "op.error.cleanup_copy_changed": "Şifreli kopya doğrulanamadı. Güvenlik için şifresiz dosyaya dokunulmadı.",
+    "op.error.cleanup_kept_in_trash": "Dosya kalıcı olarak silinmedi, çünkü son kontrolden geçmedi veya silinemedi. Çöp kutusunda duruyor; oradan geri yükleyebilirsin.",
+    "op.error.cleanup_kept_renamed": "Dosya silinmedi, ancak eski adına da döndürülemedi. Aynı klasörde, adının sonuna rastgele bir ek eklenmiş olarak duruyor.",
     "op.error.source_too_large": "PDF içindeki veri açıldığında çok büyüyor; güvenlik için sıkıştırılmadı.",
     "op.error.compression_failed": "Sıkıştırılmış çıktı doğrulanamadı; dosya kaydedilmedi.",
     "op.error.raster_unavailable": "Sayfalar görüntüye çevrilemedi.",
