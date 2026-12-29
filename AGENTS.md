@@ -2,6 +2,7 @@
 
 Bu dosya repoda çalışan herkes ve her ajan için geçerlidir. Son sürüm V1.5.4'ün durumu ve kararları
 [docs/roadmap/v1.5.4.md](docs/roadmap/v1.5.4.md) dosyasındadır; çalışmaya oradan başla.
+V2'nin planı [docs/roadmap/v2.0.md](docs/roadmap/v2.0.md) dosyasındadır; `research/` ürüne girmeyen araştırma kodudur.
 
 ## Ortam
 
