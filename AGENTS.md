@@ -5,7 +5,10 @@ Bu dosya repoda çalışan herkes ve her ajan için geçerlidir. Son sürüm V1.
 
 ## Ortam
 
-- Python 3.10 desteklenir; 3.11+ sözdizimi veya API kullanılmaz.
+- Python 3.13 kullanılır (Windows x64, python.org'daki standart yapı); 3.14+ sözdizimi veya API
+  kullanılmaz.
+- PySide6 sürümü değişince sanal ortam yeniden kurulur: 6.12'de Qt PDF ayrı pakete taşındı, üzerine
+  kurulum dosyalarını eksik bırakır.
 - Test: `python -m pytest` (Windows'ta `venv/Scripts/python.exe -m pytest`).
 - Statik analiz: `python -m ruff check .`.
 - Uygulama: `python start_app.py`.

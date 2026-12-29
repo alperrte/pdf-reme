@@ -1,7 +1,8 @@
 """Kütüphaneye yazılan dosyaların adları."""
 
+import ntpath
 import re
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 from uuid import uuid4
 
 _FORBIDDEN_CHARACTERS = re.compile(r'[<>:"|?*\x00-\x1f]')
@@ -22,10 +23,10 @@ def checked_file_name(name: str) -> str:
     if "/" in clean or "\\" in clean or clean in {".", ".."}:
         raise ValueError("Dosya adı klasör yolu içeremez.")
 
-    # "a:b.pdf" Windows'ta b.pdf adlı gizli bir veri akışı açar.
-    if (
-        _FORBIDDEN_CHARACTERS.search(clean)
-        or PureWindowsPath(clean).is_reserved()
+    # "a:b.pdf" Windows'ta b.pdf adlı gizli bir veri akışı açar. Sondaki
+    # nokta sorun değildir ("Örnek A.Ş."): ada sonradan uzantı eklenir.
+    if _FORBIDDEN_CHARACTERS.search(clean) or ntpath.isreserved(
+        clean.rstrip(" .")
     ):
         raise ValueError(f"Dosya adı geçersiz: {clean}")
 

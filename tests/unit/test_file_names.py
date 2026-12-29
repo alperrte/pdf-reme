@@ -11,7 +11,17 @@ WINDOWS_MAX_PATH = 259
 
 
 @pytest.mark.parametrize(
-    "name", ["rapor", " rapor ", "Ölçüm [1]", "a.b.c", "請求書", "%d {x}"]
+    "name",
+    [
+        "rapor",
+        " rapor ",
+        "Ölçüm [1]",
+        "a.b.c",
+        "請求書",
+        "%d {x}",
+        "Örnek A.Ş.",
+        "devamı...",
+    ],
 )
 def test_usable_names_are_kept(name):
     assert checked_file_name(name) == name.strip()
@@ -37,6 +47,8 @@ def test_usable_names_are_kept(name):
         "CON",
         "nul.pdf",
         "com1",
+        "CON.",
+        "nul .pdf",
     ],
 )
 def test_names_windows_cannot_store_are_rejected(name):

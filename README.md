@@ -125,10 +125,10 @@ Bütün değişiklikler: [CHANGELOG.md](CHANGELOG.md)
 
 ## Geliştirme
 
-Python 3.10, PySide6, pikepdf ve OpenCV ile yazıldı; dönüşümler LibreOffice ile yapılır.
+Python 3.13, PySide6, pikepdf ve OpenCV ile yazıldı; dönüşümler LibreOffice ile yapılır. Windows için hazır kurulumu olan son 3.13 sürümü [3.13.17](https://www.python.org/downloads/release/python-31317/)’dir.
 
 ```powershell
-python -m venv venv
+py -3.13 -m venv venv
 venv\Scripts\python.exe -m pip install -r requirements.txt
 venv\Scripts\python.exe start_app.py
 ```
