@@ -5,6 +5,30 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/) düzenini izler;
 
 ## [Yayınlanmadı]
 
+V1.5.4 olarak hazırlanıyor: güvenlik güncellemeleri ve Python 3.13.
+
+### Güvenlik
+
+- PDF, görsel, şifreleme ve arayüz kütüphaneleri güvenlik düzeltmelerini içeren kararlı sürümlere geçirildi:
+  pikepdf 10.19.0 (qpdf 12.4.4), pypdf 7.4.2, Pillow 13.0.0, PySide6 6.12.1 (Qt 6.12.1), cryptography 50.0.2.
+
+### Değişti
+
+- Program Python 3.13 ile çalışır; Python 3.10'un güvenlik desteği Ekim 2026'da bitti. Kurulu ve taşınabilir
+  sürümü kullananların Python kurması gerekmez.
+- Tarama iyileştirme ve Bates numaralandırma, ölçüsü sıfır, eksi veya ondalıklı yazılmış görsel içeren bir
+  PDF'i artık işlemez ve dosyanın bozuk olduğunu bildirir. Önceden bu ölçüler denetlenmiyordu.
+
+### Düzeltildi
+
+- Genişlik veya yükseklik bilgisi eksik bir görsel içeren bozuk PDF'lerde tarama iyileştirme ve Bates
+  numaralandırmanın beklenmeyen bir hatayla durması.
+
+### Belgeler
+
+- Lisans envanteri yeni kütüphanelere göre yenilendi. Önceki paketlerde de bulunan bileşenlerin eksik
+  lisans metinleri (Python'la gelen kütüphaneler, GNU libiconv, Little CMS, Anti-Grain Geometry) eklendi.
+
 ## [1.5.3] - 2026-12-26
 
 Güncelleyen kullanıcılar da yeni simgeyi görür.
