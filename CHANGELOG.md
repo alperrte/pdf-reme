@@ -5,7 +5,7 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/) düzenini izler;
 
 ## [Yayınlanmadı]
 
-V1.5.4 olarak hazırlanıyor: güvenlik güncellemeleri ve Python 3.13.
+V1.5.4 olarak hazırlanıyor: güvenlik güncellemeleri, Python 3.13 ve belge kaybına karşı korumalar.
 
 ### Güvenlik
 
@@ -18,11 +18,20 @@ V1.5.4 olarak hazırlanıyor: güvenlik güncellemeleri ve Python 3.13.
   sürümü kullananların Python kurması gerekmez.
 - Tarama iyileştirme ve Bates numaralandırma, ölçüsü sıfır, eksi veya ondalıklı yazılmış görsel içeren bir
   PDF'i artık işlemez ve dosyanın bozuk olduğunu bildirir. Önceden bu ölçüler denetlenmiyordu.
+- **Şifreleme sonrası temizlik kapalı başlar:** Şifresiz kütüphane kopyasını çöp kutusuna taşıma ve şifresiz
+  kaynak dosyayı kaldırma seçenekleri artık işaretsizdir; siz seçmedikçe şifresiz dosyaya dokunulmaz.
+- Kütüphanedeki bir belge şifrelenip kaynağı kaldırıldığında kütüphane kaydı da kalkar; dosyasız kayıt kalmaz.
 
 ### Düzeltildi
 
 - Genişlik veya yükseklik bilgisi eksik bir görsel içeren bozuk PDF'lerde tarama iyileştirme ve Bates
   numaralandırmanın beklenmeyen bir hatayla durması.
+- **Şifrelemede içerik kaybı:** Hasarlı bir PDF'in okunamayan sayfa içeriği şifreli kopyada sessizce boş
+  kalabiliyordu. Kopya artık kaydedilmeden önce bütün içeriğiyle kaynakla karşılaştırılır; eksikse kaydedilmez
+  ve kaynağa dokunulmaz. Kilidi açılan kopyalar da aynı denetimden geçer.
+- Şifreleme sırasında veya sonrasında değişen ya da yerine başka dosya konan kaynak kaldırılmaz.
+- **Eksik sayfa:** Sayfa ağacı hasarlı PDF'lerde bölme, birleştirme, sayfa düzenleme ve PDF → görsel, okunamayan
+  sayfaları sessizce atlıyordu. Bütün sayfaları okunamayan belge artık açık bir hatayla reddedilir.
 
 ### Belgeler
 
