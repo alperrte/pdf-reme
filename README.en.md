@@ -125,10 +125,10 @@ All changes: [CHANGELOG.md](CHANGELOG.md) (in Turkish)
 
 ## Development
 
-Written with Python 3.10, PySide6, pikepdf and OpenCV; conversions use LibreOffice.
+Written with Python 3.13, PySide6, pikepdf and OpenCV; conversions use LibreOffice. The last 3.13 release with a ready-made Windows installer is [3.13.17](https://www.python.org/downloads/release/python-31317/).
 
 ```powershell
-python -m venv venv
+py -3.13 -m venv venv
 venv\Scripts\python.exe -m pip install -r requirements.txt
 venv\Scripts\python.exe start_app.py
 ```

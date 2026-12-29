@@ -4,6 +4,7 @@ import hashlib
 import re
 import time
 import zlib
+from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -407,6 +408,72 @@ def test_unsafe_sources_are_rejected(tmp_path, kind):
         "changed": CompressionErrorReason.SOURCE_CHANGED,
     }[kind]
     assert not output.exists() and _sha(source) == before
+
+
+def _with_image(path, **size):
+    """Tek görselli sayfa; `size` içindeki None, anahtarı siler."""
+    with pikepdf.new() as pdf:
+        page = _page(pdf, content=b"q 90 0 0 90 72 600 cm /Im Do Q")
+        image = pdf.make_stream(
+            b"\x80" * 64,
+            Type=Name.XObject,
+            Subtype=Name.Image,
+            Width=8,
+            Height=8,
+            ColorSpace=Name.DeviceGray,
+            BitsPerComponent=8,
+        )
+
+        for key, value in size.items():
+            if value is None:
+                del image[f"/{key}"]
+            else:
+                image[f"/{key}"] = value
+
+        page.obj.Resources.XObject = Dictionary(Im=image)
+        pdf.pages.append(page)
+        pdf.save(path)
+
+    return path
+
+
+@pytest.mark.parametrize("key", ["Width", "Height"])
+@pytest.mark.parametrize(
+    "value",
+    [None, Name("/Sekiz"), True, Decimal("7.5"), 0, -8],
+    ids=["missing", "name", "bool", "fraction", "zero", "negative"],
+)
+def test_image_without_a_valid_size_is_refused(tmp_path, key, value):
+    source, output = tmp_path / "s.pdf", tmp_path / "o.pdf"
+    before = _sha(_with_image(source, **{key: value}))
+
+    with pytest.raises(CompressionError) as error:
+        _number(source, output, BatesOptions())
+
+    assert error.value.reason == CompressionErrorReason.SOURCE_CORRUPT
+    assert not output.exists() and _sha(source) == before
+
+
+def test_whole_size_written_as_a_fraction_is_accepted(tmp_path):
+    source = _with_image(tmp_path / "s.pdf", Width=Decimal("8.0"))
+    output = tmp_path / "o.pdf"
+    _number(source, output, BatesOptions())
+
+    assert "000001" in _texts(output)[0]
+
+
+@pytest.mark.parametrize("size", [{"Width": None}, {"Height": 0}, {"Width": 4}])
+def test_image_size_damaged_in_the_output_is_rejected(tmp_path, size):
+    """Kaynağı sağlam olan görselin çıktıdaki hasarı kaynağa yazılmaz."""
+    source = _with_image(tmp_path / "s.pdf")
+    candidate = _with_image(tmp_path / "c.pdf", **size)
+
+    with pytest.raises(BatesError) as error:
+        check_output(
+            source, candidate, {}, CancellationToken(), lambda ratio: None
+        )
+
+    assert error.value.reason == BatesErrorReason.OUTPUT_INVALID
 
 
 @pytest.mark.parametrize("damage", ["content", "number", "box"])

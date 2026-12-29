@@ -1,6 +1,8 @@
 """Sıkıştırılacak kaynak PDF'in denetimi ve açılması."""
 
 import errno
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import pikepdf
@@ -10,10 +12,12 @@ from pdf_reme.application.compression.errors import (
     CompressionErrorReason,
     SourceRejectedError,
 )
+from pdf_reme.infrastructure.filesystem.file_hash import calculate_sha256
 from pdf_reme.infrastructure.pdf.pdf_decode_limits import (
     exceeds_decode_limits,
 )
 from pdf_reme.infrastructure.pdf.pdf_signatures import contains_signature
+from pdf_reme.infrastructure.pdf.pypdf_errors import PDF_READ_ERRORS
 
 _MESSAGES = {
     CompressionErrorReason.SOURCE_ENCRYPTED: (
@@ -32,7 +36,7 @@ _MESSAGES = {
     ),
 }
 # qpdf hasarlı dosyayı onarırken okuyamadığı sayfaları sessizce atar.
-_REPAIR_WARNING = "reconstruct cross-reference"
+REPAIR_WARNING = "reconstruct cross-reference"
 
 
 def check_source_file(source: Path) -> None:
@@ -62,10 +66,37 @@ def ensure_source_unchanged(
         unchanged = False
 
     if not unchanged:
-        raise CompressionError(
-            CompressionErrorReason.SOURCE_CHANGED,
-            "Kaynak PDF işlem sırasında değişti. Yeniden deneyin.",
-        )
+        raise _source_changed()
+
+
+def ensure_same_content(source: Path, sha256: str) -> None:
+    try:
+        unchanged = calculate_sha256(source) == sha256
+    except FileNotFoundError:
+        unchanged = False
+
+    if not unchanged:
+        raise _source_changed()
+
+
+@contextmanager
+def rejecting_unreadable() -> Iterator[None]:
+    """pypdf'in hasarlı yapıda verdiği hatalar tek ret nedenine çevrilir."""
+    try:
+        yield
+    except SourceRejectedError:
+        raise
+    except PDF_READ_ERRORS as error:
+        raise source_rejected(
+            CompressionErrorReason.SOURCE_CORRUPT
+        ) from error
+
+
+def _source_changed() -> CompressionError:
+    return CompressionError(
+        CompressionErrorReason.SOURCE_CHANGED,
+        "Kaynak PDF işlem sırasında değişti. Yeniden deneyin.",
+    )
 
 
 def source_rejected(
@@ -128,7 +159,7 @@ def _rejection_reason(
 
     # Uyarılar, nesnelerin tamamı okunduktan sonra eksiksizdir.
     if not len(pdf.pages) or any(
-        _REPAIR_WARNING in str(warning)
+        REPAIR_WARNING in str(warning)
         for warning in pdf.get_warnings()
     ):
         return CompressionErrorReason.SOURCE_CORRUPT

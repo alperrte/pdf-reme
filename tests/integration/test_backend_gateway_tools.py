@@ -224,7 +224,7 @@ assert gw.storage_summary().library_files == summary.library_files
 assert reason_of(lambda: gw.open_folder(str(data / "yok_klasor"))) == "not_found"
 
 # --- şifrele -> incele -> kilidi aç ---
-encrypted = gw.encrypt_pdf(a, "gizli", "parola123")
+encrypted = gw.encrypt_pdf(a, "gizli", "parola123").document
 in_tmp(encrypted)
 enc_info = gw.inspect_pdf(encrypted.stored_path)
 assert enc_info.encrypted is True and enc_info.page_count is None
@@ -237,6 +237,13 @@ assert reason_of(
     lambda: gw.decrypt_pdf(encrypted.stored_path, "yanlis", "baska")
 ) == "wrong_password"
 
+# Bildirdiği sayfaların hepsi okunamayan belge araçlara alınmaz
+short = data / "eksik.pdf"
+short.write_bytes(Path(a).read_bytes().replace(b"/Count 3", b"/Count 4"))
+assert reason_of(lambda: gw.inspect_pdf(str(short))) == "corrupt_pdf"
+assert reason_of(lambda: gw.read_pdf_page_count(str(short))) == "corrupt_pdf"
+assert reason_of(lambda: gw.encrypt_pdf(str(short), "x", "p")) == "corrupt_pdf"
+
 # Şifreliler birleştirilemez / bölünemez / sıkıştırılamaz
 assert reason_of(lambda: gw.merge_pdfs([encrypted.stored_path, a], "m")) == "encrypted"
 assert reason_of(
@@ -247,7 +254,7 @@ assert reason_of(
 assert reason_of(lambda: gw.compress_pdf(encrypted.stored_path, "x", light)) == "encrypted"
 
 # Sahip parolası ayrı verilebilir
-owned = gw.encrypt_pdf(b, "sahipli", "kullanici1", "sahip1")
+owned = gw.encrypt_pdf(b, "sahipli", "kullanici1", "sahip1").document
 assert gw.inspect_pdf(owned.stored_path).encrypted is True
 
 decrypted = gw.decrypt_pdf(encrypted.stored_path, "acik", "parola123")

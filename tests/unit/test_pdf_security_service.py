@@ -8,6 +8,10 @@ from pypdf import (
     PdfWriter,
 )
 
+from pdf_reme.application.compression.errors import (
+    CompressionErrorReason,
+    SourceRejectedError,
+)
 from pdf_reme.infrastructure.pdf.pdf_security_service import (
     PdfSecurityService,
 )
@@ -286,3 +290,96 @@ def test_encryption_uses_the_current_aes_256_revision(tmp_path):
 
     with pikepdf.open(output, password="şifre-ğüİ") as pdf:
         assert (pdf.encryption.R, pdf.encryption.bits) == (6, 256)
+
+
+def save_page_tree(path, damage=None, encryption=False):
+    """Üçer sayfalı iki dalı olan PDF; `damage` ağacı değiştirir."""
+    with pikepdf.new() as pdf:
+        for _ in range(6):
+            pdf.add_blank_page()
+
+        pages = [page.obj for page in pdf.pages]
+        root = pdf.Root.Pages
+        branches = []
+
+        for start in (0, 3):
+            branch = pdf.make_indirect(
+                pikepdf.Dictionary(
+                    Type=pikepdf.Name.Pages,
+                    Parent=root,
+                    Kids=pikepdf.Array(pages[start : start + 3]),
+                    Count=3,
+                )
+            )
+
+            for page in branch.Kids:
+                page.Parent = branch
+
+            branches.append(branch)
+
+        root.Kids = pikepdf.Array(branches)
+
+        if damage is not None:
+            damage(pdf, root)
+
+        pdf.save(
+            path,
+            encryption=pikepdf.Encryption(user="secret", owner="secret")
+            if encryption
+            else False,
+        )
+
+    return path
+
+
+def unreadable_branch(_pdf, root):
+    root.Kids[0].Type = pikepdf.Name("/Oages")
+
+
+def no_pages(_pdf, root):
+    root.Kids = pikepdf.Array()
+    root.Count = 0
+
+
+@pytest.mark.parametrize("damage", [unreadable_branch, no_pages])
+@pytest.mark.parametrize("operation", ["encrypt", "decrypt"])
+def test_pages_are_not_silently_lost(tmp_path, operation, damage):
+    source = save_page_tree(
+        tmp_path / "source.pdf", damage, encryption=operation == "decrypt"
+    )
+    output = tmp_path / "output.pdf"
+
+    with pytest.raises(SourceRejectedError) as error:
+        getattr(PdfSecurityService(), operation)(source, output, "secret")
+
+    assert error.value.reason == CompressionErrorReason.SOURCE_CORRUPT
+    assert not output.exists()
+
+
+def test_missing_page_count_is_rejected(tmp_path):
+    source = save_page_tree(tmp_path / "source.pdf")
+    # pikepdf eksik sayıyı kaydederken tamamlar.
+    source.write_bytes(source.read_bytes().replace(b"/Count 6", b"/Coun_ 6"))
+    output = tmp_path / "output.pdf"
+
+    with pytest.raises(SourceRejectedError):
+        PdfSecurityService().encrypt(source, output, "secret")
+
+    assert not output.exists()
+
+
+def indirect_count(pdf, root):
+    root.Count = pdf.make_indirect(6)
+
+
+@pytest.mark.parametrize("damage", [None, indirect_count])
+def test_nested_page_tree_keeps_every_page(tmp_path, damage):
+    service = PdfSecurityService()
+    source = save_page_tree(tmp_path / "source.pdf", damage)
+    encrypted, plain = tmp_path / "encrypted.pdf", tmp_path / "plain.pdf"
+
+    assert service.encrypt(source, encrypted, "secret").page_count == 6
+    assert service.decrypt(encrypted, plain, "secret").page_count == 6
+
+    with pikepdf.open(plain) as pdf:
+        assert len(pdf.pages) == 6

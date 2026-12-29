@@ -80,7 +80,7 @@ def remove_work_folder(root: Path) -> bool:
     ):
         return False
 
-    shutil.rmtree(work, onerror=_delete_read_only)
+    shutil.rmtree(work, onexc=_delete_read_only)
 
     return not os.path.lexists(work)
 

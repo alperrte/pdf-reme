@@ -476,7 +476,7 @@ def test_counted_size_matches_the_decoder(data, filter_name):
         stream = Stream(pdf, b"")
         stream.write(data, filter=filter_name)
 
-        assert pdf_decode_limits._decoded_size(
+        assert pdf_decode_limits.decoded_size(
             stream,
             pdf_decode_limits.MAX_STREAM_BYTES,
         ) == len(stream.read_bytes(pikepdf.StreamDecodeLevel.specialized))

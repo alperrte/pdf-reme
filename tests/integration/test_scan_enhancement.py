@@ -1753,6 +1753,34 @@ def test_broken_scan_is_kept_and_other_pages_continue(tmp_path):
     ]
 
 
+@pytest.mark.parametrize("damage", ["missing", "zero"])
+def test_unselected_page_with_an_invalid_image_size_is_refused(
+    tmp_path, damage
+):
+    """Aynı kaldığı kanıtlanamayan görsel sessizce geçilmez."""
+    source = tmp_path / "in.pdf"
+
+    with pikepdf.new() as pdf:
+        broken = scan_stream(pdf, text_page())
+
+        if damage == "missing":
+            del broken["/Width"]
+        else:
+            broken.Width = 0
+
+        add_page(pdf, scan_stream(pdf, yellowed(text_page())))
+        add_page(pdf, broken)
+        pdf.save(source)
+
+    digest = sha256(source)
+
+    with pytest.raises(CompressionError) as error:
+        enhance(source, ScanEnhancementOptions(pages=(1,)))
+
+    assert error.value.reason == CompressionErrorReason.SOURCE_CORRUPT
+    assert not (tmp_path / "out.pdf").exists() and sha256(source) == digest
+
+
 def test_cancelling_leaves_nothing(tmp_path):
     source = write(tmp_path / "in.pdf", *[text_page()] * 3)
     token = CancellationToken()

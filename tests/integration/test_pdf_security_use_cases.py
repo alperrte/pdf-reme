@@ -116,7 +116,7 @@ def test_encrypt_creates_generated_document(
         source,
         "locked.pdf",
         "secret123",
-    )
+    ).document
 
     assert (
         document.generation_type
@@ -158,7 +158,7 @@ def test_decrypt_creates_generated_document(
         source,
         "locked.pdf",
         "secret123",
-    )
+    ).document
 
     unlocked = decrypt_use_case.execute(
         encrypted.stored_path,
@@ -204,7 +204,7 @@ def test_extension_is_added(
         source,
         "locked",
         "secret",
-    )
+    ).document
 
     assert (
         document.display_name
@@ -235,13 +235,13 @@ def test_same_name_does_not_overwrite(
         source,
         "locked.pdf",
         "secret",
-    )
+    ).document
 
     second = encrypt_use_case.execute(
         source,
         "locked.pdf",
         "secret",
-    )
+    ).document
 
     assert (
         first.stored_path

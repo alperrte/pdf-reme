@@ -66,6 +66,10 @@ from pdf_reme.application.enhancement.result import (
     PagePreview,
 )
 from pdf_reme.application.pdf_analysis import PdfAnalysisResult
+from pdf_reme.application.services.encryption_cleanup import (
+    CleanupRefusedError,
+    EncryptionCleanup,
+)
 from pdf_reme.application.services.generated_documents import (
     adding_documents,
 )
@@ -94,7 +98,10 @@ from pdf_reme.application.use_cases.decrypt_pdf import DecryptPdfUseCase
 from pdf_reme.application.use_cases.edit_pdf_pages import (
     EditPdfPagesUseCase,
 )
-from pdf_reme.application.use_cases.encrypt_pdf import EncryptPdfUseCase
+from pdf_reme.application.use_cases.encrypt_pdf import (
+    EncryptedCopy,
+    EncryptPdfUseCase,
+)
 from pdf_reme.application.use_cases.enhance_pdf import (
     EnhancePdfResult,
     EnhancePdfUseCase,
@@ -134,7 +141,9 @@ from pdf_reme.infrastructure.filesystem.trash_file_manager import (
     TrashFileManager,
     TrashIOError,
 )
+from pdf_reme.infrastructure.pdf.copy_integrity import IncompleteCopyError
 from pdf_reme.infrastructure.pdf.output_publisher import OutputPublisher
+from pdf_reme.infrastructure.pdf.page_count import read_page_count
 from pdf_reme.infrastructure.pdf.pdf_compression_pipeline import (
     PdfCompressionPipeline,
 )
@@ -237,16 +246,25 @@ def find_active_document_by_path(path: str) -> Document | None:
     kopyasını çöpe taşıyabilmek için orijinal dosya yoluna göre eşleşen
     belgeyi bulmak gerekir.
     """
-    target = Path(path).resolve()
+    source = Path(path)
 
     for document in fetch_library_documents():
         try:
-            if Path(document.stored_path).resolve() == target:
+            if _is_same_file(source, Path(document.stored_path)):
                 return document
         except OSError:
             continue
 
     return None
+
+
+def _is_same_file(first: Path, second: Path) -> bool:
+    if first.resolve() == second.resolve():
+        return True
+
+    # Ağ yolu aynı dosyayı başka adla gösterebilir. Sabit bağ ise ayrı bir
+    # dosya adıdır; biri silinirken öbürüne dokunulmaz.
+    return first.samefile(second) and first.stat().st_nlink == 1
 
 
 # Favori sırası: Document modelinde "favoriye eklenme zamanı" alanı yok
@@ -669,6 +687,12 @@ def _operation_error_from(error: Exception) -> OperationError:
     if isinstance(error, CompressionError):
         return OperationError(_COMPRESSION_ERROR_CODES[error.reason], message)
 
+    if isinstance(error, IncompleteCopyError):
+        return OperationError("copy_incomplete", message)
+
+    if isinstance(error, CleanupRefusedError):
+        return OperationError(error.reason.value, message)
+
     if isinstance(error, pikepdf.PdfError):
         return OperationError("corrupt_pdf", message)
 
@@ -762,7 +786,7 @@ def read_pdf_page_count(path: str) -> int:
         if reader.is_encrypted:
             raise OperationError("encrypted")
 
-        return len(reader.pages)
+        return read_page_count(Path(path), reader)
 
     except OperationError:
         raise
@@ -1263,7 +1287,7 @@ def inspect_pdf(path: str) -> PdfInfo:
             )
 
         return PdfInfo(
-            len(reader.pages),
+            read_page_count(Path(path), reader),
             size,
             False,
             signed=has_signed_field(reader),
@@ -1741,7 +1765,7 @@ def encrypt_pdf(
     name: str,
     password: str,
     owner_password: str = "",
-) -> Document:
+) -> EncryptedCopy:
     try:
         with _adding_documents() as repository:
             return EncryptPdfUseCase(
@@ -1755,6 +1779,47 @@ def encrypt_pdf(
 
     except Exception as error:
         raise _logged_failure("Şifreleme", error) from error
+
+
+def trash_unencrypted_copy(source: str, encrypted: EncryptedCopy) -> bool:
+    """Kaynak kütüphanedeyse çöpe taşır; değilse yapılacak iş yoktur."""
+    try:
+        document = find_active_document_by_path(source)
+
+        if document is None:
+            return False
+
+        with _trash() as trash:
+            EncryptionCleanup(Path(source), encrypted).trash_library_copy(
+                trash, document.id
+            )
+
+    except Exception as error:
+        raise _logged_failure("Şifreleme temizliği", error) from error
+
+    return True
+
+
+def remove_unencrypted_source(source: str, encrypted: EncryptedCopy) -> None:
+    cleanup = EncryptionCleanup(Path(source), encrypted)
+
+    try:
+        document = find_active_document_by_path(source)
+
+        if document is None:
+            cleanup.remove_source()
+            return
+
+        # Dosyası silinen belgenin kaydı da kalkar. Çöpe taşıma ayrı kaydedilir;
+        # silme yarıda kalırsa belge çöpte durur.
+        with _trash() as trash:
+            cleanup.trash_library_copy(trash, document.id)
+
+        with _trash() as trash:
+            cleanup.delete_trashed_copy(trash, document.id)
+
+    except Exception as error:
+        raise _logged_failure("Şifreleme temizliği", error) from error
 
 
 def decrypt_pdf(path: str, name: str, password: str) -> Document:

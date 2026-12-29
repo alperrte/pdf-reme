@@ -40,6 +40,9 @@ QT_DISTRIBUTIONS = (
     "PySide6",
     "PySide6_Addons",
     "PySide6_Essentials",
+    "PySide6_Pdf",
+    # Kendi dosyasi pakete girmez; ortak PySide6/__init__.py'yi o da listeler.
+    "PySide6_WebEngine",
     "shiboken6",
 )
 QT_COMMERCIAL_LICENSE = ("LicenseRef-Qt-Commercial.txt",)
@@ -66,8 +69,11 @@ EXCLUDED_MODULES = [
     "PySide6.QtDataVisualization",
     "PySide6.QtOpenGL",
     "PySide6.QtOpenGLWidgets",
+    "_distutils_hack",
     "_ssl",
     "fontTools",
+    "pikepdf.pdfa",
+    "setuptools",
     "ssl",
     "tkinter",
 ]
@@ -75,6 +81,10 @@ EXCLUDED_MODULES = [
 # Bkz. presentation/icons.py::ICON_FONT_PREFIXES.
 ICON_FONTS_DIR = PurePosixPath("qtawesome/fonts")
 USED_ICON_FONTS = ("fontawesome5-regular", "fontawesome5-solid")
+
+# collect_all modulun kaynagini ve veri dosyalarini da toplar; bkz.
+# EXCLUDED_MODULES.
+PDFA_DIR = PurePosixPath("pikepdf/pdfa")
 
 # Qt'nin kendiliginden toplanan, widget arayuzunde kullanilmayan parcalari ve
 # OpenCV'nin video eklentisi (LGPL FFmpeg).
@@ -107,12 +117,16 @@ def _is_unused_binary(name: str) -> bool:
 
 
 def _is_unused_data(name: str) -> bool:
-    """Qt cevirileri ile arayuzun kullanmadigi ikon yazi tipleri."""
+    """Qt cevirileri, PDF/A dosyalari ve kullanilmayan ikon yazi tipleri."""
     path = PurePosixPath(name.replace("\\", "/"))
 
-    return path.suffix == ".qm" or (
-        path.parent == ICON_FONTS_DIR
-        and not path.name.startswith(USED_ICON_FONTS)
+    return (
+        path.suffix == ".qm"
+        or path.is_relative_to(PDFA_DIR)
+        or (
+            path.parent == ICON_FONTS_DIR
+            and not path.name.startswith(USED_ICON_FONTS)
+        )
     )
 
 

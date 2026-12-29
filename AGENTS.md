@@ -1,11 +1,15 @@
 # PDF-REME geliştirme kuralları
 
-Bu dosya repoda çalışan herkes ve her ajan için geçerlidir. Son sürüm V1.5.3'ün durumu ve kararları
+Bu dosya repoda çalışan herkes ve her ajan için geçerlidir. Hazırlanan V1.5.4'ün durumu
+[docs/roadmap/v1.5.4.md](docs/roadmap/v1.5.4.md), yayındaki son sürüm V1.5.3'ünki
 [docs/roadmap/v1.5.3.md](docs/roadmap/v1.5.3.md) dosyasındadır; çalışmaya oradan başla.
 
 ## Ortam
 
-- Python 3.10 desteklenir; 3.11+ sözdizimi veya API kullanılmaz.
+- Python 3.13 kullanılır (Windows x64, python.org'daki standart yapı); 3.14+ sözdizimi veya API
+  kullanılmaz.
+- PySide6 sürümü değişince sanal ortam yeniden kurulur: 6.12'de Qt PDF ayrı pakete taşındı, üzerine
+  kurulum dosyalarını eksik bırakır.
 - Test: `python -m pytest` (Windows'ta `venv/Scripts/python.exe -m pytest`).
 - Statik analiz: `python -m ruff check .`.
 - Uygulama: `python start_app.py`.

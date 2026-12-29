@@ -6,6 +6,10 @@ from pathlib import Path
 
 import pikepdf
 from pikepdf import Pdf
+from pypdf import PdfReader
+
+from pdf_reme.infrastructure.pdf.page_count import complete_page_count
+from pdf_reme.infrastructure.pdf.pdf_source import rejecting_unreadable
 
 
 def require_pdf_file(path: Path, missing: str, wrong_type: str) -> None:
@@ -32,7 +36,8 @@ def require_page(number: int, pdf: Pdf, message: str) -> None:
 @contextmanager
 def open_unencrypted(path: Path, encrypted_message: str) -> Iterator[Pdf]:
     """Parola sormadan açılan şifreli PDF'ler de reddedilir: çıktı şifresiz
-    olacağı için koruma sessizce kalkardı."""
+    olacağı için koruma sessizce kalkardı. Sayfaları eksik okunan belge de
+    reddedilir."""
     try:
         pdf = pikepdf.open(path)
     except pikepdf.PasswordError as error:
@@ -41,5 +46,8 @@ def open_unencrypted(path: Path, encrypted_message: str) -> Iterator[Pdf]:
     with pdf:
         if pdf.is_encrypted:
             raise ValueError(encrypted_message)
+
+        with rejecting_unreadable():
+            complete_page_count(PdfReader(path), pdf)
 
         yield pdf
