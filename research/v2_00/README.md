@@ -19,7 +19,7 @@ py -3.13 -m venv venv
 venv\Scripts\python.exe -m pip install -r requirements.txt
 $env:PYTHONUTF8 = "1"; $env:PYTHONPATH = "src"
 
-venv\Scripts\python.exe -m pytest research/v2_00/tests          # 246 regresyon testi, ~1,5 dk
+venv\Scripts\python.exe -m pytest research/v2_00/tests          # 260 regresyon testi, ~1,5 dk
 venv\Scripts\python.exe research\v2_00\run_poc.py               # POC-01 … POC-07, ~30 sn
 venv\Scripts\python.exe research\v2_00\run_poc.py POC-03        # tek deney
 venv\Scripts\python.exe research\v2_00\benchmark.py             # POC-08, 1–2 dk; tek başına çalıştırılır

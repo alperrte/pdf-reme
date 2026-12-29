@@ -766,11 +766,26 @@ EXPERIMENTS: dict[str, Callable[[Experiment], None]] = {
 }
 
 
+def _reset(folder: Path) -> None:
+    """Deneyin klasörünü boşaltır. Bağlantı izlenmez: silme, başka bir
+    klasöre taşabilir."""
+    for path in (EVIDENCE, folder):
+        if path.is_symlink() or path.is_junction():
+            raise OSError(f"kanıt klasörü bir bağlantı: {path}")
+
+    if folder.exists():
+        shutil.rmtree(folder)
+
+    folder.mkdir(parents=True)
+
+
 def run(name: str) -> dict:
+    # Ad, silinecek klasörü belirler; önce o doğrulanır.
+    if name not in EXPERIMENTS:
+        raise ValueError(f"bilinmeyen deney: {name}")
+
     poc = Experiment(name)
-    # Yalnızca bu betiğin ürettiği klasör.
-    shutil.rmtree(poc.folder, ignore_errors=True)
-    poc.folder.mkdir(parents=True)
+    _reset(poc.folder)
     EXPERIMENTS[name](poc)
 
     return {
@@ -783,9 +798,9 @@ def run(name: str) -> dict:
 
 
 def main(names: list[str]) -> int:
-    names = names or list(EXPERIMENTS)
+    # Yinelenen ad, aynı klasörü iki süreçte birden silerdi.
+    names = list(dict.fromkeys(names or EXPERIMENTS))
 
-    # Ad, silinip yeniden oluşturulan klasörü belirler.
     if unknown := set(names) - set(EXPERIMENTS):
         print("bilinmeyen deney:", *sorted(unknown))
         print("geçerli adlar:", *EXPERIMENTS)

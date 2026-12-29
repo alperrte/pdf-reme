@@ -51,7 +51,7 @@ A, B'yi bilmez. B yalnızca domain modelini okur, PDF kütüphanesi kullanmaz; b
 | `application/document_layout` | Düzen motoru (B) |
 | `application/editing` | Oturum, komutlar, değişiklik kümesi; PDF tarafı arayüz üzerinden çağrılır |
 | `infrastructure/pdf/content` | İçerik motoru (A), yama yazımı, çıktı doğrulayıcı |
-| `infrastructure/pdf/fonts` | Bates'ten ayıklanan font biçimlendirme ve gömme |
+| `infrastructure/pdf/fonts` | Font biçimlendirme ve gömme; V1'in Bates kodu V2-03'te ortaklaştırılır |
 | `presentation` | Tuval ve ayrı bir editör köprüsü; 1935 satırlık `backend_gateway.py` büyütülmez |
 
 Qt ve pikepdf nesneleri `infrastructure` ve `presentation` dışına çıkmaz.
@@ -128,7 +128,8 @@ Kurallar:
 - Gömmeden önce fontun `OS/2.fsType` izni okunur; kütüphaneler bunu denetlemez. Şu an paketli fontların
   izni uygundur. Sistem fontu desteği **öneri değildir**, lisans kararı ister.
 - Alt küme etiketi içerikten türetilir. V1'deki sabit `PDFREM` etiketi tekrarlanan düzenlemede çakışır.
-- V1'in `FontFile` ve `FontStack` sınıfları Bates hatalarından ayrılarak ortaklaştırılır.
+- V1'in `FontFile` ve `FontStack` sınıfları Bates hatalarından ayrılarak V2-03'te ortaklaştırılır; o zamana kadar
+  çalışan Bates kodu değişmez.
 - Kodlama tabloları kendi modülümüzde olmalıdır. Prototip pypdf'in özel tablolarını kullandı; üretimde
   kullanılmaz.
 

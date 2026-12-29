@@ -12,7 +12,7 @@ fontlar ve karmaşık yazı sistemleri ilk sürümün dışındadır.
 kısmen görünmeyen yeni metni başarı sayabiliyordu. Bugün böyle bir düzenleme yayınlanmaz. Karşılığı, uzayan
 metinlerin bir bölümünün reddedilmesidir.
 
-**V2-00.2 (teslim)** prototipi V1.5.4'ün Python 3.13 ortamında doğruladı. Kod ve testler değişmeden geçti:
+**V2-00.2 (teslim)** prototipi V1.5.4'ün Python 3.13 ortamında doğruladı. Mevcut testler değişmeden geçti:
 [Python 3.13 doğrulaması](#python-313-doğrulaması). Sayfadaki diğer ölçümler, başka türlü yazılmadıkça ilk
 ortamındır.
 
@@ -47,7 +47,7 @@ Kanıtlar yerelde `research/v2_00/evidence/` altındadır ve Git'e girmez; `run_
 
 | Ölçüm | İlk ortam | Python 3.13 |
 |---|---|---|
-| Prototip testleri | 242 geçti | Aynı 242 test değişmeden geçti; teslim incelemesinde 4 test eklendi, toplam 246 |
+| Prototip testleri | 242 geçti | Aynı 242 test değişmeden geçti; teslim incelemelerinde 18 test eklendi, toplam 260 |
 | POC-01 … POC-07 | 184 denetim | 184 denetim; sonuçlar, PASS/PARTIAL durumları ve sınırlar aynı |
 | Kurulmuş düzenleme | 1.160'ın tamamı: 0 yanlış kabul, 35 yanlış ret | 180'lik örneklem: 123 doğru kabul, 52 doğru ret, 0 yanlış kabul, 5 yanlış ret |
 | Gerçek belge | 38 belge, 936 deneme: 708 kabul, 228 ret | 8 belge, 152 deneme: 90 kabul, 62 ret; kararların hepsi ilk ortamdakiyle aynı |
@@ -314,6 +314,7 @@ Hukuki görüş değildir. Pakette bulunan bileşenlerin envanteri [licenses.md]
 | Yeni yaz | Metin durumlu içerik okuyucu, tembel sayfa analizi, işlem tabanlı geri alma, düzenleme doğrulayıcısı, editör tuvali, ayrı köprü modülü |
 | Editörde kullanma | `page_assembler` (etiket ağacını düşürür), `pdf_stream_deduplicator`, `PageEditHistory` (her adımda tam dosya yazar), sıkıştırma ve Bates doğrulayıcıları |
 
+Bates font kodu V2-03'te ortaklaştırılır; çizim yardımcıları yalnızca gerektiğinde ayıklanır.
 Ayıklama V1 davranışını etkileyebilir; her biri kendi adımında, mevcut testlerle ve davranış değiştirmeden
 yapılmalıdır.
 

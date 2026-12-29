@@ -7,7 +7,6 @@ from xml.etree import ElementTree
 
 import pikepdf
 import pytest
-import run_poc
 from editing_poc import fixtures
 from editing_poc.checks import (
     ImageChange,
@@ -468,13 +467,3 @@ def test_word_file_contains_the_text_and_the_table(tmp_path):
         tuple("".join(cell.itertext()) for cell in row.iter(f"{word}tc"))
         for row in body.iter(f"{word}tr")
     ) == cells
-
-
-@pytest.mark.parametrize("name", ["..", "POC-99", "C:/klasor"])
-def test_unknown_experiment_never_starts(monkeypatch, name):
-    """Deney, adını taşıyan klasörü silerek başlar."""
-    monkeypatch.setattr(
-        run_poc, "ProcessPoolExecutor", lambda _: pytest.fail("deney başladı")
-    )
-
-    assert run_poc.main(["POC-01", name]) == 2
