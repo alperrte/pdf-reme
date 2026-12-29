@@ -1,0 +1,33 @@
+"""Bir nesnenin neden düzenlenemediği."""
+
+from enum import Enum
+
+
+class EditabilityReason(str, Enum):
+    """Teknik neden kodu; kullanıcıya gösterilecek metin arayüzdedir.
+
+    Belgenin hiç açılamaması ayrı bir türdür: `DocumentRefusalReason`."""
+
+    # İçeriğin tamamını etkiler.
+    DAMAGED_CONTENT = "damaged_content"
+    CONTENT_LIMIT_EXCEEDED = "content_limit_exceeded"
+    # Kendini çağıran form, okunamayan etiket ağacı.
+    UNSUPPORTED_STRUCTURE = "unsupported_structure"
+    # Tekil matris gibi, nesnenin yeri hesaplanamayan durumlar.
+    INVALID_GEOMETRY = "invalid_geometry"
+    # Metni etkiler.
+    UNKNOWN_CHARACTER = "unknown_character"
+    CONFLICTING_UNICODE = "conflicting_unicode"
+    # Type3, bozuk veya eksik font.
+    UNSUPPORTED_FONT = "unsupported_font"
+    # Dikey yazı.
+    UNSUPPORTED_WRITING_MODE = "unsupported_writing_mode"
+    # Görünmez, dış çizgili veya kırpma yolu olarak kullanılan yazı.
+    UNSUPPORTED_TEXT_MODE = "unsupported_text_mode"
+    # Birleşen veya biçim değiştiren harfler (Arapça, Hintçe gibi).
+    COMPLEX_SCRIPT = "complex_script"
+    # Kopyalanan metin çizilenden ayrıdır: ActualText, Alt, E.
+    ALTERNATE_TEXT = "alternate_text"
+    # Gölge veya sahte kalın için üst üste yazılmış metin.
+    DUPLICATED_TEXT = "duplicated_text"
+    AMBIGUOUS_SELECTION = "ambiguous_selection"

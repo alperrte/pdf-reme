@@ -1,6 +1,6 @@
-"""Sıkıştırılacak kaynak PDF'in denetimi ve açılması."""
+"""V1 araçlarının kaynak denetimi: ortak açma mekanizmasının ret nedenlerini
+sıkıştırma hatalarına ve kullanıcı mesajlarına çevirir."""
 
-import errno
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -12,12 +12,31 @@ from pdf_reme.application.compression.errors import (
     CompressionErrorReason,
     SourceRejectedError,
 )
-from pdf_reme.infrastructure.filesystem.file_hash import calculate_sha256
-from pdf_reme.infrastructure.pdf.pdf_decode_limits import (
-    exceeds_decode_limits,
+from pdf_reme.domain.document.refusal import (
+    DocumentRefusalReason,
+    DocumentRefusedError,
 )
-from pdf_reme.infrastructure.pdf.pdf_signatures import contains_signature
+from pdf_reme.infrastructure.filesystem.file_hash import calculate_sha256
+from pdf_reme.infrastructure.pdf.document_source import (
+    REPAIR_WARNING,
+    FileFingerprint,
+    check_source_file,
+    is_source_unchanged,
+    open_document,
+    source_fingerprint,
+)
 from pdf_reme.infrastructure.pdf.pypdf_errors import PDF_READ_ERRORS
+
+__all__ = [
+    "REPAIR_WARNING",
+    "check_source_file",
+    "ensure_same_content",
+    "ensure_source_unchanged",
+    "open_compressible_source",
+    "rejecting_unreadable",
+    "source_fingerprint",
+    "source_rejected",
+]
 
 _MESSAGES = {
     CompressionErrorReason.SOURCE_ENCRYPTED: (
@@ -35,37 +54,19 @@ _MESSAGES = {
         "sıkıştırılmadı."
     ),
 }
-# qpdf hasarlı dosyayı onarırken okuyamadığı sayfaları sessizce atar.
-REPAIR_WARNING = "reconstruct cross-reference"
-
-
-def check_source_file(source: Path) -> None:
-    if not source.exists():
-        raise FileNotFoundError(f"PDF bulunamadı: {source}")
-
-    if not source.is_file():
-        raise ValueError("Kaynak bir dosya olmalıdır.")
-
-    if source.suffix.lower() != ".pdf":
-        raise ValueError("Kaynak dosya PDF olmalıdır.")
-
-
-def source_fingerprint(source: Path) -> tuple[int, int]:
-    status = source.stat()
-
-    return status.st_size, status.st_mtime_ns
+_REASONS = {
+    DocumentRefusalReason.ENCRYPTED: CompressionErrorReason.SOURCE_ENCRYPTED,
+    DocumentRefusalReason.SIGNED: CompressionErrorReason.SOURCE_SIGNED,
+    DocumentRefusalReason.CORRUPT: CompressionErrorReason.SOURCE_CORRUPT,
+    DocumentRefusalReason.TOO_LARGE: CompressionErrorReason.SOURCE_TOO_LARGE,
+}
 
 
 def ensure_source_unchanged(
     source: Path,
-    fingerprint: tuple[int, int],
+    fingerprint: FileFingerprint,
 ) -> None:
-    try:
-        unchanged = source_fingerprint(source) == fingerprint
-    except FileNotFoundError:
-        unchanged = False
-
-    if not unchanged:
+    if not is_source_unchanged(source, fingerprint):
         raise _source_changed()
 
 
@@ -109,62 +110,10 @@ def open_compressible_source(source: Path) -> pikepdf.Pdf:
     """Şifreli, imzalı, hasarlı veya aşırı büyük açılan kaynağı
     SourceRejectedError ile reddeder; aksi halde açık belgeyi döner."""
     try:
-        pdf = pikepdf.open(source)
-    except pikepdf.PasswordError as error:
+        return open_document(
+            source, allow_encrypted=False, allow_signed=False
+        )
+    except DocumentRefusedError as refusal:
         raise source_rejected(
-            CompressionErrorReason.SOURCE_ENCRYPTED
-        ) from error
-    except pikepdf.PdfError as error:
-        raise source_rejected(
-            CompressionErrorReason.SOURCE_CORRUPT
-        ) from error
-    except OSError as error:
-        # Yalnızca başlıktan oluşan kırpık dosyada qpdf EINVAL verir.
-        if error.errno != errno.EINVAL:
-            raise
-
-        raise source_rejected(
-            CompressionErrorReason.SOURCE_CORRUPT
-        ) from error
-
-    try:
-        reason = _rejection_reason(pdf)
-    # PDF adları UTF-8 olmayabilir (UnicodeDecodeError ⊂ ValueError).
-    except (
-        pikepdf.PdfError,
-        AttributeError,
-        TypeError,
-        ValueError,
-    ) as error:
-        pdf.close()
-        raise source_rejected(
-            CompressionErrorReason.SOURCE_CORRUPT
-        ) from error
-
-    if reason is not None:
-        pdf.close()
-        raise source_rejected(reason)
-
-    return pdf
-
-
-def _rejection_reason(
-    pdf: pikepdf.Pdf,
-) -> CompressionErrorReason | None:
-    if pdf.is_encrypted:
-        return CompressionErrorReason.SOURCE_ENCRYPTED
-
-    if contains_signature(pdf):
-        return CompressionErrorReason.SOURCE_SIGNED
-
-    # Uyarılar, nesnelerin tamamı okunduktan sonra eksiksizdir.
-    if not len(pdf.pages) or any(
-        REPAIR_WARNING in str(warning)
-        for warning in pdf.get_warnings()
-    ):
-        return CompressionErrorReason.SOURCE_CORRUPT
-
-    if exceeds_decode_limits(pdf):
-        return CompressionErrorReason.SOURCE_TOO_LARGE
-
-    return None
+            _REASONS[refusal.reason]
+        ) from refusal.__cause__

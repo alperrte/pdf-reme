@@ -1,9 +1,11 @@
 # PDF düzenleme motoru mimarisi
 
-V2'nin içerik düzenleme motoru için önerilen yapı. **Üründe bu kod yoktur**, V2-01 başlamadı. Öneri
-[research/v2_00](../../research/v2_00/README.md) prototipinde denenen davranışa dayanır. Ölçümler ve
+V2'nin içerik düzenleme motorunun yapısı. **Üründe yalnızca V2-01 temeli vardır:** ortak belge modeli ve belge
+açma mekanizması. İçerik okuyan veya düzenleyen kod henüz yoktur; o bölümler
+[research/v2_00](../../research/v2_00/README.md) prototipinde denenen davranışa dayanan önerilerdir. Ölçümler ve
 kanıtlar [v2-00-feasibility.md](../research/v2-00-feasibility.md), fazlar [v2.0.md](../roadmap/v2.0.md)
-dosyasındadır. Prototipte denenmemiş kararlar **öneri** olarak işaretlidir.
+dosyasındadır. Uygulanan bölümler **V2-01'de uygulandı** diye, prototipte bile denenmemiş kararlar **öneri** diye
+işaretlidir.
 
 ## Temel karar
 
@@ -47,31 +49,48 @@ A, B'yi bilmez. B yalnızca domain modelini okur, PDF kütüphanesi kullanmaz; b
 
 | Katman | İçerik |
 |---|---|
-| `domain/document` | Sayfa, harf, kullanım, kaynak referansı, engel nedeni. Yalnızca standart kütüphane |
+| `domain/document` | Sayfa, harf, kullanım, kaynak referansı, engel nedeni. Yalnızca standart kütüphane. V2-01'de uygulandı |
 | `application/document_layout` | Düzen motoru (B) |
 | `application/editing` | Oturum, komutlar, değişiklik kümesi; PDF tarafı arayüz üzerinden çağrılır |
+| `infrastructure/pdf` | Belge açma ve sayfa geometrisi okuma; V1 ile ortak. V2-01'de uygulandı |
 | `infrastructure/pdf/content` | İçerik motoru (A), yama yazımı, çıktı doğrulayıcı |
 | `infrastructure/pdf/fonts` | Font biçimlendirme ve gömme; V1'in Bates kodu V2-03'te ortaklaştırılır |
 | `presentation` | Tuval ve ayrı bir editör köprüsü; 1935 satırlık `backend_gateway.py` büyütülmez |
 
-Qt ve pikepdf nesneleri `infrastructure` ve `presentation` dışına çıkmaz.
+Qt ve pikepdf nesneleri `infrastructure` ve `presentation` dışına çıkmaz. Domain'in bağımsızlığını, ortak belge
+modüllerinin (dolaylı içe aktarma dahil) özellik kodundan bağımsızlığını ve üretimin araştırma kodunu
+kullanmadığını `tests/unit/test_architecture.py` denetler.
 
 ## Belge modeli
 
 Gerçek nesne dosyada vardır ve değiştirilebilir. Çıkarılmış nesne bir tahmindir; değiştirilmek
 istendiğinde arkasındaki gerçek nesnelere inilir.
 
-### V2-01'de kurulacak en küçük model
+### Ortak model (V2-01'de uygulandı)
+
+`src/pdf_reme/domain/document` altındadır. Bütün türler değişmez değerlerdir: iş parçacıkları arasında
+paylaşılabilir ve belge kapandıktan sonra da okunabilir. PDF kütüphanesi nesnesi veya çözülmüş görsel taşımazlar.
 
 | Tür | İçerik |
 |---|---|
-| `PageGeometry` | MediaBox, CropBox, Rotate, UserUnit; görüntü koordinatına dönüşüm |
-| `Matrix`, `Box`, `Quad` | Saf değer türleri. Eğik veya dönük metin için `Quad` gerekir, `Box` yetmez |
-| `SourceReference` | sayfa + kapsam yolu (sayfa ya da iç içe form kullanımları) + komut sırası + komut içindeki bayt aralığı |
-| `Glyph` | metin (bilinmiyorsa boş), kod, `Quad`, stil, `SourceReference` |
-| `TextStyle` | font kimliği, boyut, renk, aralıklar |
-| `ImageOccurrence`, `FormOccurrence` | kaynağın kimliği + bu kullanımın matrisi + `SourceReference` |
-| `EditabilityReason` | neden düzenlenemediği; liste araştırma dosyasında |
+| `Point`, `Matrix`, `Box`, `Quad` | Saf geometri. Eğik veya dönük metin için `Quad` gerekir, `Box` yetmez |
+| `PageGeometry` | MediaBox, CropBox, Rotate, UserUnit; ekran ve görüntü koordinatına dönüşüm |
+| `PageReference` | belge açılışının kimliği + sayfa sırası + sayfa sürümü |
+| `SourceReference` | `PageReference` + form yolu + komut sırası + komutun bayt aralığı |
+| `ResourceReference` | bir `/Resources` girdisi: sözlüğün sahibi, türü, adı ve varsa nesne numarası |
+| `Glyph` | karakter kodu, metin veya neden bilinmediği, `Quad`, stil, komut içindeki yeri, bulunan engeller |
+| `TextStyle` | font kaynağı, boyut, renk, aralıklar, yazma kipi |
+| `ImageOccurrence`, `FormOccurrence` | bu kullanımın yeri ve matrisi + kullandığı kaynak |
+| `EditabilityReason` | nesnenin neden düzenlenemediği |
+| `DocumentRefusalReason` | belgenin neden hiç açılmadığı; yukarıdakiyle karışmaz |
+
+**Bilinmeyen değer** varsayılanla doldurulmaz. Metin, font ve renk ya doğrulanmış değerdir ya da `Unresolved`:
+`UNKNOWN` (belgede yok, okunamıyor veya çelişkili) veya `UNSUPPORTED` (belgede var, model taşımıyor; desen rengi
+gibi). Metni veya fontu bilinmeyen `Glyph`, en az bir engel taşımadan oluşturulamaz. Engel kümesinin boş olması
+"okurken engel bulunmadı" demektir; düzenlenebilir kararını V2-04 verir.
+
+**Harfin taban çizgisi** modelde yoktur. Prototip onu düzen çıkarımında kullandı; V2-02 veya V2-05 gerçekten
+gerektirirse eklenir.
 
 **Gerçek ve çıkarılmış ayrımı** türle yapılır: çıkarılmış türler (`TextLine`, `TextBlock`,
 `TableCandidate`) B'dedir ve yalnızca `Glyph` listesi taşır.
@@ -84,16 +103,41 @@ istendiğinde arkasındaki gerçek nesnelere inilir.
 | `VectorObject` | V2.2. Şimdilik çizgiler yalnızca tablo adayı için okunur |
 | `AnalysisConfidence` | Ölçülebilir bir ihtiyaç çıkana kadar yok; uydurma yüzde üretilmez |
 | `CoordinateSpace` | Ayrı tür yok; koordinat dönüşümü yalnızca `PageGeometry` üzerinden |
-| `ContentStreamReference`, `OperatorReference`, `ResourceReference` | `SourceReference` yeterli |
-| `EditingCapability` | Boş engel listesi "düzenlenebilir" demektir |
+| `ContentStreamReference`, `OperatorReference` | `SourceReference` yeterli. Kaynak ise kullanımdan ayrı olduğu için `ResourceReference` kuruldu |
+| `EditingCapability` | Ayrı tür yok; karar V2-04'te engel nedenlerinden çıkar |
 | `TextRun` | Aynı komut ve stildeki ardışık harfler; saklanmaz, istenince hesaplanır |
 | `Annotation` | V2.3; V2.0 yalnızca korur |
 
+### Kimlik ve eski referans (V2-01'de uygulandı)
+
+Nesne numarası, kaynak adı ve metnin kendisi kimlik değildir. Kimlik `SourceReference`'tır:
+
+- **Form yolu**, sayfadan başlayarak iç içe formları çizen `Do` komutlarının sıralarıdır. Aynı formun iki
+  kullanımı aynı baytları paylaşır; onları yalnızca bu yol ayırır.
+- **Bayt aralığı** çözülmüş akıştadır: başlangıç dahil, bitiş hariç. Uçlar (akış sırası, konum) çiftidir, çünkü PDF
+  bir komutu iki akışa bölebilir ve aynı akış `/Contents` içinde iki kez bulunabilir.
+- **Kaynak kullanımdan ayrıdır.** `may_share_object`, kopyalama (copy-on-write) gerekip gerekmediğini söyler;
+  emin olunamıyorsa paylaşılıyor sayılır. Başka sayfanın veya komutu içermeyen bir formun kaynağına bağlanan
+  kullanım oluşturulamaz.
+- **Eski referans:** Her açılış yeni bir belge kimliği üretir. `OpenedDocument.page` başka açılışa, sayfaya veya
+  sürüme ait referansta `StaleReferenceError` verir. Bu hata "dosya hasarlı" sayılan hata ailelerinden değildir.
+
+V2-01'de belge salt okunurdur ve sayfa sürümü hep 0'dır. **V2-07'nin sorumluluğu:** sayfanın içeriği her
+değiştiğinde sürümü artırmak, geri almada bile eski bir sayıya dönmemek ve sayfa ekleme, silme veya sıralama
+değişince etkilenen bütün referansları geçersiz kılmak.
+
 ## Koordinatlar
 
-- Motor PDF kullanıcı uzayında çalışır (punto, y yukarı). Ekran koordinatına tek noktada çevrilir.
-- Görünen alan CropBox ile MediaBox'ın kesişimidir; kutular sayfa ağacından devralınabilir. Hesap için
-  V1'in `PageFrame` sınıfı kullanılır.
+- Motor PDF kullanıcı uzayında çalışır (y yukarı). Ekran ve görüntü koordinatına yalnızca `PageGeometry` çevirir;
+  görüntü uzayı sol üstten başlar, tam sayılar piksel kenarlarıdır.
+- Matrisler PDF'teki gibi satır vektörüyle çarpılır ve `A @ B` önce A'yı uygular; V1, pikepdf ve prototip de
+  böyledir. Matris açısı saat yönünün tersine, `/Rotate` saat yönünde artıdır.
+- Sonlu olmayan sayı modele giremez. Tekillik determinantın göreli büyüklüğüyle ölçülür; çok küçük ama geçerli
+  ölçekler tersini korur.
+- Görünen alan CropBox ile MediaBox'ın kesişimidir; kutular sayfa ağacından devralınabilir. UserUnit yalnızca gerçek
+  boyutu değiştirir, içeriğin koordinatını değiştirmez.
+- V1'in `PageFrame` sınıfı numpy kullandığı ve tarama düzeltmenin parçası olduğu için yerinde kaldı.
+  `read_page_geometry` aynı sayfada aynı sonucu verir; bunu bir test korur.
 - QtPdf sol üst köşeden sayar ve **UserUnit'i yok sayar**. Dönük sayfada dikdörtgenleri ters gelir, önce
   normalize edilir.
 - QtPdf karakter kutularını tam puntoya yuvarlar. İmleç, seçim ve tıklama testi **kendi okuyucumuzun**
@@ -215,7 +259,8 @@ Oturum bu fazda denenmedi; prototip tek düzenlemeyi kaydeder.
 
 ## Güvenli kayıt
 
-1. Kaynağın özeti alınır; şifreli, imzalı, onarım gerektiren veya sınırı aşan dosya reddedilir.
+1. Kaynağın özeti alınır; şifreli, imzalı, onarım gerektiren veya sınırı aşan dosya reddedilir
+   (bkz. [Belge açma](#belge-açma-v2-01de-uygulandı)).
 2. Değişiklik geçici klasörde yazılır.
 3. Çıktı yeniden açılır ve doğrulanır.
 4. Kaynağın değişmediği yeniden denetlenir.
@@ -249,6 +294,26 @@ Prototipte belge kapandıktan sonra okunan işlenen süreci çökertti; işlenen
 Yama, önceki komutla arasına her zaman boşluk koyar: `Td[(…)]TJ` gibi bitişik yazılmış içerik geçerlidir ve
 gerçek belgelerde görüldü.
 
+## Belge açma (V2-01'de uygulandı)
+
+Ortak kod neyin yanlış olduğunu saptar; bunun engel olup olmadığına özellik karar verir.
+
+| Modül | Görev |
+|---|---|
+| `document_source.py` | Dosya denetimi, açma, ret nedeni, kaynağın değiştiğini fark etme |
+| `page_tree.py` | Bütün sayfaların okunabildiğinin denetimi |
+| `opened_document.py` | Açık belgenin tek sahibi; sayfaları yalnızca geçerli referansla verir |
+| `page_geometry_reader.py` | pikepdf sayfasını `PageGeometry`'ye çevirir |
+| `pdf_source.py`, `page_count.py` | V1'in ince bağdaştırıcıları; aynı ad, hata türü ve mesajlar |
+
+- Şifre ve imza için izin, her çağrıda açıkça yazılır; varsayılanı yoktur. Hasar ve açma sınırları izinle
+  gevşemez. Parola istemeden açılmayan belge izinle de açılmaz.
+- `OpenedDocument` sayfa sayısını iki okuyucuyla ve belgenin bildirdiği sayıyla karşılaştırır. qpdf hasarlı bir
+  sayfanın yerine boş sayfa saydığı için tek başına yetmez.
+- Dosya, her hata yolunda hata çağırana ulaşmadan kapatılır. Kapanmış belge sayfa vermez.
+- Dosyanın bulunamaması, okuma izni, disk ve bellek sorunları "hasarlı" diye bildirilmez.
+- `OpenedDocument` tek iş parçacığında kullanılır.
+
 ## Güvenilmeyen girdi
 
 - Okuyucu sınırları: sayfa ve bütün formları için toplam 32 MiB içerik, 2 milyon komut, 200.000 harf, 20 form
@@ -257,8 +322,8 @@ gerçek belgelerde görüldü.
 - Sınır aşılırsa sayfa düzenlenemez olarak işaretlenir; görüntüleme sürer.
 - Anlaşılmayan durumda tahmin yapılmaz, nedeni belirten bir ret üretilir.
 - Günlüğe belge metni ve dosya adı yazılmaz.
-- Hasarlı kaynak, V1.5.4'teki gibi iki okuyucuyla karşılaştırılıp işlemden önce reddedilir (öneri; prototip bunu
-  yapmaz).
+- Eksik sayfası olan kaynak açılışta reddedilir (V2-01'de uygulandı). Nesnelerin V1.5.4'teki gibi iki okuyucuyla
+  karşılaştırılması kayıt adımına (V2-06) kaldı.
 
 ## Word ve diğer çıktılara hazırlık
 

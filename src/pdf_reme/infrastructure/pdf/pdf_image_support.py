@@ -14,6 +14,7 @@ from pdf_reme.application.pdf_analysis import (
     ImageEncoding,
     UnsupportedImageReason,
 )
+from pdf_reme.infrastructure.pdf.pdf_values import single_item
 
 # Pillow'un genel piksel sınırı yerine geçer: gerçek haritalar onu aşar.
 # Çözme sırasındaki asıl bellek sınırı görsel optimizer'dadır.
@@ -496,17 +497,6 @@ def _is_default_decode_parms(
         components == 3
         and items == {"/ColorTransform": 1}
     )
-
-
-def single_item(value):
-    """Tek elemanlı diziyi elemanına indirger."""
-    if (
-        isinstance(value, pikepdf.Array)
-        and len(value) == 1
-    ):
-        return value[0]
-
-    return value
 
 
 def _matches(
