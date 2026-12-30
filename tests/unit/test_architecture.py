@@ -16,7 +16,9 @@ _PDF = "pdf_reme.infrastructure.pdf"
 _SHARED_DOCUMENT_MODULES = [
     f"{_PDF}.{name}"
     for name in (
+        "content.page_content_reader",
         "document_source",
+        "fonts.font_reader",
         "opened_document",
         "page_geometry_reader",
         "page_tree",

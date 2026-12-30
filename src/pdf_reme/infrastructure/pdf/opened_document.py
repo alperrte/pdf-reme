@@ -11,7 +11,10 @@ from pdf_reme.domain.document.refusal import (
     DocumentRefusalReason,
     DocumentRefusedError,
 )
-from pdf_reme.domain.document.source import PageReference
+from pdf_reme.domain.document.source import (
+    PageReference,
+    ResourceReference,
+)
 from pdf_reme.infrastructure.pdf.document_source import (
     FileFingerprint,
     check_source_file,
@@ -100,6 +103,16 @@ class OpenedDocument:
         reference.ensure_current(current)
 
         return pdf.pages[reference.index]
+
+    def resource(self, reference: ResourceReference) -> pikepdf.Object:
+        """Numarası olan kaynağın kendisi. Referans güncel değilse
+        StaleReferenceError verir."""
+        self.page(reference.page)
+        identity = reference.object_id
+
+        return self._open_pdf().get_object(
+            identity.number, identity.generation
+        )
 
     def ensure_source_unchanged(self) -> None:
         if not is_source_unchanged(self._source, self._fingerprint):

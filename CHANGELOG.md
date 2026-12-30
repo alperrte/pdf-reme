@@ -10,7 +10,8 @@ V2.0 için iç hazırlık. PDF içeriğini düzenleme özelliği henüz yoktur.
 ### Değişti
 
 - PDF açma ve ret kuralları tek yerde toplandı; işlemlerin sonuçları aynı kaldı.
-- İleride geliştirilecek düzenleyicinin kullanacağı belge modeli eklendi; arayüzde bir karşılığı yoktur.
+- İleride geliştirilecek düzenleyicinin kullanacağı belge modeli ve sayfa içeriğini okuyan salt okunur bileşen
+  eklendi; arayüzde bir karşılığı yoktur.
 
 ### Düzeltildi
 

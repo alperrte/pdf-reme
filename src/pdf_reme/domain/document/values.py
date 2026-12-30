@@ -19,6 +19,10 @@ def require_type(value: object, expected: type | UnionType) -> None:
 
 
 def finite_number(value: float) -> float:
+    # Bir sayfada milyonlarca kez görülen olağan durum.
+    if type(value) is float and math.isfinite(value):
+        return value
+
     # float() metni, bayt dizisini ve mantıksal değeri de çevirir.
     if isinstance(value, bool) or not hasattr(value, "__float__"):
         raise DocumentValueError(f"Sayı değil: {type(value).__name__}")

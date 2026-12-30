@@ -25,11 +25,14 @@ class ImageOccurrence:
     resource: ResourceReference | None
     # Birim kareden kullanıcı uzayına.
     matrix: Matrix
+    # Bir kırpma alanı geçerli: görselin tamamı görünmeyebilir.
+    is_clipped: bool = False
 
     def __post_init__(self) -> None:
         require_type(self.source, SourceReference)
         require_type(self.resource, ResourceReference | None)
         require_type(self.matrix, Matrix)
+        require_type(self.is_clipped, bool)
 
         if self.resource is not None:
             self.resource.ensure_usable_from(

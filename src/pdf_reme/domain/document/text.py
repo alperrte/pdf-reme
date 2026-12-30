@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from enum import Enum, IntEnum
 
 from pdf_reme.domain.document.editability import EditabilityReason
-from pdf_reme.domain.document.geometry import Quad
+from pdf_reme.domain.document.geometry import Point, Quad
 from pdf_reme.domain.document.source import (
     ResourceCategory,
     ResourceReference,
@@ -84,6 +84,9 @@ class TextStyle:
     horizontal_scale: float = 1.0
     rise: float = 0.0
     rendering_mode: TextRenderingMode = TextRenderingMode.FILL
+    stroke_color: Color | Unresolved = Unresolved.UNKNOWN
+    # Bir kırpma alanı geçerli: yazının bir bölümü veya tamamı görünmeyebilir.
+    is_clipped: bool = False
 
     def __post_init__(self) -> None:
         for name in (
@@ -99,6 +102,8 @@ class TextStyle:
         require_type(self.font, ResourceReference | Unresolved)
         require_type(self.fill_color, Color | Unresolved)
         require_type(self.rendering_mode, TextRenderingMode)
+        require_type(self.stroke_color, Color | Unresolved)
+        require_type(self.is_clipped, bool)
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,14 +116,22 @@ class Glyph:
     karakteri taşıyabilir."""
 
     source: SourceReference
-    # Kodun komut içindeki yeri: `TJ` dizisinin kaçıncı metni ve o metnin
-    # kaçıncı baytı. Tek metin yazan komutlarda ilki 0'dır.
+    # Kodun komut içindeki yeri: `TJ` dizisindeki sıra (sayılar dahil) ve o
+    # metnin kaçıncı baytı. Tek metin yazan komutlarda ilki 0'dır.
     element: int
     offset: int
     # Baştaki sıfırlar ve uzunluk anlamlıdır: b"\0A" ile b"A" ayrı kodlardır.
     code: bytes
     text: str | Unresolved
     style: TextStyle
+    # Taban çizgisindeki başlangıç; `rise` dahildir. Fontların yükseklikleri
+    # farklı olduğundan `quad` köşelerinden bulunamaz.
+    origin: Point
+    # Bir sonraki harfin başlangıcına giden vektör; harf ve sözcük aralığı
+    # dahil, `TJ` ayarı hariçtir. Boyu sıfırsa yön `quad` tabanındadır.
+    advance: Point
+    # Fontun bildirdiği yükseklik ve harf genişliği. Çizilen piksellerin
+    # sınırı değildir; harf bu alandan taşabilir.
     quad: Quad
     # Okuma sırasında bulunan engeller. Boş küme "engel bulunmadı" demektir;
     # düzenlenebilirlik kararını V2-04'ün analizi verir.
@@ -127,6 +140,8 @@ class Glyph:
     def __post_init__(self) -> None:
         require_type(self.source, SourceReference)
         require_type(self.style, TextStyle)
+        require_type(self.origin, Point)
+        require_type(self.advance, Point)
         require_type(self.quad, Quad)
         require_index(self.element)
         require_index(self.offset)
