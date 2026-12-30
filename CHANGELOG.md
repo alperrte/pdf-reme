@@ -5,6 +5,17 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/) düzenini izler;
 
 ## [Yayınlanmadı]
 
+V2.0 için iç hazırlık. PDF içeriğini düzenleme özelliği henüz yoktur.
+
+### Değişti
+
+- PDF açma ve ret kuralları tek yerde toplandı; işlemlerin sonuçları aynı kaldı.
+- İleride geliştirilecek düzenleyicinin kullanacağı belge modeli eklendi; arayüzde bir karşılığı yoktur.
+
+### Düzeltildi
+
+- Sayfa listesi hasarlı bazı PDF'lerde genel bir hata yerine dosyanın hasarlı olduğu bildirilir.
+
 ## [1.5.4] - 2026-12-29
 
 Güvenlik güncellemeleri, Python 3.13 ve belge kaybına karşı korumalar.

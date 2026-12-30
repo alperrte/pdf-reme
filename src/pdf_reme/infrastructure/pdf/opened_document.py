@@ -1,0 +1,128 @@
+"""Açık bir belge: PDF nesnelerinin tek sahibi."""
+
+from pathlib import Path
+from typing import Self
+from uuid import uuid4
+
+import pikepdf
+from pypdf import PdfReader
+
+from pdf_reme.domain.document.refusal import (
+    DocumentRefusalReason,
+    DocumentRefusedError,
+)
+from pdf_reme.domain.document.source import PageReference
+from pdf_reme.infrastructure.pdf.document_source import (
+    FileFingerprint,
+    check_source_file,
+    is_read_failure,
+    is_source_unchanged,
+    open_document,
+    source_fingerprint,
+)
+from pdf_reme.infrastructure.pdf.page_tree import has_complete_pages
+from pdf_reme.infrastructure.pdf.pypdf_errors import PDF_READ_ERRORS
+
+
+class DocumentClosedError(Exception):
+    """Kapanmış belgenin kullanılması bir program hatasıdır; bozuk PDF için
+    yakalanan `RuntimeError` ailesinden değildir."""
+
+
+class OpenedDocument:
+    """`with` ile kullanılır. Sayfalara yalnızca bu açılışın verdiği
+    referansla ulaşılır; kapandıktan sonra hiçbir sayfa verilmez.
+
+    pikepdf nesneleri iş parçacığı güvenli değildir ve belge kapanınca
+    okunamaz: aynı iş parçacığında kullanılır, dışarıya yalnızca domain
+    modeli verilir."""
+
+    def __init__(
+        self, source: Path, pdf: pikepdf.Pdf, fingerprint: FileFingerprint
+    ) -> None:
+        self._source = source
+        self._pdf: pikepdf.Pdf | None = pdf
+        self._fingerprint = fingerprint
+        self._document_id = uuid4()
+
+    @classmethod
+    def open(
+        cls, source: Path, *, allow_encrypted: bool, allow_signed: bool
+    ) -> Self:
+        """Dosya bulunamazsa FileNotFoundError, PDF değilse ValueError,
+        belge uygun değilse DocumentRefusedError verir."""
+        check_source_file(source)
+        fingerprint = source_fingerprint(source)
+        pdf = open_document(
+            source,
+            allow_encrypted=allow_encrypted,
+            allow_signed=allow_signed,
+        )
+
+        try:
+            _ensure_complete_pages(source, pdf)
+            document = cls(source, pdf, fingerprint)
+            document.ensure_source_unchanged()
+        except BaseException:
+            pdf.close()
+            raise
+
+        return document
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
+
+    def close(self) -> None:
+        if self._pdf is not None:
+            self._pdf.close()
+            self._pdf = None
+
+    @property
+    def page_count(self) -> int:
+        return len(self._open_pdf().pages)
+
+    def page_reference(self, index: int) -> PageReference:
+        """Sayfanın güncel kimliği. Belge salt okunur olduğu için sürüm hep
+        0'dır; sürümü artırmak düzenleme oturumunun (V2-07) işidir."""
+        if index >= self.page_count:
+            raise IndexError(f"Sayfa yok: {index}")
+
+        return PageReference(self._document_id, index)
+
+    def page(self, reference: PageReference) -> pikepdf.Page:
+        """Başka belgeye veya eski sürüme ait referans için
+        StaleReferenceError verir."""
+        pdf = self._open_pdf()
+        current = PageReference(self._document_id, reference.index)
+        reference.ensure_current(current)
+
+        return pdf.pages[reference.index]
+
+    def ensure_source_unchanged(self) -> None:
+        if not is_source_unchanged(self._source, self._fingerprint):
+            raise DocumentRefusedError(DocumentRefusalReason.CHANGED)
+
+    def _open_pdf(self) -> pikepdf.Pdf:
+        if self._pdf is None:
+            raise DocumentClosedError("Belge kapatıldı.")
+
+        return self._pdf
+
+
+def _ensure_complete_pages(source: Path, pdf: pikepdf.Pdf) -> None:
+    with source.open("rb") as stream:
+        try:
+            complete = has_complete_pages(PdfReader(stream), pdf)
+        except PDF_READ_ERRORS as error:
+            if is_read_failure(error):
+                raise
+
+            raise DocumentRefusedError(
+                DocumentRefusalReason.CORRUPT
+            ) from error
+
+    if not complete:
+        raise DocumentRefusedError(DocumentRefusalReason.CORRUPT)

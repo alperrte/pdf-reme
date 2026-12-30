@@ -7,9 +7,7 @@ from collections.abc import Iterator
 import pikepdf
 from pikepdf import Name, Stream
 
-from pdf_reme.infrastructure.pdf.pdf_image_support import (
-    single_item,
-)
+from pdf_reme.infrastructure.pdf.pdf_values import single_item
 
 MAX_STREAM_BYTES = 512 * 1024 * 1024
 # Analiz sayfa içeriğini işleçlerine ayrıştırır; bu, açık boyutun
