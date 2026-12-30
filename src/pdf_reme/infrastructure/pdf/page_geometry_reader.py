@@ -27,7 +27,10 @@ def read_page_geometry(page: pikepdf.Page) -> PageGeometry:
 
 def _box(value: pikepdf.Array) -> Box:
     try:
-        left, bottom, right, top = value
+        # V1 mantıksal değeri 0 veya 1 okur; model ise sayı saymaz.
+        left, bottom, right, top = (
+            int(edge) if isinstance(edge, bool) else edge for edge in value
+        )
     except (TypeError, ValueError) as error:
         raise DocumentValueError("Sayfa kutusu dört sayı değil.") from error
 

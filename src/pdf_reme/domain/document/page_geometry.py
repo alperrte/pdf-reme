@@ -7,6 +7,7 @@ from pdf_reme.domain.document.values import (
     DocumentValueError,
     finite_number,
     require_index,
+    require_type,
 )
 
 _QUARTER_TURN = 90
@@ -34,6 +35,8 @@ class PageGeometry:
     user_unit: float = 1.0
 
     def __post_init__(self) -> None:
+        require_type(self.media_box, Box)
+        require_type(self.crop_box, Box)
         object.__setattr__(self, "user_unit", finite_number(self.user_unit))
 
         if self.user_unit <= 0:
@@ -42,7 +45,7 @@ class PageGeometry:
         require_index(self.rotation)
 
         if self.rotation not in range(0, _FULL_TURN, _QUARTER_TURN):
-            raise DocumentValueError(f"Geçersiz dönüş: {self.rotation}")
+            raise DocumentValueError("Dönüş 0, 90, 180 veya 270 olmalıdır.")
 
         visible = self.media_box.intersection(self.crop_box)
 

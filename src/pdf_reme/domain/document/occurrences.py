@@ -13,6 +13,7 @@ from pdf_reme.domain.document.source import (
     ResourceReference,
     SourceReference,
 )
+from pdf_reme.domain.document.values import require_type
 
 _UNIT_SQUARE = Box(0, 0, 1, 1)
 
@@ -26,6 +27,10 @@ class ImageOccurrence:
     matrix: Matrix
 
     def __post_init__(self) -> None:
+        require_type(self.source, SourceReference)
+        require_type(self.resource, ResourceReference | None)
+        require_type(self.matrix, Matrix)
+
         if self.resource is not None:
             self.resource.ensure_usable_from(
                 self.source, ResourceCategory.XOBJECT
@@ -45,6 +50,9 @@ class FormOccurrence:
     matrix: Matrix
 
     def __post_init__(self) -> None:
+        require_type(self.source, SourceReference)
+        require_type(self.resource, ResourceReference)
+        require_type(self.matrix, Matrix)
         self.resource.ensure_usable_from(self.source, ResourceCategory.XOBJECT)
 
     @property

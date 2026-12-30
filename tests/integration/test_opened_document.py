@@ -549,6 +549,7 @@ def _page(pdf, **entries):
         {"CropBox": Array([300, 450, 100, 50]), "Rotate": 180},
         {"CropBox": Array([-50, -50, 2000, 700])},
         {"MediaBox": Array([-100, -20, 500, 300]), "UserUnit": 2},
+        {"MediaBox": Array([False, False, 600, 800])},
         {"UserUnit": 0},
         {"UserUnit": Name.Yok},
     ],

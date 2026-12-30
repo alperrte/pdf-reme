@@ -78,7 +78,18 @@ def test_tiny_but_valid_scale_is_not_singular():
 
 
 @pytest.mark.parametrize(
-    "value", [math.nan, math.inf, -math.inf, "x", "3.5", None, 10**400]
+    "value",
+    [
+        math.nan,
+        math.inf,
+        -math.inf,
+        "x",
+        "3.5",
+        bytearray(b"3"),
+        True,
+        None,
+        10**400,
+    ],
 )
 def test_only_finite_numbers_enter_the_model(value):
     with pytest.raises(DocumentValueError):
@@ -257,6 +268,8 @@ def test_visible_area_never_leaves_the_media_box():
     [
         (MEDIA, Box(700, 0, 900, 100)),
         (MEDIA, Box(600, 0, 700, 100)),
+        (None, CROP),
+        (MEDIA, (100, 50, 300, 450)),
         (MEDIA, CROP, 45),
         (MEDIA, CROP, -90),
         (MEDIA, CROP, 360),

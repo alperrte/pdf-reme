@@ -14,6 +14,7 @@ from pdf_reme.domain.document.values import (
     DocumentValueError,
     finite_number,
     require_index,
+    require_type,
 )
 
 
@@ -42,6 +43,9 @@ class Color:
     components: tuple[float, ...]
 
     def __post_init__(self) -> None:
+        require_type(self.space, ColorSpace)
+        # Küme gibi sırasız bir koleksiyonda bileşenler karışırdı.
+        require_type(self.components, tuple | list)
         components = tuple(finite_number(item) for item in self.components)
         object.__setattr__(self, "components", components)
 
@@ -92,13 +96,9 @@ class TextStyle:
             object.__setattr__(self, name, finite_number(getattr(self, name)))
 
         # None gibi bir değer, bilinen font veya renk sanılmamalıdır.
-        for value, known in (
-            (self.font, ResourceReference | Unresolved),
-            (self.fill_color, Color | Unresolved),
-            (self.rendering_mode, TextRenderingMode),
-        ):
-            if not isinstance(value, known):
-                raise DocumentValueError(f"Geçersiz metin durumu: {value!r}")
+        require_type(self.font, ResourceReference | Unresolved)
+        require_type(self.fill_color, Color | Unresolved)
+        require_type(self.rendering_mode, TextRenderingMode)
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,15 +125,27 @@ class Glyph:
     reasons: frozenset[EditabilityReason]
 
     def __post_init__(self) -> None:
+        require_type(self.source, SourceReference)
+        require_type(self.style, TextStyle)
+        require_type(self.quad, Quad)
         require_index(self.element)
         require_index(self.offset)
 
-        # Değiştirilebilir türler (bytearray, set) modele sızmamalıdır.
+        # Değiştirilebilir türler (bytearray, set) ve alt sınıflar modele
+        # sızmamalıdır.
         if type(self.code) is not bytes or not self.code:
-            raise DocumentValueError(f"Geçersiz karakter kodu: {self.code!r}")
+            raise DocumentValueError("Karakter kodu boş olmayan bytes olmalıdır.")
 
         if type(self.reasons) is not frozenset:
             raise DocumentValueError("Engeller frozenset olmalıdır.")
+
+        for reason in self.reasons:
+            require_type(reason, EditabilityReason)
+
+        if type(self.text) not in (str, Unresolved):
+            raise DocumentValueError(
+                f"Geçersiz metin türü: {type(self.text).__name__}"
+            )
 
         if not self.text:
             raise DocumentValueError(

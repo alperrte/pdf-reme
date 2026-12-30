@@ -84,6 +84,11 @@ paylaşılabilir ve belge kapandıktan sonra da okunabilir. PDF kütüphanesi ne
 | `EditabilityReason` | nesnenin neden düzenlenemediği |
 | `DocumentRefusalReason` | belgenin neden hiç açılmadığı; yukarıdakiyle karışmaz |
 
+**Denetim kurulurken bir kez yapılır.** Her tür kendi alanlarının türünü ve sınırını denetler, hata
+`DocumentValueError` olur. İçteki değişmez modelin alanlarına yeniden bakılmaz ve derin kopya alınmaz. Metin, bayt
+dizisi ve engel kümesinde alt sınıf da kabul edilmez; değiştirilebilir durum taşıyabilir. Hata iletisine belgenin
+metni yazılmaz.
+
 **Bilinmeyen değer** varsayılanla doldurulmaz. Metin, font ve renk ya doğrulanmış değerdir ya da `Unresolved`:
 `UNKNOWN` (belgede yok, okunamıyor veya çelişkili) veya `UNSUPPORTED` (belgede var, model taşımıyor; desen rengi
 gibi). Metni veya fontu bilinmeyen `Glyph`, en az bir engel taşımadan oluşturulamaz. Engel kümesinin boş olması
@@ -116,6 +121,11 @@ Nesne numarası, kaynak adı ve metnin kendisi kimlik değildir. Kimlik `SourceR
   kullanımı aynı baytları paylaşır; onları yalnızca bu yol ayırır.
 - **Bayt aralığı** çözülmüş akıştadır: başlangıç dahil, bitiş hariç. Uçlar (akış sırası, konum) çiftidir, çünkü PDF
   bir komutu iki akışa bölebilir ve aynı akış `/Contents` içinde iki kez bulunabilir.
+- **Aralığın tek yazılışı olmalıdır.** Her uç, komutun kendi baytının bulunduğu akışta yazılır. 5 baytlık akışın
+  sonunda biten komut `(0, 5)` ile biter; aynı yeri gösteren `(1, 0)` reddedilir, yoksa aynı komutun iki ayrı kimliği
+  olurdu. Akışları birleştirerek okuyan V2-02, bitişi "son baytın akıştaki yeri + 1" olarak hesaplar; bir sonraki
+  akışın başına yuvarlamaz. Başlangıç da ilk baytın bulunduğu akışta yazılır; model akışların uzunluğunu bilmediği
+  için `(0, 5)` yerine `(1, 0)` yazılması gerektiğini denetleyemez, bu V2-02'nin sorumluluğudur.
 - **Kaynak kullanımdan ayrıdır.** `may_share_object`, kopyalama (copy-on-write) gerekip gerekmediğini söyler;
   emin olunamıyorsa paylaşılıyor sayılır. Başka sayfanın veya komutu içermeyen bir formun kaynağına bağlanan
   kullanım oluşturulamaz.
@@ -337,4 +347,7 @@ OCR de `Glyph` üretir, ancak kaynağı içerik akışı değil görseldir; bu a
 - Kaydın en pahalı adımı doğrulamadır ve belge boyuyla büyür. Bu yüzden her düzenlemede değil, kayıtta bir
   kez çalışır. İlk iyileştirme, değişmeyen sayfaları yeniden ayrıştırmadan ham akış özetiyle
   karşılaştırmaktır.
+- `Glyph` harf başına kurulur; stil, kaynak referansı ve font referansı harfler arasında paylaşılır. Tek harf
+  yaklaşık 800 bayttır; 200.000 harf sınırında model yaklaşık 160 MB tutar. Sınırın güvenli olduğu, modelin
+  dışındaki bellek de ölçülünce kanıtlanır. Gereksinimler [yol haritasında](../roadmap/v2.0.md) V2-02'dedir.
 - numpy ve cv2 ana pencere açılırken yüklenmez; `test_startup_imports.py` bunu korur.

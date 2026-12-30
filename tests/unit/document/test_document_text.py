@@ -5,7 +5,7 @@ from uuid import uuid4
 import pytest
 
 from pdf_reme.domain.document.editability import EditabilityReason
-from pdf_reme.domain.document.geometry import Box, Matrix
+from pdf_reme.domain.document.geometry import Box, Matrix, Point
 from pdf_reme.domain.document.source import (
     ContentSpan,
     ObjectId,
@@ -131,6 +131,60 @@ def test_mutable_reasons_cannot_enter_the_model():
         glyph(reasons={EditabilityReason.DAMAGED_CONTENT})
 
 
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"source": None},
+        {"text": ["A"]},
+        # Değeri metin olan enum, metin değildir.
+        {"text": EditabilityReason.DAMAGED_CONTENT},
+        {"style": None},
+        {"quad": []},
+        {"quad": Box(0, 0, 6, 12)},
+        {"reasons": frozenset({"bad"})},
+        # Enum'a eşit sayılan düz metin de neden değildir.
+        {"reasons": frozenset({"damaged_content"})},
+    ],
+    ids=lambda change: "-".join(change),
+)
+def test_glyph_refuses_values_of_another_type(change):
+    with pytest.raises(DocumentValueError):
+        glyph(**change)
+
+
+def test_unknown_font_does_not_skip_the_source_check():
+    with pytest.raises(DocumentValueError):
+        glyph(
+            source=None,
+            style=style(font=Unresolved.UNKNOWN),
+            reasons=frozenset({EditabilityReason.UNSUPPORTED_FONT}),
+        )
+
+
+@pytest.mark.parametrize(
+    "create",
+    [
+        lambda: glyph(text=["gizli"]),
+        lambda: glyph(code="gizli"),
+        lambda: glyph(element="gizli"),
+        lambda: Point("gizli", 0),
+        lambda: ResourceReference(
+            PAGE, (), ResourceCategory.FONT, "gizli", None
+        ),
+    ],
+)
+def test_document_text_does_not_leak_into_the_error(create):
+    with pytest.raises(DocumentValueError) as error:
+        create()
+
+    assert "gizli" not in str(error.value)
+
+
+def test_equal_glyphs_have_the_same_hash():
+    assert glyph() == glyph()
+    assert len({glyph(), glyph(), glyph(text="B")}) == 2
+
+
 def test_glyph_font_must_be_reachable_from_its_command():
     image = ResourceReference(PAGE, (), ResourceCategory.XOBJECT, "/F1", None)
 
@@ -161,6 +215,10 @@ def test_color_keeps_its_space_and_copies_its_components():
         (ColorSpace.GRAY, (1.01,)),
         (ColorSpace.GRAY, (-0.1,)),
         (ColorSpace.GRAY, (float("nan"),)),
+        (ColorSpace.GRAY, (True,)),
+        (ColorSpace.GRAY, None),
+        (ColorSpace.RGB, {0, 0.5, 1}),
+        (3, (0, 0, 0)),
     ],
 )
 def test_invalid_color_is_refused(space, components):

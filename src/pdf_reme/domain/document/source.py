@@ -9,7 +9,11 @@ from dataclasses import dataclass
 from enum import Enum
 from uuid import UUID
 
-from pdf_reme.domain.document.values import DocumentValueError, require_index
+from pdf_reme.domain.document.values import (
+    DocumentValueError,
+    require_index,
+    require_type,
+)
 
 
 class StaleReferenceError(Exception):
@@ -31,9 +35,7 @@ class PageReference:
     revision: int = 0
 
     def __post_init__(self) -> None:
-        if not isinstance(self.document_id, UUID):
-            raise DocumentValueError("Belge kimliği UUID olmalıdır.")
-
+        require_type(self.document_id, UUID)
         require_index(self.index)
         require_index(self.revision)
 
@@ -64,13 +66,19 @@ class ContentSpan:
     """Komutun işlenenleri dahil bayt aralığı: `start` dahil, `end` hariç.
 
     PDF bir komutu akışlar arasında bölebilir; iki uç bu yüzden farklı
-    akışlarda olabilir."""
+    akışlarda olabilir. Her uç, komutun kendi baytının bulunduğu akışta
+    yazılır: `start` ilk baytın yeri, `end` son baytın bir sonrasıdır.
+    Akışın sonunda biten komut bu yüzden (akış, uzunluk) ile biter,
+    (akış + 1, 0) ile değil; aynı bitişin tek yazılışı olur. Akışların
+    uzunluğu burada bilinmediğinden `start` ucunu okuyucu doğru yazar."""
 
     start: StreamPosition
     end: StreamPosition
 
     def __post_init__(self) -> None:
-        # Bitiş hariç olduğundan sonraki akışın 0. baytı, öncekinin sonudur.
+        require_type(self.start, StreamPosition)
+        require_type(self.end, StreamPosition)
+
         if self.start >= self.end or not self.end.offset:
             raise DocumentValueError(
                 f"Geçersiz bayt aralığı: {self.start} - {self.end}"
@@ -84,7 +92,7 @@ FormPath = tuple[int, ...]
 
 def _require_form_path(value: FormPath) -> None:
     if type(value) is not tuple:
-        raise DocumentValueError(f"Form yolu demet olmalıdır: {value!r}")
+        raise DocumentValueError("Form yolu demet olmalıdır.")
 
     for instruction in value:
         require_index(instruction)
@@ -104,8 +112,10 @@ class SourceReference:
     span: ContentSpan
 
     def __post_init__(self) -> None:
+        require_type(self.page, PageReference)
         _require_form_path(self.form_path)
         require_index(self.instruction)
+        require_type(self.span, ContentSpan)
 
 
 class ResourceCategory(Enum):
@@ -144,10 +154,13 @@ class ResourceReference:
     object_id: ObjectId | None
 
     def __post_init__(self) -> None:
+        require_type(self.page, PageReference)
         _require_form_path(self.form_path)
+        require_type(self.category, ResourceCategory)
+        require_type(self.object_id, ObjectId | None)
 
-        if not self.name.startswith("/"):
-            raise DocumentValueError(f"Geçersiz kaynak adı: {self.name!r}")
+        if type(self.name) is not str or not self.name.startswith("/"):
+            raise DocumentValueError("Kaynak adı / ile başlayan metin olmalıdır.")
 
     def may_share_object(self, other: "ResourceReference") -> bool:
         """Birini yerinde değiştirmek öbürünü de değiştirebilir mi?

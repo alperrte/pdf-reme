@@ -41,12 +41,22 @@ Bir adım, aşağıdakilerin tamamı sağlanmadan kapanmaz:
    uygulanmış iki migration dosyasının `ruff.toml` içindeki biçim kurallarıdır; genişletilmez.
 5. Diff, yazandan bağımsız olarak incelenir; bulunan sorunlar aynı adımda düzeltilir.
 6. İlgili GitHub issue'ları güncellenir. Issue ancak bütün kabul kriterleri kanıtlanınca kapatılır.
-7. Yol haritası dokümanı güncellenir: durum, commit, test sonucu, sonraki işlem.
+7. Yol haritası dokümanı güncellenir: durum, commit, test sonucu, sonraki işlem. V2 fazlarında mimari doküman
+   ve `CHANGELOG.md` "Yayınlanmadı" bölümü de güncellenir; yayınlanmamış özellik yayınlanmış gibi yazılmaz.
 8. Tek mantıksal commit atılır ve normal push yapılır; CI sonucu kontrol edilir.
 
 Engelleyici sorun varken bağımlı adıma geçilmez. Kapsam içindeki bir hata yalnızca backlog'a
 yazılarak geçilmiş sayılmaz. Çalıştırılmamış test başarılı gösterilmez; doğrulanamayan sonuç
 `NOT VERIFIED` olarak yazılır.
+
+## Yayın
+
+Fazın bitmesi yayın yetkisi vermez; her yayın proje sahibinin onayıyla yapılır.
+
+- **Ön sürüm (alpha, beta, RC):** GitHub Pre-release (`latest=false`); Setup, Portable ve SHA256SUMS; Türkçe ve
+  İngilizce sürüm notu; README'de ön sürüm bilgisi; sitede kararlı sürümden ayrı ön sürüm indirme alanı.
+- **Kararlı sürüm:** GitHub Latest; Setup, Portable ve SHA256SUMS; README ve site (Türkçe ve İngilizce); güncel
+  ekran görüntüleri; `CHANGELOG.md`; yol haritası; yayındaki sürümle canlı güncelleme denetimi.
 
 ## Test verisi
 

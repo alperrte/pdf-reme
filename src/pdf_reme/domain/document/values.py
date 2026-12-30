@@ -1,6 +1,11 @@
-"""Modele giren sayıların ortak denetimi."""
+"""Modele giren değerlerin ortak denetimi.
+
+Her tür kendi alanlarını kurulurken bir kez denetler. İçteki değişmez
+modelin alanlarına yeniden bakılmaz; türünün doğru olması yeter. Reddedilen
+değer iletiye yazılmaz: belgenin metni olabilir."""
 
 import math
+from types import UnionType
 
 
 class DocumentValueError(ValueError):
@@ -8,15 +13,20 @@ class DocumentValueError(ValueError):
     ters bayt aralığı gibi."""
 
 
+def require_type(value: object, expected: type | UnionType) -> None:
+    if not isinstance(value, expected):
+        raise DocumentValueError(f"Beklenmeyen tür: {type(value).__name__}")
+
+
 def finite_number(value: float) -> float:
-    # float("3.5") de çalışır; metin koordinat değildir.
-    if isinstance(value, (str, bytes)):
-        raise DocumentValueError(f"Sayı değil: {value!r}")
+    # float() metni, bayt dizisini ve mantıksal değeri de çevirir.
+    if isinstance(value, bool) or not hasattr(value, "__float__"):
+        raise DocumentValueError(f"Sayı değil: {type(value).__name__}")
 
     try:
         number = float(value)
     except (TypeError, ValueError, OverflowError) as error:
-        raise DocumentValueError(f"Sayı değil: {value!r}") from error
+        raise DocumentValueError("Sayı ondalığa çevrilemiyor.") from error
 
     if not math.isfinite(number):
         raise DocumentValueError(f"Sonlu olmayan sayı: {number}")
@@ -27,4 +37,4 @@ def finite_number(value: float) -> float:
 def require_index(value: int) -> None:
     """Sıfırdan başlayan sıra veya konum."""
     if type(value) is not int or value < 0:
-        raise DocumentValueError(f"Geçersiz sıra: {value!r}")
+        raise DocumentValueError("Sıra, sıfır veya pozitif bir tam sayı olmalıdır.")

@@ -12,7 +12,11 @@
 import math
 from dataclasses import astuple, dataclass
 
-from pdf_reme.domain.document.values import DocumentValueError, finite_number
+from pdf_reme.domain.document.values import (
+    DocumentValueError,
+    finite_number,
+    require_type,
+)
 
 # Kapsama denetiminde kayan nokta hatası için pay: puntonun milyonda biri.
 COORDINATE_TOLERANCE = 1e-6
@@ -195,8 +199,7 @@ class Quad:
 
     def __post_init__(self) -> None:
         for corner in self.corners:
-            if not isinstance(corner, Point):
-                raise DocumentValueError(f"Geçersiz köşe: {corner!r}")
+            require_type(corner, Point)
 
     @property
     def corners(self) -> tuple[Point, Point, Point, Point]:

@@ -69,6 +69,14 @@ def test_span_end_is_exclusive():
     assert first.end == second.start
 
 
+def test_command_at_the_end_of_a_stream_ends_in_that_stream():
+    """10 baytlık 0. akışın son komutu ve 1. akışın ilk komutu."""
+    last = ContentSpan(StreamPosition(0, 6), StreamPosition(0, 10))
+    first = ContentSpan(StreamPosition(1, 0), StreamPosition(1, 4))
+
+    assert last.end < first.start
+
+
 def test_command_may_be_split_between_streams():
     ContentSpan(StreamPosition(0, 90), StreamPosition(2, 5))
 
@@ -81,6 +89,7 @@ def test_command_may_be_split_between_streams():
         ((1, 0), (0, 50)),
         # Önceki akışın sonu yerine sonrakinin başı yazılmış.
         ((0, 5), (1, 0)),
+        ((0, 5), (2, 0)),
     ],
 )
 def test_empty_or_reversed_span_is_refused(start, end):
@@ -109,6 +118,50 @@ def test_invalid_positions_are_refused(value):
 def test_mutable_form_path_cannot_enter_the_model():
     with pytest.raises(DocumentValueError):
         SourceReference(PAGE, [1, 2], 0, SPAN)
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda: ContentSpan(None, None),
+        lambda: ContentSpan((0, 1), (0, 2)),
+        lambda: SourceReference(None, (), 0, SPAN),
+        lambda: SourceReference(PAGE, (), 0, [10, 14]),
+        lambda: ResourceReference(
+            None, (), ResourceCategory.FONT, "/F1", None
+        ),
+        lambda: ResourceReference(PAGE, (), "/Font", "/F1", None),
+        lambda: xobject(None),
+        lambda: xobject(b"/Im0"),
+        lambda: xobject(object_id=7),
+        lambda: ImageOccurrence(None, None, Matrix.identity()),
+        lambda: ImageOccurrence(command(0), "/Im0", Matrix.identity()),
+        lambda: ImageOccurrence(command(0), None, [1, 0, 0, 1, 0, 0]),
+        lambda: FormOccurrence(None, xobject(), Matrix.identity()),
+        lambda: FormOccurrence(command(0), None, Matrix.identity()),
+        lambda: FormOccurrence(command(0), xobject(), None),
+    ],
+    ids=[
+        "span none",
+        "span tuples",
+        "source page",
+        "source span",
+        "resource page",
+        "resource category",
+        "resource name none",
+        "resource name bytes",
+        "resource object",
+        "image source",
+        "image resource",
+        "image matrix",
+        "form source",
+        "form resource",
+        "form matrix",
+    ],
+)
+def test_parts_of_another_type_are_refused(build):
+    with pytest.raises(DocumentValueError):
+        build()
 
 
 def test_document_identity_must_be_unique_by_construction():
