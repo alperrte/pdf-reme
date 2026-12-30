@@ -6,6 +6,8 @@ from itertools import batched
 
 from pikepdf import Array, Name
 
+from pdf_reme.infrastructure.pdf.content.budget import ContentBudget
+
 _FULL_NAMES = {
     "/W": "/Width",
     "/H": "/Height",
@@ -13,6 +15,7 @@ _FULL_NAMES = {
     "/CS": "/ColorSpace",
     "/IM": "/ImageMask",
     "/F": "/Filter",
+    "/L": "/Length",
 }
 _COMPONENTS = {
     "/G": 1,
@@ -35,13 +38,20 @@ _BITS_PER_BYTE = 8
 _CHUNK_BYTES = 64 * 1024
 
 
-def is_whole_image(entries: list[object], data: bytes) -> bool:
+def is_whole_image(
+    entries: list[object], data: bytes, budget: ContentBudget
+) -> bool:
     """Görsel verisi rastgele baytlardır ve içinde `EI` geçebilir; o zaman
     kalan veri sayfanın komutları sanılır. Sonu doğrulanamayan veri için
     False. `entries`, `BI` ile `ID` arasındaki adlar ve değerlerdir."""
     try:
         parameters = _parameters(entries)
     except ValueError:
+        return False
+
+    length = parameters.get("/Length")
+
+    if length is not None and not _ends_at(data, length):
         return False
 
     filters = parameters.get("/Filter")
@@ -51,16 +61,10 @@ def is_whole_image(entries: list[object], data: bytes) -> bool:
         filters = filters[0] if len(filters) else None
 
     if filters is None:
-        size = _raw_size(parameters)
-
-        return (
-            size is not None
-            and len(data) >= size
-            and not data[size:].strip()
-        )
+        return _ends_at(data, _raw_size(parameters))
 
     if filters in _FLATE:
-        return _is_whole_flate(data)
+        return _is_whole_flate(data, budget)
 
     mark = _END_MARKS.get(_name(filters))
 
@@ -70,6 +74,15 @@ def is_whole_image(entries: list[object], data: bytes) -> bool:
     _, found, rest = data.partition(mark)
 
     return bool(found) and not rest.strip()
+
+
+def _ends_at(data: bytes, size: object) -> bool:
+    """Veri `size` bayttır; ardından yalnızca boşluk gelir."""
+    return (
+        type(size) is int
+        and 0 <= size <= len(data)
+        and not data[size:].strip()
+    )
 
 
 def _parameters(entries: list[object]) -> dict[str, object]:
@@ -121,16 +134,29 @@ def _name(value: object) -> str | None:
         return None
 
 
-def _is_whole_flate(data: bytes) -> bool:
+def _is_whole_flate(data: bytes, budget: ContentBudget) -> bool:
+    """Girdi de parça parça verilir: zlib her adımda kalan girdiyi kopyalar.
+    Açılan veri biriktirilmez; girdi iptal yoklamasına, çıktı sayfanın
+    sınırına yazılır."""
     decoder = zlib.decompressobj()
-    pending = data
+    pending = b""
+    read = 0
 
     try:
-        # Küçük bir veri belleği dolduracak kadar açılabilir.
-        while pending and not decoder.eof:
-            decoder.decompress(pending, _CHUNK_BYTES)
+        while not decoder.eof and (pending or read < len(data)):
+            if not pending:
+                pending = data[read : read + _CHUNK_BYTES]
+                read += len(pending)
+                budget.work(len(pending))
+
+            opened = decoder.decompress(pending, _CHUNK_BYTES)
+            budget.spend("inline_image_bytes", len(opened))
             pending = decoder.unconsumed_tail
     except zlib.error:
         return False
 
-    return decoder.eof and not decoder.unused_data.strip()
+    return (
+        decoder.eof
+        and not decoder.unused_data.strip()
+        and not data[read:].strip()
+    )

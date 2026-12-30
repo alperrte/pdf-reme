@@ -9,6 +9,15 @@ from pdf_reme.infrastructure.pdf.content.budget import ContentLimitError
 from pdf_reme.infrastructure.pdf.pdf_decode_limits import decoded_size
 
 _PARAMETER_KEYS = ("/Filter", "/DecodeParms")
+# pikepdf, süzgeç adı yerine yazılmış sayıyı PDF nesnesi olarak değil Python
+# sayısı olarak verir; nesneye özgü işlem AttributeError ile sonuçlanır.
+_DECODE_ERRORS = (
+    pikepdf.PdfError,
+    AttributeError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -16,6 +25,8 @@ class DecodedStream:
     data: bytes
     # Akış açılamadı veya yalnızca başı açılabildi.
     is_damaged: bool = False
+    # Akışın dosyadaki boyutu. Büyük bir akış açılınca boş çıkabilir.
+    raw_size: int = 0
 
 
 def decode_stream(stream: Object, limit: int) -> DecodedStream:
@@ -33,7 +44,7 @@ def decode_stream(stream: Object, limit: int) -> DecodedStream:
     # Sıfır, "boş" yanında "ölçülemedi" demektir. Düz Flate her durumda
     # ölçülür; ölçülemeyen başka bir akış belleği tüketebilir.
     if raw and not size and stream.get("/Filter") != Name.FlateDecode:
-        return DecodedStream(b"", is_damaged=True)
+        return DecodedStream(b"", is_damaged=True, raw_size=len(raw))
 
     return _decode(stream, raw)
 
@@ -49,7 +60,11 @@ def _decode(stream: Object, raw: bytes) -> DecodedStream:
                 if (value := stream.get(key)) is not None
             }
             data = scratch.make_stream(raw, parameters).read_bytes()
-        except (pikepdf.PdfError, RuntimeError, ValueError, TypeError):
-            return DecodedStream(b"", is_damaged=True)
+        except _DECODE_ERRORS:
+            return DecodedStream(b"", is_damaged=True, raw_size=len(raw))
 
-        return DecodedStream(data, is_damaged=bool(scratch.get_warnings()))
+        return DecodedStream(
+            data,
+            is_damaged=bool(scratch.get_warnings()),
+            raw_size=len(raw),
+        )

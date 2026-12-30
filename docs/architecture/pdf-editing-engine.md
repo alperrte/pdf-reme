@@ -359,7 +359,7 @@ Fontları `infrastructure/pdf/fonts` okur: `font_reader.py` (kodlar, genişlikle
 | Nesne | `Do`, `BI … ID … EI` | Görsel ve form kullanımı; formun içine girilir |
 | Uyumluluk | `BX` `EX` | Uygulanır |
 | Yol, çizgi, gölge, işaretli içerik | `w` `m` `re` `S` `f` `sh` `BDC` ve benzerleri | Tanınır; model bunları taşımaz |
-| Bilinmeyen | diğerleri | Bildirilir; sonraki yazı şüpheli işaretlenir |
+| Bilinmeyen | diğerleri | Bildirilir; sonraki yazı, görsel ve form şüpheli işaretlenir |
 
 ### Kurallar
 
@@ -377,21 +377,42 @@ Fontları `infrastructure/pdf/fonts` okur: `font_reader.py` (kodlar, genişlikle
   ayrışır; o içerik şüpheli işaretlenir. Kendini çizen formun içine girilmez.
 - **Satır içi görselin sonu** doğrulanır. Görsel verisi rastgele baytlardır ve içinde `EI` geçebilir; o zaman kalan
   veri sayfanın komutları sanılır. Süzgeçsiz veride boy hesaplanır; Flate, ASCIIHex ve ASCII85 kendi sonunu
-  bildirir. Sonu doğrulanamayan görselden (DCT, CCITT, LZW, RunLength, adıyla çağrılan renk uzayı) sonraki yazı
-  şüpheli işaretlenir ve sayfa tam sayılmaz.
+  bildirir. Bildirilen `/L` veriyle çelişmemelidir. Sonu doğrulanamayan görselden (DCT, CCITT, LZW, RunLength, adıyla
+  çağrılan renk uzayı) sonra gelen yazı (`DAMAGED_CONTENT`), görsel ve form (`is_doubtful`) şüpheli işaretlenir ve
+  sayfa tam sayılmaz: yerleri yanlış olabilir, hatta komutun kendisi görsel verisi olabilir.
 - **Metin nesnesindeki `q`/`Q`** geçersizdir ve görüntüleyiciler farklı davranır. Sorun bildirilir; `Q` sonrasında yeni
   konum komutuna kadar yazının yeri bilinmiyor sayılır.
 - **Unicode** kaynakları sırayla ToUnicode ve basit fontlarda kodlamadır. Gömülü fontun kendi içindeki kodlama
   okunmaz; bu harflerin yeri bilinir, metni `Unresolved` kalır (V2-03).
-- **Güvenilmeyen ToUnicode kullanılmaz.** Tablo okunamıyorsa veya bir koda iki farklı metin veriyorsa kodlamaya
-  dönülmez, metin bilinmiyor sayılır. Yalnızca eski üreticilerin bozuk yazdığı başlık atlanır; başlık eşleme
-  taşıyorsa o da atlanmaz.
+- **Güvenilmeyen ToUnicode kullanılmaz.** Bir bölümü bozuk tablonun kalanı da kullanılmaz ve kodlamaya dönülmez;
+  yanlış metin, bilinmeyen metinden kötüdür:
+
+  | Durum | Metin |
+  |---|---|
+  | ToUnicode yok, veya geçerli tablo kodu hiç anmıyor | Basit fontta kodlamadan; yoksa bilinmiyor |
+  | Geçerli eşleme | Tablodaki metin |
+  | Eşleme, kodlamanın bildiği harfle çelişiyor | Bilinmiyor, `CONFLICTING_UNICODE` |
+  | Tablo kodu metin olmayan bir karaktere bağlıyor (denetim karakteri, özel alan, `U+FFFD`) | Bilinmiyor; yalnızca boşluğun yerine yazılan sekme veya satır sonu boşluk sayılır |
+  | Yapı bozuk | Bilinmiyor, `UNKNOWN_CHARACTER` ve `UNSUPPORTED_FONT` |
+  | `usecmap`, `/UseCMap`, CID eşlemesi, akış olmayan değer | Desteklenmiyor, `UNSUPPORTED_FONT` |
+
+  Yapı; bildirilen girdi sayısı gerçekle uyuşmuyorsa, blok başı veya sonu ya da `endcmap` eksikse, blokta yabancı
+  komut varsa, dizi aralıktan kısa veya uzunsa, aralık tersse, kod 1–4 veya metin 2–512 baytın dışındaysa ya da bir
+  koda iki metin verilmişse bozuktur.
+- **ToUnicode'da kodun kimliği baytlarıdır:** `<41>` ile `<0041>` ayrı kodlardır. Tek istisna, tek baytlık fontun
+  kodunu başına sıfır koyarak yazan üreticilerdir (derlemdeki 113 basit fontun 15'i). Bu yazılış yalnızca tek baytlık
+  fontta kabul edilir; iki yazılış farklı metin veriyorsa tablo kullanılmaz.
+- **ToUnicode'da bilinçli esneklikler:** Kod alanı (`codespacerange`) dışındaki girdi kabul edilir, çünkü kodun boyunu
+  fontun kendi kodlaması belirler ve gerçek belgeler bu alanı yanlış yazar. Eski üreticilerin bozuk yazdığı başlık
+  atlanır; başlık eşleme taşıyorsa atlanmaz. Aralıkta son bayt taşması standartta tanımsızdır; görüntüleyicilerin
+  aynı sonuca vardığı durumlar okunur, ayrıştıkları kod bilinmiyor sayılır.
 
 ### İptal
 
 `check_cancelled` işlevi en çok 1.000 iş biriminde bir çağrılır ve kendi hatası olduğu gibi yükselir; yarım sonuç
 dönmez, belge yeniden okunabilir. pikepdf'in tek bir yerel çağrısı (bir akışın açılması, çok büyük tek bir dizinin
 okunması) kesilemez; iptal o çağrı bitince uygulanır. 4 milyon sayılık tek dizide bu bekleme yaklaşık 1 saniyedir.
+Satır içi görsel 64 KiB'lik parçalarla açılır, her parçada iptal denetlenir.
 İptal hatası `Exception` ailesinden, bozuk PDF hatalarıyla (`ValueError`, `RuntimeError` ve benzerleri) akraba
 olmayan bir tür olmalıdır; V1'in iptal hatası böyledir.
 
@@ -399,10 +420,14 @@ olmayan bir tür olmalıdır; V1'in iptal hatası böyledir.
 
 - Okuyucu sınırları (V2-02'de uygulandı), sayfa ve bütün form kullanımları için toplam: 16 MiB açılmış içerik,
   2 milyon komut, 200.000 harf ve görsel, 2.000 form, 20 form derinliği, 1.000 iç içe `q`, 500.000 font tablosu
-  girdisi, tek ToUnicode için 4 MiB. ToUnicode akışları içerik ve komut sınırından da düşer. Sınırlar
-  okuma sürerken denetlenir, bittikten sonra değil. V1'in açma sınırları ayrıca uygulanır.
+  girdisi, tek ToUnicode için 4 MiB, satır içi görsellerden 256 MiB açılmış veri. ToUnicode akışları içerik ve komut
+  sınırından da düşer; açılınca küçülen akış dosyadaki boyuyla sayılır. Sınırlar okuma sürerken denetlenir, bittikten
+  sonra değil. V1'in açma sınırları ayrıca uygulanır.
 - İçerik sınırı 32 MiB'den 16 MiB'ye indirildi: qpdf bir diziyi okurken bayt başına yaklaşık 60 bayt ayırıyor ve bu
   kesilemiyor. Derlemdeki en büyük sayfa içeriği yaklaşık 1 MiB'dir.
+- Satır içi görsel yalnızca sonunu bulmak için açılır ve açılan veri saklanmaz; sınırı belleği değil süreyi korur.
+  1000 kat sıkışan veriyle 2 MiB'lik içerik, sınır olmadan 2 GiB açtırabilir. 256 MiB yaklaşık 0,6 saniyede açılır ve
+  600 dpi renkli bir A4'ün (yaklaşık 100 MiB) iki katından fazladır. Derlemde bir sayfanın açtığı en çok veri 12 KiB'dir.
 - Sınır aşılırsa sayfa düzenlenemez olarak işaretlenir; görüntüleme sürer.
 - Anlaşılmayan durumda tahmin yapılmaz, nedeni belirten bir ret üretilir.
 - Günlüğe belge metni ve dosya adı yazılmaz.
@@ -417,13 +442,16 @@ OCR de `Glyph` üretir, ancak kaynağı içerik akışı değil görseldir; bu a
 
 ## Performans kuralları
 
-- Sayfa analizi arka planda yapılır; belgenin tamamı açılışta taranmaz.
+- Sayfa analizi arka planda yapılır; belgenin tamamı açılışta taranmaz. **İçerik okuma arayüz iş parçacığında
+  çalıştırılmaz:** yoğun bir sayfa saniyeler sürebilir ve pikepdf'in tek bir çağrısı kesilemez. Bu kural sayfanın
+  boyuna bakılmadan geçerlidir; boy, okumadan önce bilinmez.
 - Kaydın en pahalı adımı doğrulamadır ve belge boyuyla büyür. Bu yüzden her düzenlemede değil, kayıtta bir
   kez çalışır. İlk iyileştirme, değişmeyen sayfaları yeniden ayrıştırmadan ham akış özetiyle
   karşılaştırmaktır.
 - `Glyph` harf başına kurulur; stil, kaynak referansı ve font referansı harfler arasında paylaşılır. 200.000 harflik
   sayfada model 93–105 MiB, sürecin bellek artışı 105–122 MiB, süre 2–3 saniyedir. Her harfin ayrı komutla
-  yazıldığı en kötü durumda model 245 MiB, artış 284 MiB, süre 14 saniyedir. Derlemdeki en yoğun sayfa
-  11.649 harftir. Ölçümler [yol haritasında](../roadmap/v2.0.md#v2-02-sonucu) V2-02'dedir.
+  yazıldığı en kötü durumda model 245 MiB, artış 284 MiB, süre makinenin yüküne göre 14–21 saniyedir. Derlemdeki en
+  yoğun sayfa 11.649 harftir. Ölçümler [yol haritasında](../roadmap/v2.0.md#v2-021-sonucu) V2-02 ve V2-02.1'dedir;
+  en kötü durumun iyileştirme hedefi V2-17'dedir.
 - Okuyucu sonucu saklamaz. Açık sayfaların sonuçlarını sınırlı tutmak oturumun (V2-07) işidir.
 - numpy ve cv2 ana pencere açılırken yüklenmez; `test_startup_imports.py` bunu korur.

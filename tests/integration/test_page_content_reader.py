@@ -38,6 +38,14 @@ from pdf_reme.infrastructure.pdf.opened_document import DocumentClosedError
 TEXT = b"BT /F1 10 Tf 50 700 Td (Merhaba) Tj ET"
 
 
+def _inline_image(size):
+    data = zlib.compress(bytes(size), 9)
+
+    return b" BI /W 4 /H 1 /BPC 8 /CS /G /F /Fl ID " + data + b" EI "
+
+
+
+
 @pytest.fixture
 def path(tmp_path):
     return tmp_path / "belge.pdf"
@@ -211,10 +219,14 @@ def _nested_forms(pdf):
 
 
 def _mapped_font(pdf):
-    mapping = b"1 beginbfchar <41> <0041> endbfchar" + b" " * 500
+    mapping = b"1 beginbfchar <41> <0041> endbfchar endcmap" + b" " * 500
     pdf.pages[0].obj.Resources.Font.F1 = simple_font(
         **{"/ToUnicode": pdf.make_stream(mapping)}
     )
+
+
+def _image_form(pdf):
+    add_form(pdf, "/Fm1", _inline_image(1000))
 
 
 @pytest.mark.parametrize(
@@ -224,11 +236,14 @@ def _mapped_font(pdf):
         (TEXT, None, "content_bytes", len(TEXT) + 256),
         (TEXT, None, "instructions", 5),
         (TEXT, None, "objects", 7),
+        (TEXT + _inline_image(1000) * 2, None, "inline_image_bytes", 2000),
+        # Aynı formun her kullanımı yeniden sayılır.
+        (TEXT + b" /Fm1 Do" * 3, _image_form, "inline_image_bytes", 3000),
         (b"/Fm1 Do", _nested_forms, "forms", 2),
         (b"/Fm1 Do", _nested_forms, "form_depth", 2),
         (b"q q Q Q " + TEXT, None, "state_depth", 2),
         (TEXT, None, "font_entries", 256),
-        (TEXT, _mapped_font, "font_map_bytes", 535),
+        (TEXT, _mapped_font, "font_map_bytes", 543),
     ],
 )
 def test_page_over_a_limit_has_no_partial_result(
@@ -286,8 +301,9 @@ def _long_form(pdf):
         (b"BT /F1 1 Tf [" + b"(Merhaba) -1 " * 3000 + b"] TJ ET", None),
         (TEXT, _long_font),
         (b"/Fm1 Do", _long_form),
+        (TEXT + _inline_image(1024 * 1024), None),
     ],
-    ids=["text array", "font", "form"],
+    ids=["text array", "font", "form", "inline image"],
 )
 @pytest.mark.parametrize("cancel_at", [1, 2, 4])
 def test_cancelled_reading_returns_nothing_and_harms_nothing(
@@ -360,6 +376,24 @@ def test_truncated_stream_is_reported_with_what_could_be_read(path):
 
     for glyph in content.glyphs:
         assert glyph.text in str(round(glyph.origin.y))
+
+
+@pytest.mark.parametrize("key", ["/Filter", "/DecodeParms"])
+@pytest.mark.parametrize("value", [5, 1.5, True], ids=["int", "real", "bool"])
+def test_filter_of_a_wrong_type_is_damaged_content(path, key, value):
+    def change(pdf):
+        add_form(pdf, "/Fm1", TEXT)
+        page = pdf.pages[0].obj
+
+        for stream in (page.Contents[0], page.Resources.XObject.Fm1):
+            stream.write(zlib.compress(TEXT), filter=Name.FlateDecode)
+            stream[key] = value
+
+    write_page(path, TEXT, b" /Fm1 Do ", change=change)
+    content = read_page(path)
+
+    assert issue_counts(content)[ContentIssueKind.DAMAGED_CONTENT] == 2
+    assert not content.glyphs
 
 
 def test_unreadable_stream_keeps_the_numbers_of_the_others(path):

@@ -137,9 +137,13 @@ def test_mutable_form_path_cannot_enter_the_model():
         lambda: ImageOccurrence(None, None, Matrix.identity()),
         lambda: ImageOccurrence(command(0), "/Im0", Matrix.identity()),
         lambda: ImageOccurrence(command(0), None, [1, 0, 0, 1, 0, 0]),
+        lambda: ImageOccurrence(
+            command(0), None, Matrix.identity(), is_doubtful=1
+        ),
         lambda: FormOccurrence(None, xobject(), Matrix.identity()),
         lambda: FormOccurrence(command(0), None, Matrix.identity()),
         lambda: FormOccurrence(command(0), xobject(), None),
+        lambda: FormOccurrence(command(0), xobject(), Matrix.identity(), None),
     ],
     ids=[
         "span none",
@@ -154,9 +158,11 @@ def test_mutable_form_path_cannot_enter_the_model():
         "image source",
         "image resource",
         "image matrix",
+        "image doubt",
         "form source",
         "form resource",
         "form matrix",
+        "form doubt",
     ],
 )
 def test_parts_of_another_type_are_refused(build):

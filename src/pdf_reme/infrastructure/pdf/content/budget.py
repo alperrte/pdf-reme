@@ -23,6 +23,10 @@ class ContentLimits:
     # altında bırakır.
     content_bytes: int = 16 * 1024 * 1024
     instructions: int = 2_000_000
+    # Satır içi görsellerin, yalnızca sonu doğrulansın diye açılıp atılan
+    # verisi. Bellek tutmaz; süreyi sınırlar. 600 dpi renkli bir A4 sayfası
+    # yaklaşık 100 MiB'dir.
+    inline_image_bytes: int = 256 * 1024 * 1024
     # Harf, çözülemeyen yazı ve görsel toplamı.
     objects: int = 200_000
     forms: int = 2_000
@@ -70,4 +74,11 @@ class ContentBudget:
             raise ContentLimitError(name)
 
 
-_COUNTED = ("content_bytes", "instructions", "objects", "forms", "font_entries")
+_COUNTED = (
+    "content_bytes",
+    "instructions",
+    "inline_image_bytes",
+    "objects",
+    "forms",
+    "font_entries",
+)

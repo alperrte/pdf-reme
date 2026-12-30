@@ -110,7 +110,7 @@ class ContentInterpreter:
         # Kendini çizen formu bulmak için, içinde bulunulan formlar.
         self._active_forms = active_forms
         # Durumu değiştirmiş olabilecek bir içerik anlaşılamadı; sonraki
-        # yazının yeri ve biçimi kesin sayılamaz.
+        # nesnelerin yeri ve biçimi kesin sayılamaz.
         self._is_doubtful = is_doubtful
         self._saved: list[GraphicsState] = []
         self._text: TextObject | None = None
@@ -548,6 +548,7 @@ class ContentInterpreter:
                 reference,
                 self._state.ctm,
                 self._state.is_clipped,
+                self._is_doubtful,
             )
         )
 
@@ -563,7 +564,9 @@ class ContentInterpreter:
             return
 
         collector = self._collector
-        occurrence = FormOccurrence(self._current_source(), reference, matrix)
+        occurrence = FormOccurrence(
+            self._current_source(), reference, matrix, self._is_doubtful
+        )
         path = occurrence.content_path
         collector.budget.ensure_depth("form_depth", len(path))
         collector.add_form(occurrence)

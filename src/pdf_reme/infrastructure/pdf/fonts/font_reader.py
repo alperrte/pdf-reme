@@ -10,7 +10,7 @@ from bisect import bisect_right
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
-from pikepdf import Array, Dictionary, Name, Object, Stream
+from pikepdf import Array, Dictionary, Name, Object
 
 from pdf_reme.domain.document.editability import EditabilityReason
 from pdf_reme.domain.document.text import Unresolved
@@ -23,8 +23,12 @@ from pdf_reme.infrastructure.pdf.fonts.encodings import (
     ENCODINGS,
     STANDARD,
     glyph_name_text,
+    readable_text,
 )
-from pdf_reme.infrastructure.pdf.fonts.unicode_map import read_unicode_map
+from pdf_reme.infrastructure.pdf.fonts.unicode_map import (
+    UnicodeMap,
+    read_unicode_map,
+)
 from pdf_reme.infrastructure.pdf.pypdf_errors import PDF_READ_ERRORS
 
 _GLYPH_SPACE = 1000
@@ -40,8 +44,21 @@ _DEFAULT_CID_WIDTH = 1000
 _DEFAULT_ASCENT, _DEFAULT_DESCENT = 0.75, -0.25
 _MAX_ASCENT, _MIN_DESCENT = 3.0, -2.0
 _NO_REASON: frozenset[EditabilityReason] = frozenset()
+_UNKNOWN_CHARACTER = frozenset({EditabilityReason.UNKNOWN_CHARACTER})
+_CONFLICT = frozenset({EditabilityReason.CONFLICTING_UNICODE})
 
-_TextOf = Callable[[int], str | None]
+# Bazı üreticilerin tabloda boşluğun karşılığı olarak yazdığı karakterler.
+_WRITTEN_FOR_SPACE = ("\t", "\n", "\r")
+
+# Okunamayan `/ToUnicode` tablosunun nedeni. Bozuk tablo, yalnızca kodu
+# eksik olandan fontun da bildirilmesiyle ayrılır.
+_MAP_REASONS = {
+    Unresolved.UNKNOWN: _UNKNOWN_CHARACTER
+    | {EditabilityReason.UNSUPPORTED_FONT},
+    Unresolved.UNSUPPORTED: frozenset({EditabilityReason.UNSUPPORTED_FONT}),
+}
+
+_Text = tuple[str | Unresolved, frozenset[EditabilityReason]]
 _WidthOf = Callable[[int], float | None]
 
 
@@ -64,16 +81,16 @@ class Font:
     def __init__(
         self,
         code_length: int,
-        encoded_text: _TextOf,
-        mapped_text: _TextOf,
+        encoding: dict[int, str],
+        unicode_map: UnicodeMap | Unresolved | None,
         width: _WidthOf,
         extents: tuple[float, float],
         reasons: frozenset[EditabilityReason] = _NO_REASON,
     ) -> None:
         self.ascent, self.descent = extents
         self._code_length = code_length
-        self._encoded_text = encoded_text
-        self._mapped_text = mapped_text
+        self._encoding = encoding
+        self._unicode_map = unicode_map
         self._width = width
         self._reasons = reasons
         self._characters: dict[bytes, Character] = {}
@@ -102,18 +119,33 @@ class Font:
 
     def _read(self, code: bytes) -> Character:
         number = int.from_bytes(code)
-        encoded = self._encoded_text(number)
-        mapped = self._mapped_text(number)
-        text: str | Unresolved = mapped or encoded or Unresolved.UNKNOWN
-        reasons = self._reasons
+        text, reasons = self._text(code, self._encoding.get(number))
 
-        if text is Unresolved.UNKNOWN:
-            reasons |= {EditabilityReason.UNKNOWN_CHARACTER}
-        elif mapped and encoded and not _same_text(mapped, encoded):
-            text = Unresolved.UNKNOWN
-            reasons |= {EditabilityReason.CONFLICTING_UNICODE}
+        return Character(
+            code, text, self._width(number), self._reasons | reasons
+        )
 
-        return Character(code, text, self._width(number), reasons)
+    def _text(self, code: bytes, encoded: str | None) -> _Text:
+        """Tablo kodlamadan önce gelir (9.10.2). Kodlama, tablonun hiç
+        anmadığı kodu tamamlar; tablonun yazdığını düzeltmez."""
+        if isinstance(self._unicode_map, Unresolved):
+            # Kodlamayla çelişip çelişmediği bilinmez; o da kullanılmaz.
+            return self._unicode_map, _MAP_REASONS[self._unicode_map]
+
+        mapped = self._unicode_map and self._unicode_map.text(code)
+
+        if mapped is None or _same_space(mapped, encoded):
+            text = encoded
+        else:
+            text = readable_text(mapped)
+
+        if text is None:
+            return Unresolved.UNKNOWN, _UNKNOWN_CHARACTER
+
+        if encoded and not _same_text(text, encoded):
+            return Unresolved.UNKNOWN, _CONFLICT
+
+        return text, _NO_REASON
 
 
 def read_font(
@@ -138,6 +170,11 @@ def _same_text(first: str, second: str) -> bool:
     return unicodedata.normalize("NFKC", first) == unicodedata.normalize(
         "NFKC", second
     )
+
+
+def _same_space(mapped: str, encoded: str | None) -> bool:
+    """Bazı üreticiler boşluğun karşılığını sekme veya satır sonu yazar."""
+    return encoded == " " and mapped in _WRITTEN_FOR_SPACE
 
 
 def _simple_font(
@@ -171,7 +208,8 @@ def _simple_font(
 
     return Font(
         1,
-        *_texts(font, encoding.get, budget),
+        encoding,
+        _unicode_map(font, budget),
         widths.get,
         extents,
         frozenset({EditabilityReason.UNSUPPORTED_FONT})
@@ -193,37 +231,19 @@ def _composite_font(
 
     return Font(
         2,
-        *_texts(font, _no_text, budget),
+        {},
+        _unicode_map(font, budget),
         _cid_widths(descendant, budget),
         _extents(descendant.get("/FontDescriptor", Dictionary())),
     )
 
 
-def _texts(
-    font: Object, encoded: _TextOf, budget: ContentBudget
-) -> tuple[_TextOf, _TextOf]:
-    """Kodlamanın ve `/ToUnicode` tablosunun söylediği metin. Okunamayan
-    tablonun kodlamayla çelişip çelişmediği bilinmez; ikisi de
-    kullanılmaz."""
+def _unicode_map(
+    font: Object, budget: ContentBudget
+) -> UnicodeMap | Unresolved | None:
     stream = font.get("/ToUnicode")
 
-    if stream is None:
-        return encoded, _no_text
-
-    unicode_map = (
-        read_unicode_map(stream, budget)
-        if isinstance(stream, Stream)
-        else None
-    )
-
-    if unicode_map is None:
-        return _no_text, _no_text
-
-    return encoded, unicode_map.text
-
-
-def _no_text(_: int) -> None:
-    return None
+    return None if stream is None else read_unicode_map(stream, budget)
 
 
 def _encoding(

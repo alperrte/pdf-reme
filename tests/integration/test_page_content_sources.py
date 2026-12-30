@@ -292,6 +292,38 @@ def test_commands_read_from_image_data_are_never_certain(path):
     assert content.issues[0].kind is ContentIssueKind.DAMAGED_CONTENT
 
 
+def test_doubt_reaches_every_image_form_and_letter_that_follows(path):
+    """Görselin verisindeki `cm` ve `Do`, sonraki nesnelerin yerini de
+    değiştirir; `Q` ve form sınırı bunu düzeltmez."""
+
+    def change(pdf):
+        image = add_image(pdf, "/Im1")
+        inner = Dictionary(XObject=Dictionary(Im9=image))
+        content = b"BT /F1 10 Tf (F) Tj ET /Im9 Do"
+        add_form(pdf, "/Fm1", content, **{"/Resources": inner})
+
+    data = b"ab EI 50 0 0 50 300 300 cm /Im1 Do %"
+    image = b"BI /W %d /H 1 /BPC 8 /CS /G ID " % len(data)
+    write_page(
+        path,
+        b"/Im1 Do /Fm1 Do q " + image + data + b"\nEI Q /Im1 Do /Fm1 Do",
+        change=change,
+    )
+    content = read_page(path)
+
+    assert not content.is_complete
+    # Önce: görsel, form içindeki. Sonra: satır içi, verideki, asıl, formdaki.
+    assert [item.is_doubtful for item in content.images] == [
+        *(False, False),
+        *(True, True, True, True),
+    ]
+    assert [form.is_doubtful for form in content.forms] == [False, True]
+    assert [
+        EditabilityReason.DAMAGED_CONTENT in item.reasons
+        for item in (*content.glyphs, *content.unresolved_text)
+    ] == [False, True]
+
+
 def test_form_changes_nothing_in_its_surroundings(path):
     def change(pdf):
         add_form(

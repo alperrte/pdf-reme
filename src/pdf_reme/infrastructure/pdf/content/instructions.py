@@ -149,7 +149,7 @@ class _InstructionParser(pikepdf.StreamParser):
             *entries, data = self._operands or (None,)
             self._is_unreadable |= not isinstance(
                 data, Object
-            ) or not is_whole_image(entries, data.unparse())
+            ) or not is_whole_image(entries, data.unparse(), self._budget)
             self._in_inline_image = False
             self._operands.clear()
             self._finish(INLINE_IMAGE, end)

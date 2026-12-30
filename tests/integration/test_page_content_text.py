@@ -203,12 +203,9 @@ def test_turkish_letters_are_read_through_the_encoding(read):
     assert [glyph.offset for glyph in page.glyphs] == list(range(9))
 
 
-def test_two_byte_codes_are_not_split_into_letters(read):
-    """`Tw`, iki baytlık 32 koduna uygulanmaz (9.3.3)."""
-
+def _two_byte_font(mapping):
     def change(pdf):
-        page = pdf.pages[0]
-        page.Resources.Font.F1 = Dictionary(
+        pdf.pages[0].Resources.Font.F1 = Dictionary(
             Type=Name.Font,
             Subtype=Name.Type0,
             BaseFont=Name("/Sentetik"),
@@ -223,11 +220,17 @@ def test_two_byte_codes_are_not_split_into_letters(read):
                     )
                 ]
             ),
-            ToUnicode=pdf.make_stream(
-                b"2 beginbfchar <0020> <0020> <0041> <00660069> endbfchar"
-            ),
+            ToUnicode=pdf.make_stream(mapping),
         )
 
+    return change
+
+
+def test_two_byte_codes_are_not_split_into_letters(read):
+    """`Tw`, iki baytlık 32 koduna uygulanmaz (9.3.3)."""
+    change = _two_byte_font(
+        b"2 beginbfchar <0020> <0020> <0041> <00660069> endbfchar endcmap"
+    )
     page = read(b"BT /F1 10 Tf 3 Tw <002000410042> Tj ET", change)
 
     assert origins(page) == [(0, 0), (4, 0), (10, 0)]
@@ -240,6 +243,19 @@ def test_two_byte_codes_are_not_split_into_letters(read):
         Unresolved.UNKNOWN,
     ]
     assert page.glyphs[2].reasons == {EditabilityReason.UNKNOWN_CHARACTER}
+
+
+def test_undefined_text_of_a_range_does_not_stop_the_page(read):
+    """Aralığın metni bir koddan uzundur ve kodun son baytı taşar."""
+    page = read(
+        b"BT /F1 10 Tf <00000100> Tj ET",
+        _two_byte_font(
+            b"1 beginbfrange <0000> <01FF> <006600660069> endbfrange endcmap"
+        ),
+    )
+
+    assert page.is_complete
+    assert [glyph.text for glyph in page.glyphs] == ["ffi", Unresolved.UNKNOWN]
 
 
 def test_array_letters_know_their_string_and_byte(read):

@@ -27,12 +27,16 @@ class ImageOccurrence:
     matrix: Matrix
     # Bir kırpma alanı geçerli: görselin tamamı görünmeyebilir.
     is_clipped: bool = False
+    # Önceki içerik anlaşılamadı: yeri yanlış olabilir, hatta komut başka bir
+    # verinin parçası olabilir.
+    is_doubtful: bool = False
 
     def __post_init__(self) -> None:
         require_type(self.source, SourceReference)
         require_type(self.resource, ResourceReference | None)
         require_type(self.matrix, Matrix)
         require_type(self.is_clipped, bool)
+        require_type(self.is_doubtful, bool)
 
         if self.resource is not None:
             self.resource.ensure_usable_from(
@@ -51,11 +55,14 @@ class FormOccurrence:
     resource: ResourceReference
     # Formun kendi `/Matrix` değeri dahil, form uzayından kullanıcı uzayına.
     matrix: Matrix
+    # `ImageOccurrence.is_doubtful` ile aynı.
+    is_doubtful: bool = False
 
     def __post_init__(self) -> None:
         require_type(self.source, SourceReference)
         require_type(self.resource, ResourceReference)
         require_type(self.matrix, Matrix)
+        require_type(self.is_doubtful, bool)
         self.resource.ensure_usable_from(self.source, ResourceCategory.XOBJECT)
 
     @property

@@ -83,7 +83,9 @@ def type3(matrix=(0.01, 0, 0, 0.01, 0, 0), **entries):
 def to_unicode(pdf, *pairs):
     lines = "".join(f"<{code}> <{text}>\n" for code, text in pairs)
 
-    return pdf.make_stream(f"{len(pairs)} beginbfchar\n{lines}endbfchar".encode())
+    return pdf.make_stream(
+        f"{len(pairs)} beginbfchar\n{lines}endbfchar endcmap".encode()
+    )
 
 
 def open_font(font):
@@ -351,16 +353,90 @@ def test_unicode_map_that_contradicts_the_encoding_leaves_text_unknown(pdf):
     assert [c.width for c in result] == [0.5]
 
 
-def test_unreadable_unicode_map_leaves_the_text_unknown(pdf):
+@pytest.mark.parametrize(
+    "target",
+    ["0000", "E041", "FFFD", "000A"],
+    ids=["control", "private use", "replacement", "line end"],
+)
+def test_encoding_does_not_correct_what_the_unicode_map_says(pdf, target):
+    font = measured(ToUnicode=to_unicode(pdf, ("41", target)))
+    result = characters(font, b"A")
+
+    assert [(c.text, c.reasons) for c in result] == [
+        (UNKNOWN, UNKNOWN_CHARACTER)
+    ]
+
+
+@pytest.mark.parametrize("target", ["0009", "000A", "000D", "0020"])
+def test_space_may_be_mapped_to_another_white_space(pdf, target):
+    font = measured(ToUnicode=to_unicode(pdf, ("20", target)))
+    result = characters(font, b" ")
+
+    assert [(c.text, c.reasons) for c in result] == [(" ", CLEAN)]
+
+
+def test_space_that_does_not_break_keeps_its_own_character(pdf):
+    font = measured(ToUnicode=to_unicode(pdf, ("20", "00A0")))
+
+    assert [c.text for c in characters(font, b" ")] == ["\u00a0"]
+
+
+def test_encoding_supplies_the_code_the_unicode_map_lacks(pdf):
+    font = measured(ToUnicode=to_unicode(pdf, ("41", "0041")))
+    result = characters(font, b"AB")
+
+    assert [(c.text, c.reasons) for c in result] == [("A", CLEAN), ("B", CLEAN)]
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        b"1 beginbfchar <41> <0041>",
+        b"1 beginbfchar <41> <0041> endbfchar",
+        b"",
+        b"2 beginbfchar <41> <0041> endbfchar endcmap",
+        b"1 beginbfrange <41> <43> [<0041> <0042>] endbfrange endcmap",
+        b"1 beginbfrange <43> <41> <0041> endbfrange endcmap",
+    ],
+    ids=[
+        "cut in a block",
+        "cut after a block",
+        "empty",
+        "missing entry",
+        "short array",
+        "reversed range",
+    ],
+)
+def test_encoding_does_not_stand_in_for_a_damaged_unicode_map(pdf, data):
     """Tablo, kodlamanın dediğinden başkasını söylüyor olabilir."""
-    damaged = pdf.make_stream(b"1 beginbfchar <41> <0042>")
+    result = characters(measured(ToUnicode=pdf.make_stream(data)), b"AC")
 
-    for value in (damaged, Name("/Identity-H")):
-        result = characters(measured(ToUnicode=value), b"A")
+    assert [(c.text, c.reasons) for c in result] == [
+        (UNKNOWN, UNKNOWN_CHARACTER | {UNSUPPORTED})
+    ] * 2
+    assert [c.width for c in result] == [0.5, 0.7]
 
-        assert [(c.text, c.reasons, c.width) for c in result] == [
-            (UNKNOWN, UNKNOWN_CHARACTER, 0.5)
-        ]
+
+def test_encoding_does_not_stand_in_for_an_unsupported_unicode_map(pdf):
+    inherited = pdf.make_stream(
+        b"/Other usecmap 1 beginbfchar <41> <0041> endbfchar endcmap"
+    )
+
+    for value in (inherited, Name("/Identity-H")):
+        result = characters(measured(ToUnicode=value), b"AB")
+
+        assert [(c.text, c.reasons) for c in result] == [
+            (Unresolved.UNSUPPORTED, {UNSUPPORTED})
+        ] * 2
+        assert [c.width for c in result] == [0.5, 0.6]
+
+
+def test_code_of_another_length_does_not_belong_to_a_composite_font(pdf):
+    font = composite(
+        ToUnicode=to_unicode(pdf, ("41", "0041"), ("0042", "0042"))
+    )
+
+    assert texts(font, b"\x00A\x00B") == [UNKNOWN, "B"]
 
 
 def test_composite_font_reads_both_forms_of_its_widths():
