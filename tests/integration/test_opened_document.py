@@ -615,3 +615,13 @@ def test_unreadable_page_box_is_refused(box):
 
         with pytest.raises(DocumentValueError):
             read_page_geometry(page)
+
+
+def test_page_box_that_is_a_stream_is_refused():
+    """pikepdf böyle bir kutu için kendi hatasını verir."""
+    with pikepdf.new() as pdf:
+        page = _page(pdf, MediaBox=Array([0, 0, 10, 10]))
+        page.obj.CropBox = pdf.make_stream(b"")
+
+        with pytest.raises(DocumentValueError):
+            read_page_geometry(page)

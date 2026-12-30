@@ -1,11 +1,11 @@
 # PDF düzenleme motoru mimarisi
 
-V2'nin içerik düzenleme motorunun yapısı. **Üründe yalnızca V2-01 temeli vardır:** ortak belge modeli ve belge
-açma mekanizması. İçerik okuyan veya düzenleyen kod henüz yoktur; o bölümler
+V2'nin içerik düzenleme motorunun yapısı. **Kodda ortak belge modeli, belge açma mekanizması (V2-01) ve salt okunur
+içerik okuyucu (V2-02) vardır.** Üçü de arayüze bağlı değildir. Düzenleyen kod henüz yoktur; o bölümler
 [research/v2_00](../../research/v2_00/README.md) prototipinde denenen davranışa dayanan önerilerdir. Ölçümler ve
 kanıtlar [v2-00-feasibility.md](../research/v2-00-feasibility.md), fazlar [v2.0.md](../roadmap/v2.0.md)
-dosyasındadır. Uygulanan bölümler **V2-01'de uygulandı** diye, prototipte bile denenmemiş kararlar **öneri** diye
-işaretlidir.
+dosyasındadır. Uygulanan bölümler **V2-01'de** veya **V2-02'de uygulandı** diye, prototipte bile denenmemiş kararlar
+**öneri** diye işaretlidir.
 
 ## Temel karar
 
@@ -53,8 +53,8 @@ A, B'yi bilmez. B yalnızca domain modelini okur, PDF kütüphanesi kullanmaz; b
 | `application/document_layout` | Düzen motoru (B) |
 | `application/editing` | Oturum, komutlar, değişiklik kümesi; PDF tarafı arayüz üzerinden çağrılır |
 | `infrastructure/pdf` | Belge açma ve sayfa geometrisi okuma; V1 ile ortak. V2-01'de uygulandı |
-| `infrastructure/pdf/content` | İçerik motoru (A), yama yazımı, çıktı doğrulayıcı |
-| `infrastructure/pdf/fonts` | Font biçimlendirme ve gömme; V1'in Bates kodu V2-03'te ortaklaştırılır |
+| `infrastructure/pdf/content` | İçerik motoru (A). Okuyucu V2-02'de uygulandı; yama yazımı ve çıktı doğrulayıcı yoktur |
+| `infrastructure/pdf/fonts` | Font okuma V2-02'de uygulandı. Biçimlendirme ve gömme yoktur; V1'in Bates kodu V2-03'te ortaklaştırılır |
 | `presentation` | Tuval ve ayrı bir editör köprüsü; 1935 satırlık `backend_gateway.py` büyütülmez |
 
 Qt ve pikepdf nesneleri `infrastructure` ve `presentation` dışına çıkmaz. Domain'in bağımsızlığını, ortak belge
@@ -78,9 +78,10 @@ paylaşılabilir ve belge kapandıktan sonra da okunabilir. PDF kütüphanesi ne
 | `PageReference` | belge açılışının kimliği + sayfa sırası + sayfa sürümü |
 | `SourceReference` | `PageReference` + form yolu + komut sırası + komutun bayt aralığı |
 | `ResourceReference` | bir `/Resources` girdisi: sözlüğün sahibi, türü, adı ve varsa nesne numarası |
-| `Glyph` | karakter kodu, metin veya neden bilinmediği, `Quad`, stil, komut içindeki yeri, bulunan engeller |
-| `TextStyle` | font kaynağı, boyut, renk, aralıklar, yazma kipi |
+| `Glyph` | karakter kodu, metin veya neden bilinmediği, taban çizgisi, `Quad`, stil, komut içindeki yeri, bulunan engeller |
+| `TextStyle` | font kaynağı, boyut, dolgu ve çizgi rengi, aralıklar, yazma kipi, kırpma alanı içinde olup olmadığı |
 | `ImageOccurrence`, `FormOccurrence` | bu kullanımın yeri ve matrisi + kullandığı kaynak |
+| `PageContent` | bir sayfadan okunan harfler, çözülemeyen yazılar, görseller, formlar ve sorunlar (V2-02) |
 | `EditabilityReason` | nesnenin neden düzenlenemediği |
 | `DocumentRefusalReason` | belgenin neden hiç açılmadığı; yukarıdakiyle karışmaz |
 
@@ -94,8 +95,10 @@ metni yazılmaz.
 gibi). Metni veya fontu bilinmeyen `Glyph`, en az bir engel taşımadan oluşturulamaz. Engel kümesinin boş olması
 "okurken engel bulunmadı" demektir; düzenlenebilir kararını V2-04 verir.
 
-**Harfin taban çizgisi** modelde yoktur. Prototip onu düzen çıkarımında kullandı; V2-02 veya V2-05 gerçekten
-gerektirirse eklenir.
+**Harfin taban çizgisi** V2-02'de modele eklendi: `origin` başlangıç noktası, `advance` sonraki harfe giden vektördür.
+`Quad` köşelerinden bulunamaz: aynı taban çizgisindeki iki fontun yükseklik ve derinliği farklıysa kutuları farklı
+yerde başlar, `Quad` ise bu ölçüleri taşımaz. Bir test aynı satırdaki iki fontla bunu gösterir. Satır çıkarımı (V2-05)
+bu iki alanı kullanmalıdır.
 
 **Gerçek ve çıkarılmış ayrımı** türle yapılır: çıkarılmış türler (`TextLine`, `TextBlock`,
 `TableCandidate`) B'dedir ve yalnızca `Glyph` listesi taşır.
@@ -123,9 +126,9 @@ Nesne numarası, kaynak adı ve metnin kendisi kimlik değildir. Kimlik `SourceR
   bir komutu iki akışa bölebilir ve aynı akış `/Contents` içinde iki kez bulunabilir.
 - **Aralığın tek yazılışı olmalıdır.** Her uç, komutun kendi baytının bulunduğu akışta yazılır. 5 baytlık akışın
   sonunda biten komut `(0, 5)` ile biter; aynı yeri gösteren `(1, 0)` reddedilir, yoksa aynı komutun iki ayrı kimliği
-  olurdu. Akışları birleştirerek okuyan V2-02, bitişi "son baytın akıştaki yeri + 1" olarak hesaplar; bir sonraki
-  akışın başına yuvarlamaz. Başlangıç da ilk baytın bulunduğu akışta yazılır; model akışların uzunluğunu bilmediği
-  için `(0, 5)` yerine `(1, 0)` yazılması gerektiğini denetleyemez, bu V2-02'nin sorumluluğudur.
+  olurdu. Okuyucu bitişi "son baytın akıştaki yeri + 1" olarak hesaplar; bir sonraki akışın başına
+  yuvarlamaz. Başlangıç da ilk baytın bulunduğu akışta yazılır; model akışların uzunluğunu bilmediği
+  için `(0, 5)` yerine `(1, 0)` yazılması gerektiğini denetleyemez; bunu okuyucu sağlar (`source_map.py`).
 - **Kaynak kullanımdan ayrıdır.** `may_share_object`, kopyalama (copy-on-write) gerekip gerekmediğini söyler;
   emin olunamıyorsa paylaşılıyor sayılır. Başka sayfanın veya komutu içermeyen bir formun kaynağına bağlanan
   kullanım oluşturulamaz.
@@ -324,11 +327,107 @@ Ortak kod neyin yanlış olduğunu saptar; bunun engel olup olmadığına özell
 - Dosyanın bulunamaması, okuma izni, disk ve bellek sorunları "hasarlı" diye bildirilmez.
 - `OpenedDocument` tek iş parçacığında kullanılır.
 
+## İçerik okuma (V2-02'de uygulandı)
+
+`read_page_content(belge, sayfa referansı)` tek bir sayfayı `PageContent` değerine okur. Belge değişmez, sonuç belge
+kapandıktan sonra da kullanılabilir. `read_source_bytes`, sonuçtaki bir nesnenin dosyadaki özgün komutunu döndürür.
+
+| Modül (`infrastructure/pdf/content`) | Görev |
+|---|---|
+| `page_content_reader.py` | Giriş noktası: referans, kaynak dosya, geometri ve sınır denetimi |
+| `stream_decoder.py`, `source_map.py` | Akışı sınırlı açma; birleşik konumu akış ve bayta çevirme |
+| `instructions.py` | qpdf sözcüklerinden komut ve bayt aralığı çıkarma |
+| `inline_images.py` | Satır içi görsel verisinin bittiği yerin denetimi |
+| `content_interpreter.py` | İşleçlerin uygulanması, form içine girme |
+| `graphics_state.py`, `text_object.py` | Grafik durumu ve renk; metin matrisleri ve harflerin yeri |
+| `resources.py` | Kaynak adını, sözlüğün sahibiyle birlikte çözme |
+| `page_collector.py`, `budget.py` | Sonucu toplama ve paylaşma; sınırlar ve iptal |
+
+Fontları `infrastructure/pdf/fonts` okur: `font_reader.py` (kodlar, genişlikler, dikey ölçüler), `encodings.py`,
+`unicode_map.py` (ToUnicode) ve `bundled_fonts.py` (ölçüsü yazılmamış standart fontların ölçüleri).
+
+### İşleçler
+
+| Grup | İşleçler | Durum |
+|---|---|---|
+| Durum ve matris | `q` `Q` `cm` `gs` | Uygulanır. `gs` içinden saydamlık ve font okunur |
+| Kırpma | `W` `W*`, `Tr` 4–7 | Kırpma olduğu işaretlenir; alanın biçimi hesaplanmaz |
+| Renk | `g` `G` `rg` `RG` `k` `K` `cs` `CS` `sc` `SC` `scn` `SCN` | DeviceGray, DeviceRGB, DeviceCMYK okunur; diğerleri `UNSUPPORTED` |
+| Metin durumu | `Tc` `Tw` `Tz` `TL` `Tf` `Tr` `Ts` | Uygulanır; metin nesnesi dışında da sürer |
+| Metin yeri | `BT` `ET` `Td` `TD` `Tm` `T*` | Uygulanır |
+| Metin yazma | `Tj` `TJ` `'` `"` | Uygulanır |
+| Nesne | `Do`, `BI … ID … EI` | Görsel ve form kullanımı; formun içine girilir |
+| Uyumluluk | `BX` `EX` | Uygulanır |
+| Yol, çizgi, gölge, işaretli içerik | `w` `m` `re` `S` `f` `sh` `BDC` ve benzerleri | Tanınır; model bunları taşımaz |
+| Bilinmeyen | diğerleri | Bildirilir; sonraki yazı, görsel ve form şüpheli işaretlenir |
+
+### Kurallar
+
+- **Bayt aralığı** ilk işlenenin ilk baytından işlecin son baytına kadardır. Akışlar aralarına boşluk konarak
+  birleştirilir; çünkü PDF bir sözcüğün iki akışa bölünmesine izin vermez, komutun bölünmesine verir.
+- **Harfin komut içindeki yeri** üç ayrı değerdir ve karıştırılmaz: `TJ` dizisindeki sıra (`element`), çözülmüş metnin
+  baytı (`offset`) ve akıştaki komut aralığı (`span`). `offset`, dosyadaki kaçışlı yazılışın konumu değildir.
+- **Tahmin yok.** Kodlarının sınırı, genişliği veya yeri bilinmeyen yazı için harf üretilmez; komutun tamamı
+  nedeniyle birlikte `unresolved_text` listesine girer. Genişlik bilinmiyorsa aynı satırdaki sonraki yazı da oraya
+  girer, yeni bir konum komutuyla çözüm sürer.
+- **Eksik sonuç gizlenmez.** Anlaşılmayan her şey `issues` içindedir ve `is_complete` yanlış olur. Sınır aşılırsa hiçbir
+  nesne verilmez, yalnızca `LIMIT_EXCEEDED` döner.
+- **Form** kendi `q` yığını ve metin nesnesiyle okunur. Kendi `/Resources` sözlüğü yoksa kaynaklar üst kapsamdan
+  çözülür ve referans o kapsamın sahibini gösterir. Üst kapsam sayfa değil de başka bir formsa görüntüleyiciler
+  ayrışır; o içerik şüpheli işaretlenir. Kendini çizen formun içine girilmez.
+- **Satır içi görselin sonu** doğrulanır. Görsel verisi rastgele baytlardır ve içinde `EI` geçebilir; o zaman kalan
+  veri sayfanın komutları sanılır. Süzgeçsiz veride boy hesaplanır; Flate, ASCIIHex ve ASCII85 kendi sonunu
+  bildirir. Bildirilen `/L` veriyle çelişmemelidir. Sonu doğrulanamayan görselden (DCT, CCITT, LZW, RunLength, adıyla
+  çağrılan renk uzayı) sonra gelen yazı (`DAMAGED_CONTENT`), görsel ve form (`is_doubtful`) şüpheli işaretlenir ve
+  sayfa tam sayılmaz: yerleri yanlış olabilir, hatta komutun kendisi görsel verisi olabilir.
+- **Metin nesnesindeki `q`/`Q`** geçersizdir ve görüntüleyiciler farklı davranır. Sorun bildirilir; `Q` sonrasında yeni
+  konum komutuna kadar yazının yeri bilinmiyor sayılır.
+- **Unicode** kaynakları sırayla ToUnicode ve basit fontlarda kodlamadır. Gömülü fontun kendi içindeki kodlama
+  okunmaz; bu harflerin yeri bilinir, metni `Unresolved` kalır (V2-03).
+- **Güvenilmeyen ToUnicode kullanılmaz.** Bir bölümü bozuk tablonun kalanı da kullanılmaz ve kodlamaya dönülmez;
+  yanlış metin, bilinmeyen metinden kötüdür:
+
+  | Durum | Metin |
+  |---|---|
+  | ToUnicode yok, veya geçerli tablo kodu hiç anmıyor | Basit fontta kodlamadan; yoksa bilinmiyor |
+  | Geçerli eşleme | Tablodaki metin |
+  | Eşleme, kodlamanın bildiği harfle çelişiyor | Bilinmiyor, `CONFLICTING_UNICODE` |
+  | Tablo kodu metin olmayan bir karaktere bağlıyor (denetim karakteri, özel alan, `U+FFFD`) | Bilinmiyor; yalnızca boşluğun yerine yazılan sekme veya satır sonu boşluk sayılır |
+  | Yapı bozuk | Bilinmiyor, `UNKNOWN_CHARACTER` ve `UNSUPPORTED_FONT` |
+  | `usecmap`, `/UseCMap`, CID eşlemesi, akış olmayan değer | Desteklenmiyor, `UNSUPPORTED_FONT` |
+
+  Yapı; bildirilen girdi sayısı gerçekle uyuşmuyorsa, blok başı veya sonu ya da `endcmap` eksikse, blokta yabancı
+  komut varsa, dizi aralıktan kısa veya uzunsa, aralık tersse, kod 1–4 veya metin 2–512 baytın dışındaysa ya da bir
+  koda iki metin verilmişse bozuktur.
+- **ToUnicode'da kodun kimliği baytlarıdır:** `<41>` ile `<0041>` ayrı kodlardır. Tek istisna, tek baytlık fontun
+  kodunu başına sıfır koyarak yazan üreticilerdir (derlemdeki 113 basit fontun 15'i). Bu yazılış yalnızca tek baytlık
+  fontta kabul edilir; iki yazılış farklı metin veriyorsa tablo kullanılmaz.
+- **ToUnicode'da bilinçli esneklikler:** Kod alanı (`codespacerange`) dışındaki girdi kabul edilir, çünkü kodun boyunu
+  fontun kendi kodlaması belirler ve gerçek belgeler bu alanı yanlış yazar. Eski üreticilerin bozuk yazdığı başlık
+  atlanır; başlık eşleme taşıyorsa atlanmaz. Aralıkta son bayt taşması standartta tanımsızdır; görüntüleyicilerin
+  aynı sonuca vardığı durumlar okunur, ayrıştıkları kod bilinmiyor sayılır.
+
+### İptal
+
+`check_cancelled` işlevi en çok 1.000 iş biriminde bir çağrılır ve kendi hatası olduğu gibi yükselir; yarım sonuç
+dönmez, belge yeniden okunabilir. pikepdf'in tek bir yerel çağrısı (bir akışın açılması, çok büyük tek bir dizinin
+okunması) kesilemez; iptal o çağrı bitince uygulanır. 4 milyon sayılık tek dizide bu bekleme yaklaşık 1 saniyedir.
+Satır içi görsel 64 KiB'lik parçalarla açılır, her parçada iptal denetlenir.
+İptal hatası `Exception` ailesinden, bozuk PDF hatalarıyla (`ValueError`, `RuntimeError` ve benzerleri) akraba
+olmayan bir tür olmalıdır; V1'in iptal hatası böyledir.
+
 ## Güvenilmeyen girdi
 
-- Okuyucu sınırları: sayfa ve bütün formları için toplam 32 MiB içerik, 2 milyon komut, 200.000 harf, 20 form
-  derinliği, 2.000 form, 4 MiB ve 65.536 girdilik ToUnicode. Sınırlar okuma sürerken denetlenir, bittikten
+- Okuyucu sınırları (V2-02'de uygulandı), sayfa ve bütün form kullanımları için toplam: 16 MiB açılmış içerik,
+  2 milyon komut, 200.000 harf ve görsel, 2.000 form, 20 form derinliği, 1.000 iç içe `q`, 500.000 font tablosu
+  girdisi, tek ToUnicode için 4 MiB, satır içi görsellerden 256 MiB açılmış veri. ToUnicode akışları içerik ve komut
+  sınırından da düşer; açılınca küçülen akış dosyadaki boyuyla sayılır. Sınırlar okuma sürerken denetlenir, bittikten
   sonra değil. V1'in açma sınırları ayrıca uygulanır.
+- İçerik sınırı 32 MiB'den 16 MiB'ye indirildi: qpdf bir diziyi okurken bayt başına yaklaşık 60 bayt ayırıyor ve bu
+  kesilemiyor. Derlemdeki en büyük sayfa içeriği yaklaşık 1 MiB'dir.
+- Satır içi görsel yalnızca sonunu bulmak için açılır ve açılan veri saklanmaz; sınırı belleği değil süreyi korur.
+  1000 kat sıkışan veriyle 2 MiB'lik içerik, sınır olmadan 2 GiB açtırabilir. 256 MiB yaklaşık 0,6 saniyede açılır ve
+  600 dpi renkli bir A4'ün (yaklaşık 100 MiB) iki katından fazladır. Derlemde bir sayfanın açtığı en çok veri 12 KiB'dir.
 - Sınır aşılırsa sayfa düzenlenemez olarak işaretlenir; görüntüleme sürer.
 - Anlaşılmayan durumda tahmin yapılmaz, nedeni belirten bir ret üretilir.
 - Günlüğe belge metni ve dosya adı yazılmaz.
@@ -343,11 +442,16 @@ OCR de `Glyph` üretir, ancak kaynağı içerik akışı değil görseldir; bu a
 
 ## Performans kuralları
 
-- Sayfa analizi arka planda yapılır; belgenin tamamı açılışta taranmaz.
+- Sayfa analizi arka planda yapılır; belgenin tamamı açılışta taranmaz. **İçerik okuma arayüz iş parçacığında
+  çalıştırılmaz:** yoğun bir sayfa saniyeler sürebilir ve pikepdf'in tek bir çağrısı kesilemez. Bu kural sayfanın
+  boyuna bakılmadan geçerlidir; boy, okumadan önce bilinmez.
 - Kaydın en pahalı adımı doğrulamadır ve belge boyuyla büyür. Bu yüzden her düzenlemede değil, kayıtta bir
   kez çalışır. İlk iyileştirme, değişmeyen sayfaları yeniden ayrıştırmadan ham akış özetiyle
   karşılaştırmaktır.
-- `Glyph` harf başına kurulur; stil, kaynak referansı ve font referansı harfler arasında paylaşılır. Tek harf
-  yaklaşık 800 bayttır; 200.000 harf sınırında model yaklaşık 160 MB tutar. Sınırın güvenli olduğu, modelin
-  dışındaki bellek de ölçülünce kanıtlanır. Gereksinimler [yol haritasında](../roadmap/v2.0.md) V2-02'dedir.
+- `Glyph` harf başına kurulur; stil, kaynak referansı ve font referansı harfler arasında paylaşılır. 200.000 harflik
+  sayfada model 93–105 MiB, sürecin bellek artışı 105–122 MiB, süre 2–3 saniyedir. Her harfin ayrı komutla
+  yazıldığı en kötü durumda model 245 MiB, artış 284 MiB, süre makinenin yüküne göre 14–21 saniyedir. Derlemdeki en
+  yoğun sayfa 11.649 harftir. Ölçümler [yol haritasında](../roadmap/v2.0.md#v2-021-sonucu) V2-02 ve V2-02.1'dedir;
+  en kötü durumun iyileştirme hedefi V2-17'dedir.
+- Okuyucu sonucu saklamaz. Açık sayfaların sonuçlarını sınırlı tutmak oturumun (V2-07) işidir.
 - numpy ve cv2 ana pencere açılırken yüklenmez; `test_startup_imports.py` bunu korur.

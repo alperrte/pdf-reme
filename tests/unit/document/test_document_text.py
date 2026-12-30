@@ -43,6 +43,8 @@ def glyph(code=b"A", text="A", *, offset=0, element=0, **changes):
     values = {
         "source": SOURCE,
         "style": style(),
+        "origin": Point(0, 3),
+        "advance": Point(6, 0),
         "quad": Box(0, 0, 6, 12).transformed(Matrix.identity()),
         "reasons": CLEAN,
         **changes,
@@ -139,6 +141,8 @@ def test_mutable_reasons_cannot_enter_the_model():
         # Değeri metin olan enum, metin değildir.
         {"text": EditabilityReason.DAMAGED_CONTENT},
         {"style": None},
+        {"origin": (0, 3)},
+        {"advance": None},
         {"quad": []},
         {"quad": Box(0, 0, 6, 12)},
         {"reasons": frozenset({"bad"})},
@@ -249,7 +253,14 @@ def test_infinite_text_state_is_refused(name):
 
 
 @pytest.mark.parametrize(
-    "change", [{"font": None}, {"fill_color": None}, {"rendering_mode": 99}]
+    "change",
+    [
+        {"font": None},
+        {"fill_color": None},
+        {"stroke_color": None},
+        {"rendering_mode": 99},
+        {"is_clipped": 1},
+    ],
 )
 def test_missing_state_cannot_pass_as_known(change):
     values = {"font": FONT, "size": 12, "fill_color": BLACK}

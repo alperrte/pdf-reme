@@ -18,20 +18,21 @@ def read_page_geometry(page: pikepdf.Page) -> PageGeometry:
     turns = (page.rotation // _QUARTER_TURN) % _QUARTER_TURNS
 
     return PageGeometry(
-        media_box=_box(page.mediabox),
-        crop_box=_box(page.cropbox),
+        media_box=_box(page, "mediabox"),
+        crop_box=_box(page, "cropbox"),
         rotation=turns * _QUARTER_TURN,
         user_unit=_user_unit(page),
     )
 
 
-def _box(value: pikepdf.Array) -> Box:
+def _box(page: pikepdf.Page, name: str) -> Box:
     try:
         # V1 mantıksal değeri 0 veya 1 okur; model ise sayı saymaz.
         left, bottom, right, top = (
-            int(edge) if isinstance(edge, bool) else edge for edge in value
+            int(edge) if isinstance(edge, bool) else edge
+            for edge in getattr(page, name)
         )
-    except (TypeError, ValueError) as error:
+    except (pikepdf.PdfError, RuntimeError, TypeError, ValueError) as error:
         raise DocumentValueError("Sayfa kutusu dört sayı değil.") from error
 
     return Box.from_corners(Point(left, bottom), Point(right, top))
