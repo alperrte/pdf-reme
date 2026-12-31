@@ -259,7 +259,7 @@ def _roadmap(text: dict) -> QImage:
             _font(128, QFont.Weight.Bold),
             COBALT if done else QColor("#8794b3"),
         )
-        state = roadmap["done"] if done else roadmap["planned"]
+        state = version.get("state", roadmap["done" if done else "planned"])
         if done:
             _check(painter, x + 2, 570, COBALT)
         _text(

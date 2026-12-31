@@ -90,7 +90,7 @@ function navigation({ site, text, base }) {
 }
 
 function hero(context) {
-  const { site, text } = context;
+  const { site, release, preview, text } = context;
   const { hero: copy, screens } = text;
   const slides = list(site.heroScreens, (name, index) => `
       <li class="slide" id="slide-${index}" data-index="${index}" aria-label="${escape(screens[name].name)}">
@@ -108,6 +108,7 @@ function hero(context) {
           <a class="button light" href="#download">${icon('download')}${copy.download}</a>
           <a class="text-link" href="#features">${copy.features}</a>
         </div>
+        <p class="editions"><span>${copy.stable} ${escape(release.version)}</span><a href="#preview"><strong>${copy.preview}</strong> ${escape(preview.version)}, ${copy.previewState.toLocaleLowerCase(text.lang)}</a></p>
       </div>
     </div>
     <div class="carousel" role="region" aria-roledescription="carousel" aria-label="${copy.carousel}" tabindex="0">
@@ -253,7 +254,11 @@ function performance({ site, text }) {
 function history({ site, history: releases, text }) {
   const { history: copy, lang } = text;
   const largest = Math.max(...releases.map((release) => release.setupSize));
-  const latest = releases.length - 1;
+  const latest = releases.findLastIndex((release) => !release.preview);
+  const note = (release, i) => {
+    const label = release.preview ? copy.preview : i === latest && copy.latest;
+    return label ? `, ${label.toLocaleLowerCase(lang)}` : '';
+  };
   const id = ({ version }) => `v${version.replaceAll('.', '-')}`;
   return `<section class="history" id="history">
   <div class="copy">
@@ -264,7 +269,7 @@ function history({ site, history: releases, text }) {
     <div class="chart">
       <p class="note" id="history-chart">${copy.chart}</p>
       <div role="tablist" aria-labelledby="history-chart">${list(releases, (release, i) => `
-        <button type="button" role="tab" id="tab-${id(release)}" aria-controls="panel-${id(release)}" aria-selected="${i === latest}"${i === latest ? '' : ' tabindex="-1"'} style="--share:${(release.setupSize / largest).toFixed(3)}"><i><b>${megabytes(lang, release.setupSize)}</b></i><span>${release.version}</span></button>`)}
+        <button type="button" role="tab" id="tab-${id(release)}" aria-controls="panel-${id(release)}" aria-selected="${i === latest}"${i === latest ? '' : ' tabindex="-1"'} style="--share:${(release.setupSize / largest).toFixed(3)}"><i><b>${megabytes(lang, release.setupSize)}</b></i><span>${release.version.replace('-', '<br>')}</span></button>`)}
       </div>
     </div>
     <div class="panels">${list(releases, (release, i) => {
@@ -272,7 +277,7 @@ function history({ site, history: releases, text }) {
       return `
       <div role="tabpanel" id="panel-${id(release)}" aria-labelledby="tab-${id(release)}"${i === latest ? '' : ' data-idle'}>
         <h3>${release.version} ${title}</h3>
-        <p class="facts"><time datetime="${release.date}">${longDate(lang, release.date)}</time>${i === latest ? `, ${copy.latest.toLocaleLowerCase(lang)}` : ''}<br>${copy.size}: ${megabytes(lang, release.setupSize)} MB</p>
+        <p class="facts"><time datetime="${release.date}">${longDate(lang, release.date)}</time>${note(release, i)}<br>${copy.size}: ${megabytes(lang, release.setupSize)} MB</p>
         <ul>${list(items, (item) => `<li>${item}</li>`)}</ul>
         <a class="text-link" href="https://github.com/${site.repository}/releases/tag/v${release.version}">${release.version} ${copy.notes}</a>
       </div>`;
@@ -283,11 +288,19 @@ function history({ site, history: releases, text }) {
 }
 
 function preview(context) {
-  const { preview: copy, lang } = context.text;
+  const { site, preview: release, text } = context;
+  const { preview: copy, download: labels, lang } = text;
+  const size = (key) => `<span class="size">${megabytes(lang, release[key].size)} MB</span>`;
   return `<section class="feature preview" id="preview">
   <div class="copy">
     <h2>${copy.title}</h2>
-    <div><p class="lead">${copy.text}</p><p class="note">${copy.status}</p></div>
+    <div><p class="lead">${copy.text}</p><p class="note">${copy.version} ${escape(release.version)}, <time datetime="${release.date}">${longDate(lang, release.date)}</time>. ${copy.status}</p></div>
+  </div>
+  <div class="try">
+    <a class="button" href="${escape(release.setup.url)}">${icon('download')}${copy.setup}${size('setup')}</a>
+    <a class="button quiet" href="${escape(release.portable.url)}">${icon('download')}${copy.portable}${size('portable')}</a>
+    <p>${copy.requirements}</p>
+    <p class="links"><a href="${escape(release.notes)}">${labels.notes}</a><a href="${escape(release.checksums)}">${labels.checksums}</a><a href="https://github.com/${site.repository}/issues">${copy.feedback}</a></p>
   </div>
   <figure>${screen(context, 'edit', { folder: `preview/${lang}`, sizes: '(max-width: 1400px) 92vw, 1280px', alt: copy.alt })}</figure>
   <ul class="points">${list(copy.points, (point) => `<li>${point}</li>`)}</ul>
@@ -305,7 +318,7 @@ function roadmap({ text }) {
   <ol>${list(copy.versions, (version) => `
     <li${version.done ? ' class="done"' : ''}>
       <span class="version">${version.name}</span>
-      <div><h3>${version.title}</h3><p class="state">${version.done ? copy.done : copy.planned}</p></div>
+      <div><h3>${version.title}</h3><p class="state">${version.state ?? (version.done ? copy.done : copy.planned)}</p></div>
       <ul>${list(version.items, (item) => `<li>${version.done ? `<strong>${item[0]}</strong> ${item[1]}` : item}</li>`)}</ul>
     </li>`)}
   </ol>

@@ -57,6 +57,9 @@ Fazın bitmesi yayın yetkisi vermez; her yayın proje sahibinin onayıyla yapı
   İngilizce sürüm notu; README'de ön sürüm bilgisi; sitede kararlı sürümden ayrı ön sürüm indirme alanı.
 - **Kararlı sürüm:** GitHub Latest; Setup, Portable ve SHA256SUMS; README ve site (Türkçe ve İngilizce); güncel
   ekran görüntüleri; `CHANGELOG.md`; yol haritası; yayındaki sürümle canlı güncelleme denetimi.
+- **Sürüm bilgisi:** Sitenin okuduğu `website/content/release.json` (kararlı) ve `preview.json` (ön sürüm) güncellenir.
+  `tests/unit/test_release_documents.py`, README'lerin, sitenin, `CHANGELOG.md`'nin, yol haritasının ve sürüm notlarının
+  bunlarla aynı sürümü ve indirme adreslerini yazdığını denetler. GitHub'daki yayın ayrıca elle doğrulanır.
 
 ## Test verisi
 

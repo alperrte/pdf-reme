@@ -9,5 +9,6 @@
   {"version": "1.5.1", "date": "2026-12-26", "setupSize": 164842536},
   {"version": "1.5.2", "date": "2026-12-26", "setupSize": 164851759},
   {"version": "1.5.3", "date": "2026-12-26", "setupSize": 164858880},
-  {"version": "1.5.4", "date": "2026-12-29", "setupSize": 169442918}
+  {"version": "1.5.4", "date": "2026-12-29", "setupSize": 169442918},
+  {"version": "2.0.0-alpha.1", "date": "2026-12-31", "setupSize": 170713414, "preview": true}
 ]
