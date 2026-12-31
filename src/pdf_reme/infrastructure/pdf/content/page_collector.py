@@ -1,6 +1,7 @@
 """Bir sayfa okunurken toplananlar ve sayfa boyunca paylaşılan nesneler."""
 
 from collections.abc import Hashable
+from functools import cached_property
 
 from pikepdf import Object
 
@@ -19,10 +20,14 @@ from pdf_reme.domain.document.page_geometry import PageGeometry
 from pdf_reme.domain.document.source import PageReference, SourceReference
 from pdf_reme.domain.document.text import Glyph, TextStyle
 from pdf_reme.infrastructure.pdf.content.budget import ContentBudget
+from pdf_reme.infrastructure.pdf.content.optional_content import (
+    OptionalContent,
+)
 from pdf_reme.infrastructure.pdf.content.stream_decoder import (
     DecodedStream,
     decode_stream,
 )
+from pdf_reme.infrastructure.pdf.content.structure_tree import StructureTree
 from pdf_reme.infrastructure.pdf.fonts.font_reader import Font, read_font
 
 # Boş akışın da okunma maliyeti vardır; çok sayıda boş akış sınırsız
@@ -31,9 +36,12 @@ _STREAM_COST = 256
 
 
 class PageCollector:
-    def __init__(self, page: PageReference, budget: ContentBudget) -> None:
+    def __init__(
+        self, page: PageReference, budget: ContentBudget, catalog: Object
+    ) -> None:
         self.page = page
         self.budget = budget
+        self._catalog = catalog
         self._glyphs: list[Glyph] = []
         self._unresolved_text: list[UnresolvedText] = []
         self._images: list[ImageOccurrence] = []
@@ -44,6 +52,16 @@ class PageCollector:
         self._styles: dict[TextStyle, TextStyle] = {}
         self._fonts: dict[Hashable, Font | EditabilityReason] = {}
         self._streams: dict[tuple[int, int], DecodedStream] = {}
+
+    # Belge geneli bilgiler yalnızca sayfada gerekince okunur.
+
+    @cached_property
+    def structure(self) -> StructureTree:
+        return StructureTree(self._catalog, self.budget)
+
+    @cached_property
+    def layers(self) -> OptionalContent:
+        return OptionalContent(self._catalog, self.budget)
 
     def add_glyphs(self, glyphs: list[Glyph]) -> None:
         """Harfler, yerleştirilirken bütçeden düşülmüştür."""

@@ -1,16 +1,16 @@
-"""Karakter kodlarını metne ve genişliğe çeviren en küçük font desteği.
+"""Karakter kodlarını metne ve genişliğe, metni de kanıtlanabilen kodlara
+çevirir.
 
-Tek baytlık fontlar ile iki baytlık `Identity-H` fontları okunur. Gömülü
-font dosyasının kendi kodlaması, öbür CMap'ler, dikey yazı ve yedek font
-V2-03'ün işidir; onlarla yazılan metin çözülmemiş olarak bildirilir."""
+Tek baytlık fontlar ile iki baytlık `Identity-H` fontları okunur. Öbür
+CMap'ler ve dikey yazı desteklenmez; onlarla yazılan metin çözülmemiş olarak
+bildirilir."""
 
 import math
-import unicodedata
 from bisect import bisect_right
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
-from pikepdf import Array, Dictionary, Name, Object
+from pikepdf import Array, Dictionary, Name, Object, Stream
 
 from pdf_reme.domain.document.editability import EditabilityReason
 from pdf_reme.domain.document.text import Unresolved
@@ -19,12 +19,26 @@ from pdf_reme.infrastructure.pdf.fonts.bundled_fonts import (
     StandardFont,
     standard_font,
 )
+from pdf_reme.infrastructure.pdf.fonts.embedded_glyphs import (
+    EmbeddedGlyphs,
+    composite_glyphs,
+    same_text,
+    simple_glyphs,
+)
 from pdf_reme.infrastructure.pdf.fonts.encodings import (
     ENCODINGS,
     STANDARD,
+    FontEncoding,
     glyph_name_text,
     readable_text,
 )
+from pdf_reme.infrastructure.pdf.fonts.font_program import (
+    FONT_FILES,
+    FontProgram,
+    load_program,
+)
+from pdf_reme.infrastructure.pdf.fonts.font_stream import open_font_stream
+from pdf_reme.infrastructure.pdf.fonts.font_style import FontStyle
 from pdf_reme.infrastructure.pdf.fonts.unicode_map import (
     UnicodeMap,
     read_unicode_map,
@@ -36,8 +50,21 @@ _SIMPLE_FONTS = (Name.Type1, Name.TrueType, Name.MMType1, Name.Type3)
 _SYMBOLIC, _NONSYMBOLIC = 1 << 2, 1 << 5
 # Kodları harf değil işaret çizen standart fontlar.
 _PICTORIAL_FONTS = ("Symbol", "ZapfDingbats")
-_FONT_FILES = ("/FontFile", "/FontFile2", "/FontFile3")
+_FIXED_PITCH, _SERIF = 1 << 0, 1 << 1
+_ITALIC, _FORCE_BOLD = 1 << 6, 1 << 18
+_BOLD_WEIGHT = 600
+_BOLD_WORDS, _ITALIC_WORDS = ("bold", "black", "heavy"), ("italic", "oblique")
+_SERIF_NAMES, _FIXED_PITCH_NAMES = ("times",), ("courier",)
+_SUBSET_MARK = "+"
+# Her görüntüleyicinin gömülü olmayan font için de çizebildiği karakterler.
+_COMMON_CHARACTERS = frozenset(
+    character
+    for table in (ENCODINGS["/WinAnsiEncoding"], ENCODINGS[STANDARD])
+    for character in table.values()
+)
 _LAST_SIMPLE_CODE = 0xFF
+# İki baytlık her CID için iki bayt.
+_MAX_CID_MAP_BYTES = 128 * 1024
 _WORD_SPACE = b" "
 _DEFAULT_CID_WIDTH = 1000
 # Yüksekliği yazmayan veya bozuk yazan fontlarda alışılmış değerler.
@@ -61,6 +88,8 @@ _MAP_REASONS = {
 _Text = tuple[str | Unresolved, frozenset[EditabilityReason]]
 _WidthOf = Callable[[int], float | None]
 
+_NO_STYLE = FontStyle()
+
 
 @dataclass(frozen=True, slots=True)
 class Character:
@@ -81,12 +110,18 @@ class Font:
     def __init__(
         self,
         code_length: int,
-        encoding: dict[int, str],
+        encoding: FontEncoding,
         unicode_map: UnicodeMap | Unresolved | None,
         width: _WidthOf,
         extents: tuple[float, float],
+        *,
+        glyphs: EmbeddedGlyphs | None = None,
+        style: FontStyle = _NO_STYLE,
         reasons: frozenset[EditabilityReason] = _NO_REASON,
     ) -> None:
+        """`glyphs`: gömülü programın harfleri; font gömülü değilse None."""
+        self.style = style
+        self._glyphs = glyphs
         self.ascent, self.descent = extents
         self._code_length = code_length
         self._encoding = encoding
@@ -108,6 +143,71 @@ class Font:
             for start in range(0, len(data), length)
         )
 
+    def encode(
+        self, text: str, seen: frozenset[bytes]
+    ) -> tuple[Character, ...] | None:
+        """Metnin bu fonttaki kodları; bir harfin bile doğru çizileceği
+        kanıtlanamıyorsa None. `seen`: sayfada bu fontla yazılmış ve okunmuş
+        kodlar."""
+        by_text: dict[str, Character] = {}
+
+        # Sayfada zaten çizilmiş kod, yeni bir koda yeğlenir.
+        for code in sorted(seen):
+            character = self._character(code)
+
+            if self._is_usable(character) and not (
+                self._glyphs
+                and self._glyphs.contradicts(
+                    int.from_bytes(code), character.text
+                )
+            ):
+                by_text.setdefault(character.text, character)
+
+        for wanted in set(text) - by_text.keys():
+            character = self._unseen(wanted)
+
+            if character is None:
+                return None
+
+            by_text[wanted] = character
+
+        return tuple(by_text[wanted] for wanted in text)
+
+    def _is_usable(self, character: Character) -> bool:
+        return (
+            isinstance(character.text, str)
+            and not character.reasons
+            and bool(character.width)
+        )
+
+    def _unseen(self, wanted: str) -> Character | None:
+        # Alt küme fontunun tablosu, içinde bulunmayan harfleri de sayabilir.
+        # İki baytlık fontta kod adayı sayısı da sınırsızdır; yalnızca
+        # sayfada görülen kodlar kullanılır.
+        if self._code_length != 1:
+            return None
+
+        for number in range(_LAST_SIMPLE_CODE + 1):
+            character = self._character(bytes([number]))
+
+            if (
+                character.text == wanted
+                and self._is_usable(character)
+                and self._is_drawn(number, character)
+            ):
+                return character
+
+        return None
+
+    def _is_drawn(self, number: int, character: Character) -> bool:
+        if self._glyphs is None:
+            return (
+                character.text in _COMMON_CHARACTERS
+                and number in self._encoding.texts
+            )
+
+        return self._glyphs.shows(number, character.text, character.width)
+
     def _character(self, code: bytes) -> Character:
         character = self._characters.get(code)
 
@@ -119,7 +219,7 @@ class Font:
 
     def _read(self, code: bytes) -> Character:
         number = int.from_bytes(code)
-        text, reasons = self._text(code, self._encoding.get(number))
+        text, reasons = self._text(code, self._encoding.texts.get(number))
 
         return Character(
             code, text, self._width(number), self._reasons | reasons
@@ -139,13 +239,28 @@ class Font:
         else:
             text = readable_text(mapped)
 
+        if text is None and mapped is None:
+            text = self._program_text(int.from_bytes(code))
+
         if text is None:
             return Unresolved.UNKNOWN, _UNKNOWN_CHARACTER
 
-        if encoded and not _same_text(text, encoded):
+        if encoded and not same_text(text, encoded):
             return Unresolved.UNKNOWN, _CONFLICT
 
         return text, _NO_REASON
+
+    def _program_text(self, number: int) -> str | None:
+        """Belgenin hiç anmadığı kodun metnini fontun kendisi söyler. Adı
+        yazılıp karşılığı bilinmeyen kod buraya bırakılmış değildir."""
+        if (
+            self._glyphs is None
+            or not self._encoding.is_built_in
+            or number in self._encoding.names
+        ):
+            return None
+
+        return self._glyphs.text(number)
 
 
 def read_font(
@@ -165,13 +280,6 @@ def read_font(
     return EditabilityReason.UNSUPPORTED_FONT
 
 
-def _same_text(first: str, second: str) -> bool:
-    """"ﬁ" ile "fi" aynı harfin iki yazılışıdır; çelişki değildir."""
-    return unicodedata.normalize("NFKC", first) == unicodedata.normalize(
-        "NFKC", second
-    )
-
-
 def _same_space(mapped: str, encoded: str | None) -> bool:
     """Bazı üreticiler boşluğun karşılığını sekme veya satır sonu yazar."""
     return encoded == " " and mapped in _WRITTEN_FOR_SPACE
@@ -189,7 +297,7 @@ def _simple_font(
         widths = _simple_widths(font, descriptor, budget)
         extents = _extents(descriptor)
     elif standard is not None and not is_type3:
-        widths = _standard_widths(standard, encoding)
+        widths = _standard_widths(standard, encoding.texts)
         extents = (standard.ascent, standard.descent)
     else:
         return EditabilityReason.UNSUPPORTED_FONT
@@ -212,7 +320,17 @@ def _simple_font(
         _unicode_map(font, budget),
         widths.get,
         extents,
-        frozenset({EditabilityReason.UNSUPPORTED_FONT})
+        glyphs=_embedded(
+            descriptor,
+            budget,
+            simple_glyphs(
+                encoding,
+                is_symbolic=font.get("/Subtype") == Name.TrueType
+                and encoding.is_built_in,
+            ),
+        ),
+        style=_style(font, descriptor),
+        reasons=frozenset({EditabilityReason.UNSUPPORTED_FONT})
         if is_type3
         else _NO_REASON,
     )
@@ -228,13 +346,60 @@ def _composite_font(
         return EditabilityReason.UNSUPPORTED_FONT
 
     descendant = font.DescendantFonts[0]
+    descriptor = descendant.get("/FontDescriptor", Dictionary())
+    cid_map = descendant.get("/CIDToGIDMap")
+
+    if isinstance(cid_map, Stream):
+        decoded = open_font_stream(
+            cid_map, _MAX_CID_MAP_BYTES, budget, "font_program_bytes"
+        )
+
+        if decoded.is_damaged:
+            return EditabilityReason.UNSUPPORTED_FONT
+
+        cid_map = decoded.data
+    else:
+        cid_map = None
 
     return Font(
         2,
-        {},
+        FontEncoding({}, is_built_in=True),
         _unicode_map(font, budget),
         _cid_widths(descendant, budget),
-        _extents(descendant.get("/FontDescriptor", Dictionary())),
+        _extents(descriptor),
+        glyphs=_embedded(descriptor, budget, composite_glyphs(cid_map)),
+        style=_style(font, descriptor),
+    )
+
+
+def _embedded(
+    descriptor: Object,
+    budget: ContentBudget,
+    finder: Callable[[FontProgram], Callable[[int], int | None]],
+) -> EmbeddedGlyphs | None:
+    if not any(key in descriptor for key in FONT_FILES):
+        return None
+
+    return EmbeddedGlyphs(lambda: load_program(descriptor, budget), finder)
+
+
+def _style(font: Object, descriptor: Object) -> FontStyle:
+    name = str(font.get("/BaseFont", "")).removeprefix("/")
+    name = name.rpartition(_SUBSET_MARK)[2]
+    lower = name.lower()
+    flags = int(descriptor.get("/Flags", 0))
+    weight = _number(descriptor.get("/FontWeight")) or 0
+
+    return FontStyle(
+        name=name,
+        is_serif=bool(flags & _SERIF) or lower.startswith(_SERIF_NAMES),
+        is_fixed_pitch=bool(flags & _FIXED_PITCH)
+        or lower.startswith(_FIXED_PITCH_NAMES),
+        is_bold=bool(flags & _FORCE_BOLD)
+        or weight >= _BOLD_WEIGHT
+        or any(word in lower for word in _BOLD_WORDS),
+        is_italic=bool(flags & _ITALIC)
+        or any(word in lower for word in _ITALIC_WORDS),
     )
 
 
@@ -248,32 +413,36 @@ def _unicode_map(
 
 def _encoding(
     font: Object, descriptor: Object, budget: ContentBudget
-) -> dict[int, str]:
+) -> FontEncoding:
     """Kodlamanın kendisinin söylediği metin. Gömülü fontun yerleşik
-    kodlaması okunmadığı için ona bırakılan kodlar tabloda yer almaz."""
+    kodlamasına bırakılan kodlar tabloda yer almaz."""
     value = font.get("/Encoding")
     flags = int(descriptor.get("/Flags", 0))
     is_nonsymbolic = bool(flags & _NONSYMBOLIC)
     is_symbolic = bool(flags & _SYMBOLIC) and not is_nonsymbolic
-    is_embedded = any(key in descriptor for key in _FONT_FILES)
+    is_embedded = any(key in descriptor for key in FONT_FILES)
     # Alt küme fontunun adı `ABCDEF+Symbol` biçimindedir (9.6.4).
     name = str(font.get("/BaseFont", "")).removeprefix("/")
-    is_pictorial = name.rpartition("+")[2] in _PICTORIAL_FONTS
+    is_pictorial = name.rpartition(_SUBSET_MARK)[2] in _PICTORIAL_FONTS
 
     if isinstance(value, Name):
-        return {} if is_pictorial else ENCODINGS.get(str(value), {})
+        return FontEncoding(
+            {} if is_pictorial else ENCODINGS.get(str(value), {})
+        )
 
     is_truetype = font.get("/Subtype") == Name.TrueType
 
     if is_truetype and is_symbolic:
         # Simgesel TrueType fontta sözlük biçimli kodlama yok sayılır
         # (9.6.6.4).
-        return {}
+        return FontEncoding({}, is_built_in=True)
 
     base = None if value is None else value.get("/BaseEncoding")
+    is_built_in = False
 
     if is_pictorial:
         table = {}
+        is_built_in = base is None
     elif is_truetype and is_nonsymbolic and value is not None:
         # Sözlüğün boş bıraktığı kodlar standart kodlamadan gelir (9.6.6.4).
         table = ENCODINGS[STANDARD] | ENCODINGS.get(str(base), {})
@@ -283,40 +452,44 @@ def _encoding(
         is_embedded or is_symbolic or font.get("/Subtype") == Name.Type3
     ):
         table = {}
+        is_built_in = True
     else:
         table = ENCODINGS[STANDARD]
 
-    differences = None if value is None else value.get("/Differences")
+    names = {}
 
-    if differences is None:
-        return table
+    if value is not None and "/Differences" in value:
+        names = _differences(value.Differences, budget)
 
-    return _with_differences(table, differences, budget)
+    texts = {code: glyph_name_text(name) for code, name in names.items()}
+
+    return FontEncoding(
+        # Karşılığı bilinmeyen ad da kodun eski anlamını siler.
+        {
+            code: text
+            for code, text in (table | texts).items()
+            if text is not None
+        },
+        names,
+        is_built_in,
+    )
 
 
-def _with_differences(
-    base: dict[int, str], differences: Array, budget: ContentBudget
+def _differences(
+    differences: Array, budget: ContentBudget
 ) -> dict[int, str]:
-    table = dict(base)
+    names = {}
     code = 0
     budget.spend("font_entries", len(differences))
 
     for item in differences:
-        if not isinstance(item, Name):
-            code = int(item)
-            continue
-
-        text = glyph_name_text(str(item).removeprefix("/"))
-
-        if text is None:
-            # Kodun anlamı değişti ama karşılığı bilinmiyor.
-            table.pop(code, None)
+        if isinstance(item, Name):
+            names[code] = str(item).removeprefix("/")
+            code += 1
         else:
-            table[code] = text
+            code = int(item)
 
-        code += 1
-
-    return table
+    return names
 
 
 def _simple_widths(

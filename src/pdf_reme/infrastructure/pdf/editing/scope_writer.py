@@ -1,0 +1,201 @@
+"""Değişen komutların sayfaya veya yalnızca seçilen form kullanımına
+yazılması."""
+
+from collections.abc import Iterator, Mapping, Sequence
+
+from pikepdf import Array, Dictionary, Object, Stream
+
+from pdf_reme.domain.document.occurrences import FormOccurrence
+from pdf_reme.domain.document.page_content import PageContent
+from pdf_reme.domain.document.source import (
+    ContentSpan,
+    FormPath,
+    ResourceCategory,
+    ResourceReference,
+)
+from pdf_reme.infrastructure.pdf.content.budget import ContentLimits
+from pdf_reme.infrastructure.pdf.content.source_map import ContentStreams
+from pdf_reme.infrastructure.pdf.content.stream_decoder import decode_stream
+from pdf_reme.infrastructure.pdf.editing.content_patch import (
+    Patch,
+    patched_streams,
+)
+from pdf_reme.infrastructure.pdf.editing.working_document import (
+    PageObjects,
+    WorkingDocument,
+)
+
+_RESOURCES = "/Resources"
+# Kopyalanan akışın sıkıştırması kendisine aittir.
+_ENCODING_KEYS = ("/Length", "/Filter", "/DecodeParms", "/DL")
+_CONTENT_LIMIT = ContentLimits().content_bytes
+
+Additions = Mapping[ResourceCategory, Mapping[str, Object]]
+
+
+class ContentScope:
+    """Bir komutun bulunduğu içerik: sayfa veya bir formun tek kullanımı."""
+
+    def __init__(
+        self, document: WorkingDocument, content: PageContent, path: FormPath
+    ) -> None:
+        self._document = document
+        self._content = content
+        self._path = path
+        self._forms: dict[FormPath, FormOccurrence] = {
+            form.content_path: form for form in content.forms
+        }
+        self._objects = document.objects(content.page)
+        self.resources, self._owner = self._resources_of(path)
+        self._streams = [decoded_stream(stream) for stream in self._stream_objects()]
+
+    def source_bytes(self, span: ContentSpan) -> tuple[bytes, ...]:
+        """Komutun özgün baytları; geçtiği her akış için bir parça."""
+        return ContentStreams(self._streams).pieces(span)
+
+    def find(self, reference: ResourceReference) -> Object | None:
+        """Kaynak bu içerikte adıyla kullanılabiliyorsa kendisi. Üst içerikten
+        miras kalan font formun kendi sözlüğünde yoktur."""
+        if reference.form_path != self._owner:
+            return None
+
+        entries = self.resources.get(reference.category.value)
+
+        return (
+            entries.get(reference.name)
+            if isinstance(entries, Dictionary)
+            else None
+        )
+
+    def new_names(
+        self, category: ResourceCategory, prefix: str
+    ) -> Iterator[str]:
+        """Sözlükte bulunmayan adlar, sırayla."""
+        return _free_names(self.resources, category, prefix)
+
+    def write(self, patches: Sequence[Patch], additions: Additions) -> None:
+        """İçteki form kopyalanır ve onu çizen `Do` kopyayı gösterir; bu,
+        sayfanın kendi içeriğine kadar yinelenir. Formun, akışların ve kaynak
+        sözlüğünün öbür kullanımları değişmez."""
+        path = self._path
+
+        while path:
+            form = self._forms[path]
+            copy = self._copied_form(path, patches, additions)
+            path = path[:-1]
+            name = next(
+                iter(
+                    _free_names(
+                        self._resources_of(path)[0],
+                        ResourceCategory.XOBJECT,
+                        "Fm",
+                    )
+                )
+            )
+            patches = [Patch(form.source.span, b" %s Do " % name.encode())]
+            additions = {ResourceCategory.XOBJECT: {name: copy}}
+
+        self._document.put(
+            self._content.page.index,
+            PageObjects(
+                self._page_contents(patches),
+                _extended(self._resources_of(())[0], additions),
+            ),
+        )
+
+    def _resources_of(self, path: FormPath) -> tuple[Dictionary, FormPath]:
+        """Geçerli sözlük ve sahibi. Kendi sözlüğü olmayan form, çizildiği
+        içeriğinkini kullanır."""
+        while path:
+            form = self._form(path)
+
+            if _RESOURCES in form:
+                return _dictionary(form.get(_RESOURCES)), path
+
+            path = path[:-1]
+
+        return _dictionary(self._objects.resources), ()
+
+    def _stream_objects(self) -> list[Object]:
+        if self._path:
+            return [self._form(self._path)]
+
+        contents = self._objects.contents
+
+        return list(contents) if isinstance(contents, Array) else [contents]
+
+    def _form(self, path: FormPath) -> Stream:
+        return self._document.resource(self._forms[path].resource)
+
+    def _copied_form(
+        self, path: FormPath, patches: Sequence[Patch], additions: Additions
+    ) -> Stream:
+        form = self._form(path)
+        (data,) = patched_streams([decoded_stream(form)], patches)
+        copy = self._document.new_stream(data)
+
+        for key, value in form.stream_dict.items():
+            if key not in _ENCODING_KEYS:
+                copy.stream_dict[key] = value
+
+        copy.stream_dict[_RESOURCES] = _extended(
+            self._resources_of(path)[0], additions
+        )
+
+        return copy
+
+    def _page_contents(self, patches: Sequence[Patch]) -> Object:
+        contents = self._objects.contents
+        old = list(contents) if isinstance(contents, Array) else [contents]
+        parts = patched_streams([decoded_stream(stream) for stream in old], patches)
+        new_stream = self._document.new_stream
+
+        if len(parts) != len(old):
+            return new_stream(parts[0])
+
+        streams = [
+            stream if data is None else new_stream(data)
+            for stream, data in zip(old, parts, strict=True)
+        ]
+
+        return Array(streams) if isinstance(contents, Array) else streams[0]
+
+
+def decoded_stream(stream: Object | None) -> bytes:
+    """Okuyucu gibi: akış olmayan eleman boş sayılır, sırası korunur."""
+    if not isinstance(stream, Stream):
+        return b""
+
+    return decode_stream(stream, _CONTENT_LIMIT).data
+
+
+def _dictionary(value: Object | None) -> Dictionary:
+    return value if isinstance(value, Dictionary) else Dictionary()
+
+
+def _extended(resources: Dictionary, additions: Additions) -> Dictionary:
+    """Yalnızca yeni ad eklenmiş kopya; eski girdiler aynı nesnelerdir."""
+    result = Dictionary(dict(resources.items()))
+
+    for category, items in additions.items():
+        if items:
+            key = category.value
+            result[key] = Dictionary(
+                {**dict(_dictionary(resources.get(key)).items()), **items}
+            )
+
+    return result
+
+
+def _free_names(
+    resources: Dictionary, category: ResourceCategory, prefix: str
+) -> Iterator[str]:
+    used = set(_dictionary(resources.get(category.value)).keys())
+    number = 0
+
+    while True:
+        number += 1
+        name = f"/{prefix}{number}"
+
+        if name not in used:
+            yield name

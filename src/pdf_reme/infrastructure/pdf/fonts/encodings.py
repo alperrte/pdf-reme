@@ -1,13 +1,13 @@
 """Tek baytlık kodların ve PDF harf adlarının Unicode karşılıkları.
 
-Karşılığı kesin olmayan kod veya ad için None döner; tahmin edilmez. Tam
-kodlama desteği (yerleşik kodlamalar, Symbol, ZapfDingbats) V2-03'ün
-işidir."""
+Karşılığı kesin olmayan kod veya ad için None döner; tahmin edilmez."""
 
 import re
 import unicodedata
+from dataclasses import dataclass, field
 
 from pdf_reme.infrastructure.pdf.fonts.bundled_fonts import character_names
+from pdf_reme.infrastructure.pdf.fonts.glyph_list import adobe_glyphs
 
 STANDARD = "/StandardEncoding"
 _FIRST_PRINTABLE = 0x20
@@ -82,6 +82,17 @@ ENCODINGS = {
 }
 
 
+@dataclass(frozen=True, slots=True)
+class FontEncoding:
+    """Belgenin tek baytlık font için yazdığı kodlama."""
+
+    texts: dict[int, str]
+    # `/Differences` dizisinin adları; karşılığı bilinmeyenler dahil.
+    names: dict[int, str] = field(default_factory=dict)
+    # Yazmadığı kodları gömülü fontun kendi kodlamasına mı bırakıyor?
+    is_built_in: bool = False
+
+
 def readable_text(text: str) -> str | None:
     """Metin olmayan karakter içeren değer bilinmiyor sayılır."""
     if not text or any(
@@ -106,7 +117,7 @@ def glyph_name_text(name: str) -> str | None:
 
 
 def _component(name: str) -> str | None:
-    known = character_names().get(name)
+    known = character_names().get(name) or adobe_glyphs().get(name)
 
     if known is not None:
         return known

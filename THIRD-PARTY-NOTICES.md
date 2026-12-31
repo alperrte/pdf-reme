@@ -37,6 +37,7 @@ components below. Each one is covered by its own license.
 | [Liberation Fonts](https://github.com/liberationfonts/liberation-fonts) | OFL-1.1 |
 | [Noto Sans](https://github.com/notofonts) | OFL-1.1 |
 | [Droid Sans Fallback](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/data/fonts/) | Apache-2.0 |
+| [Adobe Glyph List](https://github.com/adobe-type-tools/agl-aglfn) (harf adları tablosu / glyph name table) | BSD-3-Clause |
 
 **Lisans metinleri nerede?**
 

@@ -5,13 +5,16 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/) düzenini izler;
 
 ## [Yayınlanmadı]
 
-V2.0 için iç hazırlık. PDF içeriğini düzenleme özelliği henüz yoktur.
+V2.0 için iç hazırlık. Uygulamada kullanılabilen bir PDF içeriği düzenleme ekranı henüz yoktur.
 
 ### Değişti
 
 - PDF açma ve ret kuralları tek yerde toplandı; işlemlerin sonuçları aynı kaldı.
 - İleride geliştirilecek düzenleyicinin kullanacağı belge modeli ve sayfa içeriğini okuyan salt okunur bileşen
   eklendi; arayüzde bir karşılığı yoktur.
+- PDF'teki metni değiştiren ve silen, geri alma ve doğrulanmış kayıt yapan motor eklendi; henüz arayüze bağlı
+  değildir.
+- Bates numaralandırmanın font kodu bu motorla ortaklaştırıldı; numaralandırma aynı kaldı.
 
 ### Düzeltildi
 

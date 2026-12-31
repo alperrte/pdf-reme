@@ -1,0 +1,307 @@
+"""Seçilen metnin gerçek içerik akışında değiştirilmesi veya silinmesi.
+
+Yalnızca seçilen komutların baytları değişir. Sonucun doğru göründüğünü bu
+modül bilemez; yazılan sayfa ayrıca denetlenir."""
+
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, replace
+from itertools import groupby
+
+from pikepdf import Object
+
+from pdf_reme.application.editing.refusal import (
+    EditRefusalReason,
+    EditRefusedError,
+)
+from pdf_reme.application.editing.result import FontPolicy
+from pdf_reme.domain.document.editability import EditabilityReason
+from pdf_reme.domain.document.page_content import PageContent
+from pdf_reme.domain.document.source import (
+    ResourceCategory,
+    ResourceReference,
+    SourceReference,
+)
+from pdf_reme.domain.document.text import Glyph, TextStyle
+from pdf_reme.infrastructure.pdf.content.budget import (
+    ContentBudget,
+    ContentLimits,
+)
+from pdf_reme.infrastructure.pdf.editing.scope_writer import ContentScope
+from pdf_reme.infrastructure.pdf.editing.text_command import (
+    TextCommand,
+    TextPart,
+    advance,
+)
+from pdf_reme.infrastructure.pdf.editing.working_document import (
+    WorkingDocument,
+)
+from pdf_reme.infrastructure.pdf.fonts.font_reader import (
+    Character,
+    Font,
+    read_font,
+)
+from pdf_reme.infrastructure.pdf.fonts.substitution import (
+    SubstitutionError,
+    SubstitutionProblem,
+    is_simple,
+    substitute,
+)
+
+_FONT_PREFIX = "PR"
+_SUBSTITUTION_REASONS = {
+    SubstitutionProblem.UNSUPPORTED_CHARACTER: (
+        EditRefusalReason.UNSUPPORTED_CHARACTER
+    ),
+    SubstitutionProblem.COMPLEX_SCRIPT: EditabilityReason.COMPLEX_SCRIPT,
+    SubstitutionProblem.NOT_EMBEDDABLE: (
+        EditRefusalReason.UNSUPPORTED_CHARACTER
+    ),
+}
+
+
+@dataclass(frozen=True, slots=True)
+class WrittenText:
+    original_font: str
+    substitute_fonts: tuple[str, ...]
+    # Yazı boyutuna oranla.
+    old_width: float
+    new_width: float
+    moved_following_text: bool
+
+
+@dataclass(frozen=True, slots=True)
+class _NewText:
+    parts: tuple[TextPart, ...] = ()
+    font_names: tuple[str, ...] = ()
+
+    @property
+    def width(self) -> float:
+        return sum(part.width for part in self.parts)
+
+
+def write_text(
+    document: WorkingDocument,
+    content: PageContent,
+    glyphs: Sequence[Glyph],
+    text: str,
+    policy: FontPolicy,
+    check_cancelled: Callable[[], None],
+) -> WrittenText:
+    """Okuma sırasındaki `glyphs` yerine `text`; boşsa seçim silinir. Seçim
+    düzenlenebilir olmalıdır. Hata verirse sayfa değişmemiştir."""
+    return _TextWriter(
+        document, content, glyphs, ContentBudget(ContentLimits(), check_cancelled)
+    ).write(text, policy)
+
+
+class _TextWriter:
+    def __init__(
+        self,
+        document: WorkingDocument,
+        content: PageContent,
+        glyphs: Sequence[Glyph],
+        budget: ContentBudget,
+    ) -> None:
+        self._document = document
+        self._content = content
+        self._budget = budget
+        self._scope = ContentScope(
+            document, content, glyphs[0].source.form_path
+        )
+        self._fonts: dict[ResourceReference, Font] = {}
+        self._new_fonts: dict[str, Object] = {}
+        by_source: dict[SourceReference, list[Glyph]] = {}
+
+        for glyph in glyphs:
+            by_source.setdefault(glyph.source, []).append(glyph)
+
+        self._groups = tuple(by_source.values())
+
+    def write(self, text: str, policy: FontPolicy) -> WrittenText:
+        commands = [
+            TextCommand(group, self._scope.source_bytes, self._budget)
+            for group in self._groups
+        ]
+        widths = [
+            command.width(map(self._advance, group))
+            for command, group in zip(commands, self._groups, strict=True)
+        ]
+        first = commands[0]
+        new = self._new_text(text, policy)
+        self._scope.write(
+            [
+                first.replaced(new.parts, widths[0]),
+                *(
+                    command.removed(width)
+                    for command, width in zip(
+                        commands[1:], widths[1:], strict=True
+                    )
+                ),
+            ],
+            {ResourceCategory.FONT: self._new_fonts},
+        )
+        scale = first.style.size * first.style.horizontal_scale
+
+        return WrittenText(
+            self._font(self._groups[0][0]).style.name,
+            new.font_names,
+            sum(widths) / scale,
+            new.width / scale,
+            first.has_following_text and new.width != widths[0],
+        )
+
+    def _advance(self, glyph: Glyph) -> float:
+        (character,) = self._font(glyph).characters(glyph.code)
+
+        return advance(
+            glyph.style,
+            character.width,
+            is_word_space=character.is_word_space,
+        )
+
+    def _font(self, glyph: Glyph) -> Font:
+        reference = glyph.style.font
+
+        if reference not in self._fonts:
+            value = self._scope.find(reference)
+            font = value and read_font(value, self._budget)
+
+            if not isinstance(font, Font):
+                raise EditRefusedError(EditabilityReason.UNSUPPORTED_FONT)
+
+            self._fonts[reference] = font
+
+        return self._fonts[reference]
+
+    def _new_text(self, text: str, policy: FontPolicy) -> _NewText:
+        if not text:
+            return _NewText()
+
+        glyph = self._groups[0][0]
+        parts = self._original_parts(text, glyph)
+
+        if parts is not None:
+            if not all(map(is_simple, text)):
+                raise EditRefusedError(EditabilityReason.COMPLEX_SCRIPT)
+
+            return _NewText(parts)
+
+        if policy is FontPolicy.KEEP_ORIGINAL:
+            raise EditRefusedError(EditRefusalReason.FONT_CHANGE_REQUIRED)
+
+        # Yarısı özgün, yarısı yedek fontla yazılmış kelime çirkin durur;
+        # yeni metnin tamamı yedek fontla yazılır.
+        return self._substituted(text, glyph)
+
+    def _original_parts(
+        self, text: str, first: Glyph
+    ) -> tuple[TextPart, ...] | None:
+        """Metnin, seçimin kendi fontlarıyla yazılmış hali. İlk harfin
+        fontunda bulunmayan harf, seçimde başka fontla yazılmışsa ("₺" gibi)
+        o fontla kalır. Kanıtlanamayan harf varsa None."""
+        font, seen = self._font(first), self._seen_codes(first.style.font)
+        characters = font.encode(text, seen)
+
+        if characters is not None:
+            return (_part(characters, first.style),)
+
+        others = {
+            glyph.text: glyph
+            for group in self._groups
+            for glyph in group
+            if replace(glyph.style, font=first.style.font) == first.style
+            and glyph.text in text
+            and font.encode(glyph.text, seen) is None
+        }
+        parts = []
+
+        for other, run in groupby(text, others.get):
+            source = other or first
+            characters = self._font(source).encode(
+                "".join(run), self._seen_codes(source.style.font)
+            )
+
+            if characters is None:
+                return None
+
+            parts.append(
+                _part(characters, source.style, source.style.font.name)
+            )
+
+        return tuple(parts)
+
+    def _seen_codes(self, reference: ResourceReference) -> frozenset[bytes]:
+        """Sayfada bu fontla yazılmış ve okunabilmiş kodlar."""
+        return frozenset(
+            glyph.code
+            for glyph in self._content.glyphs
+            if isinstance(glyph.text, str)
+            and not glyph.reasons
+            and _is_same_font(glyph.style.font, reference)
+        )
+
+    def _substituted(self, text: str, glyph: Glyph) -> _NewText:
+        try:
+            runs = substitute(text, self._font(glyph).style)
+        except SubstitutionError as error:
+            raise EditRefusedError(
+                _SUBSTITUTION_REASONS[error.reason]
+            ) from error
+
+        characters: dict[object, dict[int, str]] = {}
+
+        for run in runs:
+            characters.setdefault(run.font, {}).update(run.glyphs)
+
+        names = dict(
+            zip(
+                characters,
+                self._scope.new_names(ResourceCategory.FONT, _FONT_PREFIX),
+                strict=False,
+            )
+        )
+        self._new_fonts = {
+            name: self._document.new_font(used, characters[used])
+            for used, name in names.items()
+        }
+
+        return _NewText(
+            tuple(
+                TextPart(
+                    b"".join(
+                        index.to_bytes(2, "big") for index, _ in run.glyphs
+                    ),
+                    advance(glyph.style, run.width, is_word_space=False)
+                    # `advance` aralığı bir kez ekler; dizide harf başınadır.
+                    + (len(run.glyphs) - 1)
+                    * glyph.style.character_spacing
+                    * glyph.style.horizontal_scale,
+                    names[run.font],
+                )
+                for run in runs
+            ),
+            tuple(used.name for used in characters),
+        )
+
+
+def _part(
+    characters: Sequence[Character],
+    style: TextStyle,
+    font_name: str | None = None,
+) -> TextPart:
+    return TextPart(
+        b"".join(item.code for item in characters),
+        sum(
+            advance(style, item.width, is_word_space=item.is_word_space)
+            for item in characters
+        ),
+        font_name,
+    )
+
+
+def _is_same_font(first: object, second: ResourceReference) -> bool:
+    return first == second or (
+        isinstance(first, ResourceReference)
+        and first.object_id is not None
+        and first.object_id == second.object_id
+    )

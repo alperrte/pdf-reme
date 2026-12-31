@@ -4,7 +4,7 @@ import zlib
 
 import pikepdf
 import pytest
-from pikepdf import Name
+from pikepdf import Array, Name
 
 from pdf_reme.domain.document.text import Unresolved
 from pdf_reme.infrastructure.pdf.content.budget import (
@@ -557,6 +557,19 @@ def test_stream_that_opens_to_nothing_is_not_free(pdf, data, filter_name):
 
     with pytest.raises(ContentLimitError):
         read_unicode_map(stream, shared)
+
+
+def test_layers_of_a_doubly_compressed_map_are_counted(pdf):
+    """Dış katman küçük, ara katman büyük, sonuç yine küçüktür."""
+    inner = EMPTY_FLATE[:2] + b"\0\0\0\xff\xff" * 20_000 + EMPTY_FLATE[2:]
+    stream = pdf.make_stream(b"")
+    stream.write(
+        zlib.compress(inner),
+        filter=Array([Name.FlateDecode, Name.FlateDecode]),
+    )
+
+    with pytest.raises(ContentLimitError):
+        read_unicode_map(stream, budget(content_bytes=len(inner) // 2))
 
 
 def test_cancellation_is_not_swallowed(pdf):

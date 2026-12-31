@@ -16,7 +16,7 @@ from pdf_reme.infrastructure.pdf.content.instructions import (
     read_instructions,
 )
 from pdf_reme.infrastructure.pdf.content.source_map import ContentStreams
-from pdf_reme.infrastructure.pdf.content.stream_decoder import decode_stream
+from pdf_reme.infrastructure.pdf.fonts.font_stream import open_font_stream
 
 _END_CHARACTERS, _END_RANGES = "endbfchar", "endbfrange"
 # Bloğu açan ve kapatan komut.
@@ -135,9 +135,10 @@ def read_unicode_map(
     if not isinstance(stream, Stream) or "/UseCMap" in stream:
         return Unresolved.UNSUPPORTED
 
-    decoded = decode_stream(stream, budget.limits.font_map_bytes)
     # Aynı akış her font için yeniden açılır; veri vermese de zaman alır.
-    budget.spend("content_bytes", max(len(decoded.data), decoded.raw_size))
+    decoded = open_font_stream(
+        stream, budget.limits.font_map_bytes, budget, "content_bytes"
+    )
 
     if decoded.is_damaged:
         return Unresolved.UNKNOWN

@@ -7,13 +7,19 @@ from dataclasses import dataclass
 from decimal import Decimal
 
 import pikepdf
-from pikepdf import Array, Name, Object, String
+from pikepdf import Array, Dictionary, Name, Object, String
 
 from pdf_reme.infrastructure.pdf.content.budget import ContentBudget
 from pdf_reme.infrastructure.pdf.content.inline_images import is_whole_image
+from pdf_reme.infrastructure.pdf.content.marked_content import (
+    MarkProperties,
+    read_mark_properties,
+)
 from pdf_reme.infrastructure.pdf.content.source_map import ContentStreams
 
 INLINE_IMAGE = "BI"
+# Satır içi özellik sözlüğü alabilen işaret.
+_MARK_WITH_PROPERTIES = "BDC"
 _INLINE_DATA = "ID"
 _INLINE_END = "EI"
 # PDF'te en çok işlenen alan komut 32 bileşenli renktir (ISO 32000-1, Ek C).
@@ -37,6 +43,8 @@ class Instruction:
     # Birleşik içerikteki [başlangıç, bitiş) aralığı.
     start: int
     end: int
+    # `BDC` işleneni satır içi sözlükse gereken kısmı.
+    properties: MarkProperties | None = None
 
 
 def read_instructions(
@@ -165,12 +173,24 @@ class _InstructionParser(pikepdf.StreamParser):
             else tuple(_plain(item, self._budget) for item in self._operands),
             self._start,
             end,
+            self._mark_properties(operator),
         )
         self._operands.clear()
         self._start = None
         self._is_unreadable = False
         self._count += 1
         self._handle(instruction)
+
+    def _mark_properties(self, operator: str) -> MarkProperties | None:
+        if operator != _MARK_WITH_PROPERTIES or self._is_unreadable:
+            return None
+
+        value = self._operands[-1] if self._operands else None
+
+        if not isinstance(value, Dictionary):
+            return None
+
+        return read_mark_properties(value)
 
 
 def _plain(value: object, budget: ContentBudget) -> Operand:

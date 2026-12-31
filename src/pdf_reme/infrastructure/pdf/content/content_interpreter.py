@@ -45,6 +45,14 @@ from pdf_reme.infrastructure.pdf.content.instructions import (
     Operand,
     read_instructions,
 )
+from pdf_reme.infrastructure.pdf.content.marked_content import (
+    ALTERNATE_TEXT,
+    HIDDEN_LAYER,
+    NO_REASONS,
+    UNREADABLE_MARK,
+    MarkStack,
+    read_mark_properties,
+)
 from pdf_reme.infrastructure.pdf.content.page_collector import PageCollector
 from pdf_reme.infrastructure.pdf.content.resources import (
     COLOR_SPACES,
@@ -62,6 +70,8 @@ from pdf_reme.infrastructure.pdf.content.text_object import (
 from pdf_reme.infrastructure.pdf.pypdf_errors import PDF_READ_ERRORS
 
 _GRAPHICS_STATES = "/ExtGState"
+_PROPERTIES = "/Properties"
+_OPTIONAL_CONTENT_TAG = "/OC"
 _PERCENT = 100
 _UNREADABLE_FONT = FontSelection(
     Unresolved.UNKNOWN, EditabilityReason.DAMAGED_CONTENT
@@ -77,13 +87,13 @@ _CLIPPING_MODES = frozenset(
     }
 )
 # Okunan hiçbir değeri değiştirmeyen işleçler: çizgi biçimi, yol, gölge,
-# işaretli içerik ve Type3 harf ölçüsü.
+# işaret noktası ve Type3 harf ölçüsü.
 _NEUTRAL_OPERATORS = frozenset(
     {
         *("w", "J", "j", "M", "d", "ri", "i"),
         *("m", "l", "c", "v", "y", "re", "h", "n", "sh"),
         *("S", "s", "f", "F", "f*", "B", "B*", "b", "b*"),
-        *("MP", "DP", "BMC", "BDC", "EMC", "d0", "d1"),
+        *("MP", "DP", "d0", "d1"),
     }
 )
 
@@ -98,7 +108,9 @@ class ContentInterpreter:
         collector: PageCollector,
         scope: ResourceScope,
         state: GraphicsState,
+        container: Object,
         *,
+        marks: frozenset[EditabilityReason] = NO_REASONS,
         form_path: FormPath = (),
         active_forms: frozenset[tuple[int, int]] = frozenset(),
         is_doubtful: bool = False,
@@ -106,6 +118,9 @@ class ContentInterpreter:
         self._collector = collector
         self._scope = scope
         self._state = state
+        # Sayfa veya form; etiket ağacındaki karşılığı ondan bulunur.
+        self._container = container
+        self._marks = MarkStack(marks)
         self._form_path = form_path
         # Kendini çizen formu bulmak için, içinde bulunulan formlar.
         self._active_forms = active_forms
@@ -492,7 +507,7 @@ class ContentInterpreter:
 
     def _common_reasons(self) -> frozenset[EditabilityReason]:
         state = self._state
-        reasons = set()
+        reasons = set(self._marks.reasons)
 
         if self._is_doubtful:
             reasons.add(EditabilityReason.DAMAGED_CONTENT)
@@ -504,6 +519,72 @@ class ContentInterpreter:
             reasons.add(EditabilityReason.UNSUPPORTED_FONT)
 
         return frozenset(reasons)
+
+    # İşaretli içerik; işlenen değerleri çizimi etkilemez.
+
+    def _begin_mark(self, operands: tuple[Operand, ...] | None) -> None:
+        self._marks.push()
+
+    def _begin_mark_with_properties(
+        self, operands: tuple[Operand, ...] | None
+    ) -> None:
+        if operands is None or len(operands) != 2:
+            self._report(ContentIssueKind.INVALID_OPERANDS)
+            self._marks.push(UNREADABLE_MARK)
+        else:
+            self._marks.push(self._property_reasons(*operands))
+
+    def _end_mark(self, operands: tuple[Operand, ...] | None) -> None:
+        self._marks.pop()
+
+    def _property_reasons(
+        self, tag: Operand, name: Operand
+    ) -> frozenset[EditabilityReason]:
+        """`name`, `/Properties` içindeki addır; satır içi sözlükte None."""
+        named = None
+
+        if isinstance(name, str):
+            entries = self._scope.category(_PROPERTIES)
+            named = None if entries is None else entries.get(name)
+
+        if tag == _OPTIONAL_CONTENT_TAG:
+            # Katman yalnızca adıyla verilebilir.
+            is_visible = self._collector.layers.is_visible(named)
+            return NO_REASONS if is_visible else HIDDEN_LAYER
+
+        properties = (
+            read_mark_properties(named)
+            if isinstance(named, Dictionary)
+            else self._instruction.properties
+        )
+
+        if properties is None:
+            return UNREADABLE_MARK
+
+        reasons = (
+            ALTERNATE_TEXT if properties.has_alternate_text else NO_REASONS
+        )
+
+        if properties.mcid is not None:
+            reasons |= self._collector.structure.content_reasons(
+                self._container, properties.mcid
+            )
+
+        return reasons
+
+    def _form_reasons(self, form: Stream) -> frozenset[EditabilityReason]:
+        """Formun içindeki her harfi etkileyen işaret, katman ve etiket."""
+        reasons = self._marks.reasons
+
+        if "/OC" in form and not self._collector.layers.is_visible(
+            form.get("/OC")
+        ):
+            reasons |= HIDDEN_LAYER
+
+        if "/StructParent" in form:
+            reasons |= self._collector.structure.object_reasons(form)
+
+        return reasons
 
     # Görseller ve formlar
 
@@ -592,6 +673,8 @@ class ContentInterpreter:
             collector,
             scope,
             state,
+            form,
+            marks=self._form_reasons(form),
             form_path=path,
             active_forms=self._active_forms | {form.objgen},
             is_doubtful=(
@@ -656,6 +739,9 @@ _MATRIX = (_NUMBER,) * 6
 # hepsini None alır ve değiştirdiği durumu "bilinmiyor" yapar. İmzası None
 # olan işleç, işlenenlerini kendisi denetler.
 _OPERATORS: dict[str, tuple[Callable[..., None], tuple | None]] = {
+    "BMC": (_I._begin_mark, None),
+    "BDC": (_I._begin_mark_with_properties, None),
+    "EMC": (_I._end_mark, None),
     "q": (_I._save, ()),
     "Q": (_I._restore, ()),
     "cm": (_I._transform, _MATRIX),

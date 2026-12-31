@@ -4,6 +4,8 @@ import unicodedata
 from dataclasses import dataclass, field
 from enum import Enum
 
+from pdf_reme.domain.text.characters import JOIN_CONTROLS
+
 MAX_AFFIX_LENGTH = 40
 MIN_DIGITS = 1
 MAX_DIGITS = 12
@@ -21,9 +23,6 @@ Color = tuple[int, int, int]
 BLACK: Color = (0, 0, 0)
 WHITE: Color = (255, 255, 255)
 
-# Arap ve Hint yazılarında harflerin birleşmesini belirler; kendileri
-# görünmez.
-JOIN_CONTROLS = frozenset({"\u200c", "\u200d"})
 # Birleşen yazılar İbraniceden sonraki bloklardadır.
 _FIRST_JOINING_LETTER = 0x0590
 
