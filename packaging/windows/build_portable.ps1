@@ -28,9 +28,12 @@
     (libreoffice-exclude.txt) pakete alinmaz. Lisans ve readme dosyalari korunur.
 
     Surum, src\pdf_reme\presentation\app_info.py::APP_VERSION degerinden
-    okunur (tek gercek kaynak) ve packaging\windows\AppVersion.generated.iss
-    dosyasina yazilir; PDF-REME.iss surumu bu dosyadan alir, boylece surum
-    3 ayri yerde elle guncellenmez.
+    okunur (tek gercek kaynak). write_iss_defines.py bu surumden kurulum
+    kimligini (kararli ya da on surum) de uretip AppVersion.generated.iss
+    dosyasina yazar; PDF-REME.iss degerleri bu dosyadan alir.
+
+    Yayin varliklari: bu betik (ZIP), ardindan ISCC.exe PDF-REME.iss (Setup),
+    ardindan write_checksums.py (dist\SHA256SUMS.txt).
 
 .PARAMETER Build
     Once PyInstaller ile dist\PDF-REME klasorunu yeniden uretir.
@@ -87,17 +90,16 @@ $Staging = Join-Path $DistDir $PackageName
 $ZipPath = Join-Path $DistDir "$PackageName.zip"
 Write-Host "Surum: $Version  ->  $PackageName"
 
-# Inno Setup (PDF-REME.iss), AppVersion'i #include ile bu dosyadan okur;
-# boylece surum yalnizca APP_VERSION'da degisir, .iss elle duzenlenmez.
-$versionIssPath = Join-Path $PSScriptRoot 'AppVersion.generated.iss'
-Set-Content -Path $versionIssPath -Value "#define AppVersion `"$Version`"" -Encoding UTF8
-Write-Host "Surum dosyasi yazildi: $versionIssPath"
+# Inno Setup (PDF-REME.iss) surum ve kimlik degerlerini #include ile okur;
+# boylece yalnizca APP_VERSION degisir, .iss elle duzenlenmez.
+$venvPython = Join-Path $ProjectRoot 'venv\Scripts\python.exe'
+$python = if (Test-Path $venvPython) { $venvPython } else { (Get-Command python -CommandType Application | Select-Object -First 1).Source }
+& $python (Join-Path $PSScriptRoot 'write_iss_defines.py')
+if ($LASTEXITCODE -ne 0) { throw "write_iss_defines.py basarisiz (kod $LASTEXITCODE)" }
 
 # --- 1) PyInstaller ciktisi ------------------------------------------------
 if ($Build) {
     Write-Step 'PyInstaller ile uygulama derleniyor'
-    $venvPython = Join-Path $ProjectRoot 'venv\Scripts\python.exe'
-    $python = if (Test-Path $venvPython) { $venvPython } else { (Get-Command python -CommandType Application | Select-Object -First 1).Source }
     # PyInstaller eksik DLL'leri PATH'te arar; makinedeki baska programlarin (JDK, Git)
     # DLL'leri pakete girmesin diye PATH yalnizca Windows klasorlerini icerir.
     $originalPath = $env:PATH

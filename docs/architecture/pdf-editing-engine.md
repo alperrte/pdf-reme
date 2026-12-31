@@ -1,8 +1,8 @@
 # PDF düzenleme motoru mimarisi
 
 V2'nin içerik düzenleme motorunun yapısı. **Kodda belge modeli ve belge açma (V2-01), içerik okuyucu (V2-02), font
-motoru, düzenlenebilirlik kararı, metin düzeni, güvenli kayıt, oturum ile metin değiştirme ve silme (V2-03 → V2-08)
-vardır.** Hiçbiri arayüze bağlı değildir. Metin ekleme, biçimlendirme ve görsel düzenleme henüz yoktur; onlarla ilgili
+motoru, düzenlenebilirlik kararı, metin düzeni, güvenli kayıt, oturum ile metin değiştirme ve silme (V2-03 → V2-08),
+yeni metin, biçim, sayfa işlemleri ve düzenleme ekranı (T3) vardır.** Görsel düzenleme henüz yoktur; onunla ilgili
 bölümler [research/v2_00](../../research/v2_00/README.md) prototipinde denenen davranışa dayanır. Fizibilite ölçümleri
 [v2-00-feasibility.md](../research/v2-00-feasibility.md), üretim ölçümleri ve fazlar
 [v2.0.md](../roadmap/v2.0.md#t2-sonucu) dosyasındadır.
@@ -57,7 +57,8 @@ A, B'yi bilmez. B yalnızca domain modelini okur, PDF kütüphanesi kullanmaz; b
 | `infrastructure/pdf/content` | İçerik motoru (A). Okuyucu V2-02'de uygulandı |
 | `infrastructure/pdf/editing` | Yama yazımı, çalışma belgesi, düzenleme ve çıktı denetimi. V2-06 ve V2-08'de uygulandı |
 | `infrastructure/pdf/fonts` | Font okuma, kod-harf çözümü, biçimlendirme, alt küme ve gömme. Gömme kodu Bates ile ortaktır |
-| `presentation` | Tuval ve ayrı bir editör köprüsü; 1935 satırlık `backend_gateway.py` büyütülmez |
+| `presentation/editor` | Düzenleme ekranı: tuval, sayfa paneli, özellik paneli, oturumu yürüten işçi. `backend_gateway.py` düzenlemeye karışmaz |
+| `shared` | Uygulama kimliği (`app_identity.py`) ve sürüm karşılaştırması (`semver.py`) |
 
 Qt ve pikepdf nesneleri `infrastructure` ve `presentation` dışına çıkmaz. Domain'in bağımsızlığını, ortak belge
 modüllerinin (dolaylı içe aktarma dahil) özellik kodundan bağımsızlığını ve üretimin araştırma kodunu
@@ -138,8 +139,11 @@ Nesne numarası, kaynak adı ve metnin kendisi kimlik değildir. Kimlik `SourceR
   sürüme ait referansta `StaleReferenceError` verir. Bu hata "dosya hasarlı" sayılan hata ailelerinden değildir.
 
 Sayfanın sürümü, içeriği her değiştiğinde artar; geri alma ve yineleme de sürümü artırır, eski bir sayıya dönülmez.
-Bu yüzden düzenlemeden önce alınmış seçim, geri almadan sonra bile kullanılamaz ve yeniden bulunur. Sayfa ekleme,
-silme ve sıralama gelince etkilenen bütün referansları geçersiz kılmak o fazın işidir.
+Bu yüzden düzenlemeden önce alınmış seçim, geri almadan sonra bile kullanılamaz ve yeniden bulunur.
+
+**Sayfa numarası sıra değildir (T3).** `PageReference.index` belgenin açılışında verilen kararlı numaradır; sonradan
+eklenen sayfa yeni bir numara alır ve numara yeniden kullanılmaz. Sıra yalnızca oturumdadır. Bu yüzden taşıma, silme ve
+ekleme öteki sayfaların seçimlerini geçersiz kılmaz ve bir düzenleme sayfa taşındıktan sonra yanlış sayfaya gidemez.
 
 ## Koordinatlar
 
@@ -179,12 +183,12 @@ Sıra bellidir ve sonuç kullanıcıya bildirilir:
    Aynı harf sayfada iki ayrı biçimle çizilmişse (süslü harf, küçük büyük harf) seçimin kendi biçimi kullanılır; o
    da yoksa kodun olağan biçimi çizdiği font programından kanıtlanır. Kanıtlanamazsa yedek fonta geçilir. Fontta
    bulunmayan veya boş çizilen harfin kodu hiç kullanılmaz.
-2. **Paketli yedek font** (serif, sans, eş aralıklı, kalın), tek bir harf bile kanıtlanamıyorsa. Değişen
+2. **Paketli yedek font** (serif, sans, eş aralıklı; normal, kalın, italik, kalın italik), tek bir harf bile kanıtlanamıyorsa. Değişen
    metnin **tamamı** yedekle yazılır; aynı kelimede iki font karışmaz. `₺` gibi yedekte de olmayan harf
    NotoSans'a düşer.
    Yedek font yalnızca `FontPolicy.ALLOW_SUBSTITUTE` ile kullanılır; varsayılan `KEEP_ORIGINAL` düzenlemeyi
-   `font_change_required` nedeniyle reddeder. Paketli italik yüz yoktur: italik metin yedekte dik yazılır, eğim taklit
-   edilmez; sonuç bunu `lost_italic` ile bildirir. Gömme izni vermeyen font `font_not_embeddable` ile reddedilir.
+   `font_change_required` nedeniyle reddeder. Eğim ve kalınlık hiçbir zaman taklit edilmez: istenen biçimde dosyası
+   olmayan bir harf (yalnızca NotoSans'ta bulunan) dik yazılır ve sonuç bunu `lost_italic` ile bildirir. Gömme izni vermeyen font `font_not_embeddable` ile reddedilir.
 3. **Ret**, hiçbiri yazamıyorsa veya yazı sistemi karmaşıksa; harfler özgün fontta bulunsa da.
 
 Kurallar:
@@ -279,13 +283,29 @@ Ekranda yeni, kopyalanınca veya ekran okuyucuda eski metin çıkar; bu başarı
 - QtPdf ve pypdf ağaçtaki alternatif metni göstermez. Bu denetim için ağacı kendimiz okuruz.
 - Tam etiket düzenleme kapsam dışıdır.
 
-## Düzenleme oturumu (V2-07'de uygulandı)
+## Düzenleme oturumu (V2-07'de uygulandı, T3'te birleştirildi)
 
-`EditingSession` tek belgenin düzenlemelerini yürütür: `page`, `replace`, `delete`, `undo`, `redo`, `discard_changes`,
-`save_as`.
+`EditingSession` tek belgenin bütün düzenlemelerini yürütür. Sayfa düzenleme ile metin düzenleme aynı oturumdadır; ayrı
+bir sayfa motoru ve ikinci bir geçmiş yoktur.
 
-- **Komutlar:** Yalnızca metin değiştirme ve silme vardır. Yeni işlem türleri (ekleme, biçim, görsel) kendi fazlarında
-  eklenir.
+| İş | Çağrılar |
+|---|---|
+| Okuma | `page`, `order`, `describe`, `render_source` |
+| Var olan metin | `describe_selection`, `preview`, `replace`, `delete` |
+| Eklenen metin | `added_texts`, `preview_added_texts`, `set_added_texts` |
+| Sayfa | `move_pages`, `rotate_pages`, `delete_pages`, `duplicate_pages`, `insert_blank_page`, `insert_pages` |
+| Geçmiş ve kayıt | `undo`, `redo`, `discard_changes`, `save_as`, `mark_saved` |
+
+- **Tek geçmiş:** Her adım, değişen sayfaların önceki ve sonraki hâlini ve gerekiyorsa sayfa sırasını taşır. Geri alma
+  metin ve sayfa işlemlerini yapıldıkları sıranın tersiyle geri alır.
+- **Hazırla, sonra uygula:** `preview` düzenlemeyi yazar ve denetler ama sayfayı değiştirmez. Ardından gelen aynı istek
+  bu denetlenmiş sonucu kullanır; kullanıcının gördüğü ile uygulanan aynı baytlardır.
+- **Eklenen metin** sayfanın içerik akışına gerçek metin olarak yazılır; not veya görüntü değildir. Oturum açıkken
+  yeniden düzenlenebilir. Kaydedilen dosya yeniden açıldığında belgenin olağan metnidir.
+- **Çoğaltılan sayfa** yeni bir sayfa nesnesidir ve içeriği paylaşır; düzenleme eski akışa dokunmadığı için kopyalar
+  birbirini etkilemez. **Başka PDF'ten gelen sayfa** kendi belgesinde açık kalır, kayıtta aktarılır.
+- **Metni düzenlenemeyen belge:** İmzalı, hasarlı veya sınırı aşan belgede `text_restriction` doludur; metin işlemleri
+  reddedilir, V1'in izin verdiği sayfa işlemleri çalışır.
 - **Düzenleme bütündür:** Karar, yazma ve denetimin hepsi geçerse sayfa değişir. Ret, hata veya iptalde sayfa
   nesneleri geri konur ve geçmiş değişmez.
 - **Geri alma:** Düzenleme eski akışları değiştirmez, yenilerini ekler; geri alma sayfayı eski nesnelere bağlar. Tam geri
@@ -308,7 +328,9 @@ QtPdf'in okuduğu metin. **Kayıtta** belgenin tamamı denetlenir:
 1. Şifreli, imzalı, onarım gerektiren veya sınırı aşan dosya açılışta reddedilir
    (bkz. [Belge açma](#belge-açma-v2-01de-uygulandı)).
 2. Çıktı geçici klasöre yazılır ve iki okuyucuyla (pikepdf, pypdf) yeniden açılır.
-3. Nesne ağacının tamamı kaynakla karşılaştırılır. Düzenlenen sayfalar, düzenleme sırasında doğrulanmış kopyalarıyla
+3. Yalnızca metin değiştiyse nesne ağacının tamamı kaynakla karşılaştırılır. Sayfa eklendi, silindi veya taşındıysa
+   belge yeniden kurulur; o zaman sayfa sayısı, her sayfanın hangi sayfadan geldiği, içeriği ve kaynakları tek tek
+   karşılaştırılır. Düzenlenen sayfalar, düzenleme sırasında doğrulanmış kopyalarıyla
    piksel, metin ve içerik olarak aynı olmalıdır.
 4. Kaynağın değişmediği yeniden denetlenir.
 5. Dosya V1'in `OutputPublisher` sınıfıyla, var olanı ezmeden atomik yayınlanır. Yayınlanan baytların özeti, doğrulanan
@@ -330,7 +352,8 @@ Doğrulama düzenlemenin niyetini bilir ve çıktıyı baştan okur. Geçmeyen �
   yuvarladığı için bir piksellik kayma hoş görülür.
 - **Çevre denetimi:** yukarıdaki çakışma ölçütleri uygulanır.
 - Eski metin kaynakta, yeni metin çıktıda QtPdf ile bağımsız okunur. Kaynakta okunamazsa seçim yanlış
-  harflere gidiyor demektir.
+  harflere gidiyor demektir. Önce fareyle yapılan gibi bir seçim denenir. Baş aşağı sayfada QtPdf bu seçimde harf
+  atlayabildiği için metin sayfanın okunan metninde de aranır; ilk ve son harfi beklenen yerde değilse kabul edilmez.
 
 PDF nesneleri pikepdf'in `==` işleciyle karşılaştırılmaz. Ölçümde, ortak nesneleri iç içe kullanan 22 katlı
 bir yapı 12 saniye sürdü; yeniden sıkıştırılan aynı akış da farklı sayıldı. Her nesne çiftini bir kez gezen
@@ -341,6 +364,34 @@ Prototipte belge kapandıktan sonra okunan işlenen süreci çökertti; işlenen
 
 Yama, önceki komutla arasına her zaman boşluk koyar: `Td[(…)]TJ` gibi bitişik yazılmış içerik geçerlidir ve
 gerçek belgelerde görüldü.
+
+## Düzenleme ekranı (T3'te uygulandı)
+
+`presentation/editor` altındadır. PDF nesnesi görmez, yalnızca oturumla konuşur.
+
+- **İşçi:** Oturumun bütün çağrıları tek bir iş parçacığında sırayla çalışır (`session_worker.py`). Arayüz iş
+  parçacığında PDF okunmaz ve yazılmaz.
+- **Durum:** Ekran, işçinin gönderdiği değişmez `DocumentState`'i gösterir. Eskiyen önizleme ve çizim sonuçları atılır.
+- **Tuval:** Sayfalar QtPdf ile, yalnızca göründükçe ve sınırlı bir önbellekle çizilir. Seçimin geometrisi kendi
+  okuyucumuzdandır.
+- **Kaydedilmemiş değişiklik:** Uygulamayı kapatırken, başka belge açarken ve belgeyi bırakırken aynı soru sorulur:
+  kaydet, bırak, iptal. Kayıt her zaman yeni bir dosyadır.
+
+## Yayın kanalları (T3'te uygulandı)
+
+Kararlı ve ön sürüm iki ayrı uygulamadır. Kimlik sürüm numarasından çıkar; ayrı bir derleme ayarı yoktur.
+
+| | Kararlı | Ön sürüm (alpha, beta, rc) |
+|---|---|---|
+| Ad | PDF-REME | PDF-REME Preview |
+| Kurulum kimliği, klasör, kısayol | V1 ile aynı | Kendine ait |
+| Kütüphane, veritabanı, ayarlar, günlük | V1 ile aynı | Kendine ait |
+| Güncelleme | Yalnızca kararlı sürümler | Daha yeni ön sürümler ve kararlı sürüm |
+
+- Sıralama Semantic Versioning'e uyar: alpha < beta < rc < kararlı.
+- Daha yeni bir sürümün veritabanı eski sürümle açılmaz; şema geri döndürülmez ve dosyaya dokunulmaz.
+- GitHub'da ön sürüm **Pre-release** olarak işaretlenmeli ve "latest" yapılmamalıdır. V1.5.x yalnızca `releases/latest`
+  adresini okur ve sürümün ekini atar; yanlış işaretlenen bir alpha kararlı kullanıcılara 2.0.0 diye önerilirdi.
 
 ## Belge açma (V2-01'de uygulandı)
 

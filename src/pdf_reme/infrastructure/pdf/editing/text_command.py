@@ -47,6 +47,21 @@ def advance(style: TextStyle, width: float, *, is_word_space: bool) -> float:
     return (width * style.size + spacing) * style.horizontal_scale
 
 
+@dataclass(frozen=True, slots=True)
+class Appearance:
+    """Yeni metnin komutunkinden farklı boyutu ve dolgu rengi. Metinden sonra
+    eskileri geri kurulur."""
+
+    # None: komutun boyutu.
+    size: float | None = None
+    # Rengi seçen ve eskisini geri kuran komutlar; renk değişmiyorsa boştur.
+    color: bytes = b""
+    restore: bytes = b""
+
+
+_UNCHANGED = Appearance()
+
+
 class TextCommand:
     """Seçilen harflerin bir bölümünü çizen tek komut."""
 
@@ -84,13 +99,20 @@ class TextCommand:
 
         return sum(advances) - kerning * self._unit
 
-    def replaced(self, parts: Sequence[TextPart], old_width: float) -> Patch:
+    def replaced(
+        self,
+        parts: Sequence[TextPart],
+        old_width: float,
+        appearance: Appearance = _UNCHANGED,
+    ) -> Patch:
         """Seçimin yerine yeni metin. Onun devamı olan harfler yeni metni
         izler; kalem ondan sonra eski yerine döner ve sonrası kaymaz."""
         before, after, fixed = self._remaining()
         change = sum(part.width for part in parts) - old_width
 
-        return self._patch(before, parts, [*after, change / self._unit, *fixed])
+        return self._patch(
+            before, parts, [*after, change / self._unit, *fixed], appearance
+        )
 
     def removed(self, old_width: float) -> Patch:
         """Seçim önceki komuttan sürüyor: harfler silinir, kalan her şey
@@ -105,6 +127,10 @@ class TextCommand:
     def has_continuation(self) -> bool:
         """Yeni metnin eni değişince kayacak harf var mı?"""
         return self._flow_end > self._last
+
+    def moves(self, glyph: Glyph) -> bool:
+        """Komuttaki harf, seçimin eni değişince kayar mı?"""
+        return self._last < (glyph.element, glyph.offset) <= self._flow_end
 
     @property
     def _unit(self) -> float:
@@ -202,19 +228,29 @@ class TextCommand:
         before: Sequence[_Element],
         parts: Sequence[TextPart],
         after: Sequence[_Element],
+        appearance: Appearance = _UNCHANGED,
     ) -> Patch:
         lines = [*self._line_start()]
 
-        if all(part.font_name is None for part in parts):
+        if appearance == _UNCHANGED and all(
+            part.font_name is None for part in parts
+        ):
             data = [part.data for part in parts]
             lines.append(_array([*before, *data, *after]))
         else:
-            lines.append(_array(before))
+            lines += [_array(before), appearance.color]
+            own = self.style.font.name
+            size = appearance.size or self.style.size
 
             for part in parts:
-                lines += [self._font(part.font_name), _array([part.data])]
+                name = part.font_name or own
+                lines += [font_operator(name, size), _array([part.data])]
 
-            lines += [self._font(self.style.font.name), _array(after)]
+            lines += [
+                appearance.restore,
+                font_operator(own, self.style.size),
+                _array(after),
+            ]
 
         # Baştaki ve sondaki boşluk komşu komutlarla yapışmayı önler.
         return Patch(
@@ -230,15 +266,16 @@ class TextCommand:
 
         if self._operator == '"':
             return [
-                b"%s Tw" % _number(style.word_spacing),
-                b"%s Tc" % _number(style.character_spacing),
+                b"%s Tw" % number(style.word_spacing),
+                b"%s Tc" % number(style.character_spacing),
                 b"T*",
             ]
 
         return []
 
-    def _font(self, name: str) -> bytes:
-        return b"%s %s Tf" % (Name(name).unparse(), _number(self.style.size))
+
+def font_operator(name: str, size: float) -> bytes:
+    return b"%s %s Tf" % (Name(name).unparse(), number(size))
 
 
 def _read(pieces: Sequence[bytes], budget: ContentBudget) -> Instruction:
@@ -268,14 +305,14 @@ def _array(elements: Iterable[_Element]) -> bytes:
     body = b" ".join(
         b"<%s>" % element.hex().encode()
         if isinstance(element, bytes)
-        else _number(element)
+        else number(element)
         for element in merged
     )
 
     return b"[%s] TJ" % body if body else b""
 
 
-def _number(value: float) -> bytes:
+def number(value: float) -> bytes:
     text = f"{value:.8f}".rstrip("0").rstrip(".")
 
     return (text if text not in ("", "-0") else "0").encode()

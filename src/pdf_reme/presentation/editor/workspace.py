@@ -1,0 +1,907 @@
+"""Açık bir belgenin çalışma alanı: araçlar, sayfalar, tuval ve paneller.
+
+Her belgenin kendi çalışma alanı vardır; başka belge açılınca yenisi kurulur.
+Belge yalnızca oturumun iş parçacığında değişir, burada son hali gösterilir."""
+
+from collections.abc import Callable, Iterable
+from pathlib import Path
+
+from PySide6.QtCore import QEvent, QPoint, QSignalBlocker, Qt, Signal
+from PySide6.QtGui import QGuiApplication, QKeySequence, QShortcut
+from PySide6.QtWidgets import (
+    QHBoxLayout,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from pdf_reme.application.compression.cancellation import (
+    CompressionCancelled,
+)
+from pdf_reme.application.editing.pages import HistoryStep, PageId, PageKind
+from pdf_reme.domain.document.page_content import ContentIssueKind
+from pdf_reme.presentation import backend_gateway
+from pdf_reme.presentation.editor.controls import Action, new_menu, tr
+from pdf_reme.presentation.editor.document_state import (
+    DocumentState,
+    read_state,
+)
+from pdf_reme.presentation.editor.messages import explain
+from pdf_reme.presentation.editor.notice import Notice
+from pdf_reme.presentation.editor.page_images import PageImages
+from pdf_reme.presentation.editor.page_list import PageModel
+from pdf_reme.presentation.editor.page_panels import (
+    PageActions,
+    PageGrid,
+    PagePanel,
+    PageStrip,
+    fill_page_menu,
+)
+from pdf_reme.presentation.editor.page_requests import PageRequests
+from pdf_reme.presentation.editor.page_view import PageView, Tool
+from pdf_reme.presentation.editor.save_popover import SavePopover
+from pdf_reme.presentation.editor.session_worker import (
+    Job,
+    SessionWorker,
+    Work,
+)
+from pdf_reme.presentation.editor.status_bar import StatusBar
+from pdf_reme.presentation.editor.text_editing import TextEditing
+from pdf_reme.presentation.editor.text_panel import TextPanel, panel_width
+from pdf_reme.presentation.editor.toolbar import WIDE, Toolbar
+from pdf_reme.presentation.stylesheet import scaled_text
+
+_ZOOM_STEP = 1.15
+# Açılışta sayfa, sağ panele yer bırakacak kadar büyük gösterilir.
+_OPENING_ZOOM = 0.7, 1.25
+_OPENING_MARGIN = 58
+_POINT_PIXELS = 96 / 72
+
+_HINTS = {
+    Tool.EDIT: "edit.hint.edit",
+    Tool.ADD: "edit.hint.add",
+}
+
+
+class EditorWorkspace(QWidget):
+    main_menu_requested = Signal()
+    open_requested = Signal()
+    library_requested = Signal()
+    close_requested = Signal()
+    # Eklenecek sayfaları kullanıcıya EditPage sordurur.
+    insert_requested = Signal()
+    document_open_requested = Signal(str)
+
+    def __init__(
+        self,
+        worker: SessionWorker,
+        state: DocumentState,
+        name: str,
+        parent: QWidget,
+    ) -> None:
+        super().__init__(parent)
+
+        self._worker = worker
+        self._state = state
+        self._name = name
+        # Kullanıcının son kaydettiği ad.
+        self._save_name: str | None = None
+        self._after_save: Action | None = None
+        self._job: Job | None = None
+        self._is_managing = False
+        self._is_panel_closed = False
+        self._folds_itself = False
+        self._is_opening_zoom_set = False
+
+        self._images = PageImages(self)
+        self._sources = PageRequests(
+            worker,
+            "sources",
+            lambda session, page_id, _check: session.render_source(page_id),
+            self,
+        )
+        self._texts = PageRequests(
+            worker,
+            "analyze",
+            lambda session, page_id, check: session.page(
+                page_id, check_cancelled=check
+            ),
+            self,
+        )
+        self._images.failed.connect(self._sources.forget)
+
+        actions = PageActions(
+            rotate=self.rotate,
+            nudge=self.nudge,
+            duplicate=self.duplicate,
+            delete=self.delete_pages,
+            add_blank=self.add_blank,
+            add_from_pdf=self.insert_requested.emit,
+        )
+        self._actions = actions
+        self._model = PageModel(self)
+        self.toolbar = Toolbar()
+        self.strip = PageStrip(self._model, actions)
+        self.grid = PageGrid(self._model)
+        self.view = PageView()
+        self.text_panel = TextPanel()
+        self.page_panel = PagePanel(actions)
+        self.status = StatusBar()
+        self._center = QStackedWidget()
+        self._center.addWidget(self.view)
+        self._center.addWidget(self.grid)
+        # Şerit ve ızgara aynı seçimi gösterir.
+        self.grid.pages.setSelectionModel(self.strip.pages.selectionModel())
+        self._lay_out()
+        self.notice = Notice(self._center)
+        self.popover = SavePopover(self)
+        self.text = TextEditing(
+            worker,
+            self.view,
+            self.text_panel,
+            self._images,
+            self._submit_change,
+            self,
+        )
+
+        for pages in (self.strip.pages, self.grid.pages):
+            pages.attach(self._images, self._sources)
+            pages.pages_dropped.connect(self._drop_pages)
+            pages.page_opened.connect(self._open_page)
+            pages.delete_requested.connect(self.delete_pages)
+            pages.menu_requested.connect(self._show_page_menu)
+
+        self.view.attach(self._images, self._sources, self._texts)
+        self._connect()
+        self._add_shortcuts()
+
+        self.toolbar.show_document(name)
+        self._show_state(state)
+        self._select_pages([state.order[0]])
+        self._show_tool()
+        self.refresh()
+
+        if state.text_restriction is not None:
+            self.toolbar.allow_text(False)
+            self.notice.show_text(
+                tr(f"edit.restricted.{state.text_restriction.value}"),
+                is_warning=True,
+            )
+
+    def _lay_out(self) -> None:
+        body = QHBoxLayout()
+        body.setSpacing(0)
+        body.addWidget(self.strip)
+        body.addWidget(self._center, 1)
+        body.addWidget(self.text_panel)
+        body.addWidget(self.page_panel)
+        self.text_panel.hide()
+        self.page_panel.hide()
+
+        column = QVBoxLayout(self)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(0)
+        column.addWidget(self.toolbar)
+        column.addLayout(body, 1)
+        column.addWidget(self.status)
+
+    def _connect(self) -> None:
+        bar = self.toolbar
+        bar.main_menu_requested.connect(self.main_menu_requested)
+        bar.open_requested.connect(self.open_requested)
+        bar.library_requested.connect(self.library_requested)
+        bar.close_requested.connect(self.close_requested)
+        bar.undo_requested.connect(self.undo)
+        bar.redo_requested.connect(self.redo)
+        bar.tool_chosen.connect(self.choose_tool)
+        bar.pages_requested.connect(
+            lambda: self.manage_pages(not self._is_managing)
+        )
+        bar.zoom_stepped.connect(self._step_zoom)
+        bar.zoom_chosen.connect(self.view.set_zoom)
+        bar.fit_page_requested.connect(self.view.fit_page)
+        bar.fit_width_requested.connect(self.view.fit_width)
+        bar.save_requested.connect(self.save)
+
+        self.view.zoom_changed.connect(self._show_zoom)
+        self.view.current_page_changed.connect(self._on_page_changed)
+        self.view.menu_requested.connect(self._show_text_menu)
+        self._model_selection.selectionChanged.connect(
+            self._on_pages_selected
+        )
+        self._texts.ready.connect(self._show_hint)
+        self.text.changed.connect(self._show_text)
+        self.text.attention_needed.connect(self._open_panel)
+        self.view.drag_finished.connect(self._show_panels)
+        self.text_panel.close_requested.connect(self._close_panel)
+        self.page_panel.close_requested.connect(self._close_panel)
+        self.status.page_requested.connect(self._open_page)
+        self.status.cancel_requested.connect(self._cancel_job)
+        self.popover.save_requested.connect(self._save_as)
+        self._worker.busy_changed.connect(self._on_busy)
+
+    def _add_shortcuts(self) -> None:
+        keys = QKeySequence.StandardKey
+
+        for sequence, action in (
+            ("Ctrl+O", self.open_requested.emit),
+            ("Ctrl+S", self.save),
+            ("Ctrl+Shift+S", self.save),
+            (keys.Undo, self.undo),
+            ("Ctrl+Y", self.redo),
+            ("Ctrl+Shift+Z", self.redo),
+            (keys.Copy, self.copy_text),
+            (keys.SelectAll, self.select_all),
+            ("Ctrl++", lambda: self._step_zoom(1)),
+            ("Ctrl+=", lambda: self._step_zoom(1)),
+            ("Ctrl+-", lambda: self._step_zoom(-1)),
+            ("Ctrl+0", self.view.fit_page),
+            (Qt.Key.Key_Escape, self._escape),
+        ):
+            QShortcut(
+                QKeySequence(sequence),
+                self,
+                action,
+                context=Qt.ShortcutContext.WidgetWithChildrenShortcut,
+            )
+
+    @property
+    def _model_selection(self) -> object:
+        return self.strip.pages.selectionModel()
+
+    # ------------------------------------------------------------------
+    # EditPage için
+
+    @property
+    def state(self) -> DocumentState:
+        return self._state
+
+    @property
+    def is_busy(self) -> bool:
+        return self._worker.is_busy
+
+    @property
+    def has_unsaved_changes(self) -> bool:
+        return self._state.has_unsaved_changes or self.text.has_changes
+
+    def close_document(self) -> None:
+        """Dosyaları bırakır; süren iş iptal edilir."""
+        self._images.clear()
+        self._worker.close()
+
+    def refresh(self) -> None:
+        """Dil, tema veya yazı boyutu değişince."""
+        for part in (
+            self.toolbar,
+            self.strip,
+            self.grid,
+            self.text_panel,
+            self.page_panel,
+            self.status,
+            self.popover,
+        ):
+            part.refresh()
+
+        # Geçici haber eski dilde kalmasın.
+        self.notice.hide()
+        self.view.setAccessibleName(tr("edit.canvas.name"))
+        self.view.input.setAccessibleName(tr("edit.canvas.text"))
+        self.view.viewport().update()
+        self._show_state_texts()
+        self._show_text()
+        self._show_zoom()
+
+    # ------------------------------------------------------------------
+    # Belgeyi değiştirme
+
+    def _change(
+        self,
+        work: Work,
+        done: Callable[[object], object] = lambda _: None,
+        *,
+        is_repeatable: bool = False,
+    ) -> None:
+        """Yazılmakta olan metin önce uygulanır. `is_repeatable` olmayan iş,
+        önceki bitmeden başlamaz: seçim eski belgeye ait olurdu."""
+        if self.is_busy and not is_repeatable:
+            return
+
+        self.text.finish(
+            lambda: self._submit_change(work, done, self._show_error)
+        )
+
+    def _submit_change(
+        self,
+        work: Work,
+        done: Callable[[object], object],
+        failed: Callable[[Exception], object],
+        busy_key: str = "edit.status.working",
+    ) -> None:
+        previous = self._state
+
+        def changing(session, check_cancelled) -> object:
+            result = work(session, check_cancelled)
+
+            return result, read_state(session, previous)
+
+        def on_done(answer: tuple[object, DocumentState]) -> None:
+            result, state = answer
+            self._show_state(state)
+            self._restart_reading()
+            done(result)
+
+        def on_error(error: Exception) -> None:
+            self._restart_reading()
+            failed(error)
+
+        self.view.is_locked = True
+        self.status.start_busy(busy_key)
+        self._job = self._worker.submit(changing, on_done, on_error)
+
+    def _restart_reading(self) -> None:
+        self._sources.restart()
+        self._texts.restart()
+
+    def _on_busy(self, is_busy: bool) -> None:
+        if not is_busy:
+            self._job = None
+            self.view.is_locked = False
+            self.status.stop_busy()
+
+        self._show_save()
+
+    def _cancel_job(self) -> None:
+        if self._job is not None:
+            self._job.cancellation.cancel()
+
+    def _show_error(self, error: Exception) -> None:
+        self.notice.show_text(
+            explain(error),
+            is_warning=not isinstance(error, CompressionCancelled),
+        )
+
+    # ------------------------------------------------------------------
+    # Sayfa işlemleri
+
+    def _picked(self) -> list[PageId]:
+        """Seçili sayfalar, yoksa bulunulan sayfa."""
+        rows = self.strip.pages.selected_rows() or [
+            self.view.current_position
+        ]
+
+        return [self._state.order[row] for row in rows]
+
+    def _insertion_point(self) -> int:
+        """Seçili son sayfanın arkası."""
+        return self._state.order.index(self._picked()[-1]) + 1
+
+    def rotate(self, degrees: int) -> None:
+        pages = self._picked()
+        self._change(
+            lambda session, _: session.rotate_pages(pages, degrees),
+            is_repeatable=True,
+        )
+
+    def duplicate(self) -> None:
+        pages = self._picked()
+        self._change(
+            lambda session, _: session.duplicate_pages(pages),
+            self._go_to_pages,
+        )
+
+    def add_blank(self) -> None:
+        position = self._insertion_point()
+        self._change(
+            lambda session, _: (session.insert_blank_page(position),),
+            self._go_to_pages,
+        )
+
+    def insert_pages(
+        self, source: Path, indexes: Iterable[int], position: int
+    ) -> None:
+        self._change(
+            lambda session, check: session.insert_pages(
+                source, indexes, position, check_cancelled=check
+            ),
+            self._go_to_pages,
+        )
+
+    @property
+    def last_picked(self) -> int:
+        """Eklenen sayfaların varsayılan yeri; birden başlayan sıra."""
+        return self._insertion_point()
+
+    def delete_pages(self) -> None:
+        pages = self._picked()
+
+        if len(pages) == self._state.page_count:
+            self.notice.show_text(
+                tr("edit.page_error.all_pages"), is_warning=True
+            )
+            return
+
+        first = self._state.order.index(pages[0])
+
+        def done(_result: object) -> None:
+            position = min(first, self._state.page_count - 1)
+            self._go_to_pages([self._state.order[position]])
+            self.notice.show_text(
+                tr("edit.notice.deleted_one")
+                if len(pages) == 1
+                else tr("edit.notice.deleted_many", count=len(pages)),
+                [("edit.undo", self.undo)],
+            )
+
+        self._change(lambda session, _: session.delete_pages(pages), done)
+
+    def nudge(self, step: int) -> None:
+        """Seçili sayfaları grup halinde bir sıra kaydırır."""
+        rows = self.strip.pages.selected_rows() or [
+            self.view.current_position
+        ]
+        room = self._state.page_count - len(rows)
+        self._move(rows, max(0, min(room, rows[0] + step)))
+
+    def _drop_pages(self, row: int) -> None:
+        rows = self.strip.pages.selected_rows()
+
+        if rows:
+            self._move(rows, row - sum(picked < row for picked in rows))
+
+    def _move(self, rows: list[int], position: int) -> None:
+        pages = [self._state.order[row] for row in rows]
+        self._change(
+            lambda session, _: session.move_pages(pages, position),
+            lambda _: self._go_to_pages(pages),
+        )
+
+    def _go_to_pages(self, page_ids: Iterable[PageId]) -> None:
+        page_ids = list(page_ids)
+        self._select_pages(page_ids)
+        self._show_position(self._state.order.index(page_ids[0]))
+
+    def _select_pages(self, page_ids: Iterable[PageId]) -> None:
+        rows = {page_id: row for row, page_id in enumerate(self._state.order)}
+        self.strip.pages.select_rows(
+            rows[page_id] for page_id in page_ids if page_id in rows
+        )
+
+    # ------------------------------------------------------------------
+    # Geçmiş
+
+    def undo(self) -> None:
+        if self.text.is_drafting:
+            document = self.view.input.document()
+
+            # Yazarken geri alma önce yazılan metindedir.
+            if document.isUndoAvailable():
+                self.view.input.undo()
+            else:
+                self.text.cancel()
+        elif self._state.can_undo or self.is_busy:
+            self._change(
+                lambda session, _: session.undo(),
+                self._show_step,
+                is_repeatable=True,
+            )
+
+    def redo(self) -> None:
+        if self.text.is_drafting:
+            self.view.input.redo()
+        elif self._state.can_redo or self.is_busy:
+            self._change(
+                lambda session, _: session.redo(),
+                self._show_step,
+                is_repeatable=True,
+            )
+
+    def _show_step(self, step: HistoryStep | None) -> None:
+        """Değişen sayfa görünmüyorsa ona gidilir."""
+        if step is None:
+            return
+
+        pages = [page for page in step.pages if page in self._state.pages]
+
+        if pages and self._current_page not in pages:
+            self._go_to_pages(pages)
+        elif step.order_changed:
+            # Adım sayfaları kaldırdıysa yerlerine gelen seçilir.
+            self._select_pages(pages or [self._current_page])
+
+    # ------------------------------------------------------------------
+    # Araçlar ve görünüm
+
+    def choose_tool(self, tool: Tool) -> None:
+        def choose() -> None:
+            self.view.set_tool(tool)
+            self.manage_pages(False)
+            self._show_tool()
+            self.view.setFocus()
+
+        self.text.finish(choose)
+        # Taslak uygulanamadıysa araç değişmez; düğme eski yerine döner.
+        self._show_tool()
+
+    def manage_pages(self, is_managing: bool) -> None:
+        if is_managing == self._is_managing:
+            return
+
+        def switch() -> None:
+            self._is_managing = is_managing
+            self._is_panel_closed = False
+            self._center.setCurrentWidget(
+                self.grid if is_managing else self.view
+            )
+            self.strip.setVisible(not is_managing)
+            self._show_tool()
+            self._show_panels()
+
+            if is_managing:
+                self.grid.pages.setFocus()
+                self.grid.pages.scrollTo(
+                    self._model.index(self.view.current_position)
+                )
+            else:
+                self.view.setFocus()
+
+        self.text.finish(switch)
+        self._show_tool()
+
+    def _show_tool(self) -> None:
+        self.toolbar.show_tool(self.view.tool, is_managing=self._is_managing)
+        self._show_hint()
+
+    def _step_zoom(self, step: int) -> None:
+        if not self._is_managing:
+            self.view.set_zoom(self.view.zoom * _ZOOM_STEP**step)
+
+    def _show_zoom(self) -> None:
+        self.toolbar.show_zoom(self.view.zoom)
+        self.status.show_zoom(self.view.zoom)
+
+    @property
+    def _current_page(self) -> PageId:
+        return self._state.order[self.view.current_position]
+
+    def _on_page_changed(self) -> None:
+        """Kaydırırken seçim bulunulan sayfayı izler; çoklu seçim kalır."""
+        if len(self.strip.pages.selected_rows()) <= 1:
+            self._select_pages([self._current_page])
+
+        self._show_current()
+
+    def _show_current(self) -> None:
+        for pages in (self.strip.pages, self.grid.pages):
+            pages.show_current(self._current_page)
+
+        self.strip.pages.scrollTo(
+            self._model.index(self.view.current_position)
+        )
+        self.status.show_page(
+            self.view.current_position, self._state.page_count
+        )
+        self._show_hint()
+
+    def _on_pages_selected(self) -> None:
+        rows = self.strip.pages.selected_rows()
+        self.grid.show_count(len(rows), self._state.page_count)
+        self._show_panels()
+
+        # Şeritte tıklanan sayfa belgede açılır.
+        if (
+            len(rows) == 1
+            and rows[0] != self.view.current_position
+            and not self._is_managing
+        ):
+            self._show_position(rows[0])
+
+    def _show_position(self, position: int) -> None:
+        self.view.show_page(position)
+        self._show_current()
+
+    def _open_page(self, position: int) -> None:
+        self.manage_pages(False)
+        self._select_pages([self._state.order[position]])
+        self._show_position(position)
+
+    # ------------------------------------------------------------------
+    # Metin
+
+    def copy_text(self) -> None:
+        if self.text.selected_text:
+            QGuiApplication.clipboard().setText(self.text.selected_text)
+
+    def select_all(self) -> None:
+        if self._is_managing or self.strip.isAncestorOf(self.focusWidget()):
+            self.strip.pages.selectAll()
+        else:
+            self.text.select_line()
+
+    def _escape(self) -> None:
+        if self.popover.isVisible():
+            self.popover.hide()
+            self.view.setFocus()
+        elif self.text.is_drafting or self.text.has_selection:
+            self.text.cancel()
+        elif self._is_managing:
+            self.manage_pages(False)
+        elif self.view.tool is not Tool.SELECT:
+            self.choose_tool(Tool.SELECT)
+
+    def _close_panel(self) -> None:
+        """Yazılanlar kaybolmaz: panel kapanır, düzenleme sürer."""
+        self._is_panel_closed = True
+        self._show_panels()
+
+    def _open_panel(self) -> None:
+        self._is_panel_closed = False
+        self._show_panels()
+
+    def _show_text(self) -> None:
+        if not self.text.is_drafting and not self.text.has_selection:
+            self._is_panel_closed = False
+
+        # Eski bir haber, yazılan metnin üstünü örtmesin.
+        if self.text.is_drafting and not self.notice.is_warning:
+            self.notice.hide()
+
+        self._show_panels()
+        self._show_save()
+        self._show_history()
+        self._show_hint()
+
+    def _show_panels(self) -> None:
+        # Panel sayfayı kaydırır; metin seçilirken imlecin altından kaçmasın.
+        if self.view.is_dragging:
+            return
+
+        text = None if self._is_managing else self.text.panel_view
+        rows = self.strip.pages.selected_rows()
+        shows_text = text is not None and not self._is_panel_closed
+        shows_pages = (
+            self._is_managing and bool(rows) and not self._is_panel_closed
+        )
+
+        if shows_text:
+            self.text_panel.show_view(text)
+
+        if shows_pages:
+            self.page_panel.show_pages(self._state, rows)
+
+        self._make_room(shows_text)
+        self.text_panel.setVisible(shows_text)
+        self.page_panel.setVisible(shows_pages)
+        self.view.set_right_inset(panel_width() if shows_text else 0)
+
+    def _make_room(self, shows_text: bool) -> None:
+        """Dar pencerede metin paneli açıkken sayfa şeridi daralır."""
+        if shows_text and not self.strip.is_folded and self._is_narrow:
+            self.strip.set_folded(True)
+            self._folds_itself = True
+        elif not shows_text and self._folds_itself:
+            self.strip.set_folded(False)
+            self._folds_itself = False
+
+    @property
+    def _is_narrow(self) -> bool:
+        return self.width() < scaled_text(WIDE)
+
+    def _show_text_menu(self, position: QPoint) -> None:
+        if not self.text.has_selection or self.text.is_drafting:
+            return
+
+        menu = new_menu(self)
+        menu.addAction(f"{tr('edit.text.copy')}\tCtrl+C", self.copy_text)
+
+        if self.text.can_edit:
+            menu.addAction(tr("edit.text.change"), self.text.start)
+            menu.addSeparator()
+            menu.addAction(tr("edit.text.delete"), self.text.delete)
+
+        menu.popup(position)
+
+    def _show_page_menu(self, position: QPoint) -> None:
+        menu = new_menu(self)
+        fill_page_menu(menu, self._actions)
+        menu.popup(position)
+
+    # ------------------------------------------------------------------
+    # Kaydetme
+
+    def save(self) -> None:
+        if self._can_save:
+            self.save_then(None)
+
+    def save_then(self, then: Action | None) -> None:
+        """Kaydetme kutusunu açar; kayıt başarılı olunca `then` çağrılır."""
+
+        def open_popover() -> None:
+            self._after_save = then
+            self.notice.hide()
+            self.popover.open(
+                self._save_name
+                or f"{Path(self._name).stem}{tr('edit.name_suffix')}"
+            )
+
+        self.text.finish(open_popover)
+
+    def _save_as(self, name: str, folder: Path | None) -> None:
+        def done(saved: backend_gateway.SavedEdit) -> None:
+            self._save_name = name
+            then, self._after_save = self._after_save, None
+
+            if then is not None:
+                then()
+            else:
+                self._show_saved(saved)
+
+        def failed(error: Exception) -> None:
+            if isinstance(error, CompressionCancelled):
+                self._show_error(error)
+            else:
+                self.popover.show_error(explain(error))
+
+        self._submit_change(
+            lambda session, check: backend_gateway.save_edited_pdf(
+                session, name, folder, check_cancelled=check
+            ),
+            done,
+            failed,
+            "edit.status.saving",
+        )
+
+    def _show_saved(self, saved: backend_gateway.SavedEdit) -> None:
+        actions: list[tuple[str, Action]] = [
+            (
+                "common.show_in_folder",
+                lambda: self._reveal(saved.path),
+            )
+        ]
+
+        if saved.document_id is not None:
+            actions.append(
+                (
+                    "edit.view",
+                    lambda: self.document_open_requested.emit(
+                        saved.document_id
+                    ),
+                )
+            )
+
+        self.notice.show_text(
+            tr("edit.notice.saved", name=saved.path.name), actions
+        )
+
+    def _reveal(self, path: Path) -> None:
+        try:
+            backend_gateway.reveal_in_folder(str(path))
+        except backend_gateway.OperationError as error:
+            self._show_error(error)
+
+    @property
+    def _can_save(self) -> bool:
+        return not self.is_busy and (
+            self.has_unsaved_changes or self._state.can_undo
+        )
+
+    # ------------------------------------------------------------------
+    # Son halin gösterilmesi
+
+    def _show_state(self, state: DocumentState) -> None:
+        picked = [
+            self._state.order[row]
+            for row in self.strip.pages.selected_rows()
+            if row < self._state.page_count
+        ]
+        self._state = state
+        self.text.set_state(state)
+
+        # Sayfa listesi yenilenirken seçim boşalır; hemen geri konur.
+        with QSignalBlocker(self._model_selection):
+            self._model.set_state(state)
+
+        self.view.set_state(state)
+        self._select_pages(picked)
+        self._show_current()
+        self._show_state_texts()
+        self._on_pages_selected()
+
+        for pages in (self.strip.pages, self.grid.pages):
+            pages.request_images()
+
+    def _show_state_texts(self) -> None:
+        self.grid.show_count(
+            len(self.strip.pages.selected_rows()), self._state.page_count
+        )
+        self._show_history()
+        self._show_save()
+
+    def _show_history(self) -> None:
+        is_drafting = self.text.is_drafting
+        self.toolbar.show_history(
+            can_undo=self._state.can_undo or is_drafting,
+            can_redo=self._state.can_redo and not is_drafting,
+        )
+
+    def _show_save(self) -> None:
+        self.status.show_changes(self.has_unsaved_changes)
+        self.toolbar.set_save_enabled(self._can_save)
+
+    def _show_hint(self) -> None:
+        self.status.hint.setText(tr(key) if (key := self._hint_key()) else "")
+
+    def _hint_key(self) -> str:
+        if self._is_managing:
+            return "edit.hint.pages"
+
+        if self.text.is_drafting:
+            return (
+                "edit.hint.typing_lines"
+                if self.text.is_multiline
+                else "edit.hint.typing"
+            )
+
+        if self.text.has_selection:
+            return "edit.hint.selected"
+
+        if self._state.text_restriction is not None:
+            return "edit.hint.restricted"
+
+        if self.view.tool is Tool.HAND:
+            return ""
+
+        return self._page_hint_key() or _HINTS.get(self.view.tool, "")
+
+    def _page_hint_key(self) -> str:
+        """Bulunulan sayfanın metni kullanılamıyorsa nedeni."""
+        page = self._state.pages[self._current_page]
+        analyzed = self._texts.find(page)
+
+        # Metin eklemek için sayfada metin olması gerekmez.
+        if analyzed is None or self.view.tool is Tool.ADD:
+            return ""
+
+        content = analyzed.content
+        issues = {issue.kind for issue in content.issues}
+
+        if ContentIssueKind.LIMIT_EXCEEDED in issues:
+            return "edit.hint.limit"
+
+        if not content.is_complete:
+            return "edit.hint.unreadable"
+
+        if content.glyphs or page.origin.kind is PageKind.BLANK:
+            return ""
+
+        return "edit.hint.no_text"
+
+    # ------------------------------------------------------------------
+    # Pencere
+
+    def showEvent(self, event: QEvent) -> None:
+        super().showEvent(event)
+        self.view.setFocus()
+
+    def resizeEvent(self, event: QEvent) -> None:
+        super().resizeEvent(event)
+
+        if self.popover.isVisible():
+            self.popover.place()
+
+        if not self._is_opening_zoom_set and self.isVisible():
+            self._is_opening_zoom_set = True
+            self._set_opening_zoom()
+
+    def _set_opening_zoom(self) -> None:
+        width = self._state.page_at(0).geometry.physical_size[0]
+        room = (
+            self.width()
+            - self.strip.width()
+            - panel_width()
+            - _OPENING_MARGIN
+        )
+        low, high = _OPENING_ZOOM
+        self.view.set_zoom(
+            max(low, min(high, room / (width * _POINT_PIXELS)))
+        )
+        self.view.show_page(0)

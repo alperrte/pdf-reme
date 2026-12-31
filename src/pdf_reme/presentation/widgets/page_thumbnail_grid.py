@@ -1,8 +1,7 @@
-from PySide6.QtCore import QEvent, QMimeData, QPoint, QRect, QSize, QSizeF, Qt, Signal
-from PySide6.QtGui import QColor, QDrag, QImage, QPainter, QPixmap
+from PySide6.QtCore import QRect, QSize, QSizeF, Qt, Signal
+from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
 from PySide6.QtPdf import QPdfDocument
 from PySide6.QtWidgets import (
-    QApplication,
     QFrame,
     QLabel,
     QScrollArea,
@@ -11,8 +10,6 @@ from PySide6.QtWidgets import (
 )
 
 from pdf_reme.presentation.widgets.page_image_loader import PageImageLoader
-
-PAGE_MIME = "application/x-pdfreme-page"
 
 THUMB_WIDTH = 150
 THUMB_HEIGHT = 224
@@ -60,20 +57,15 @@ def _thumbnail_pixmap(rendered: QImage) -> QPixmap:
 
 
 class PageThumbnail(QFrame):
-    """Tek sayfanın küçük resmi; tıklayınca seçilir, sürüklenince taşınır."""
+    """Tek sayfanın küçük resmi; tıklayınca seçilir."""
 
     clicked = Signal(int)
 
-    def __init__(
-        self,
-        parent: QWidget | None = None,
-        draggable: bool = True,
-    ) -> None:
+    def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
 
         self.page_number = 0
-        self._draggable = draggable
-        self._press_position: QPoint | None = None
+        self._is_pressed = False
 
         self.setObjectName("editThumb")
         self.setProperty("selected", False)
@@ -94,14 +86,8 @@ class PageThumbnail(QFrame):
         self._number_label.setObjectName("editThumbNumber")
         self._number_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-        self._identity_label = QLabel()
-        self._identity_label.setObjectName("editThumbIdentity")
-        self._identity_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._identity_label.setVisible(False)
-
         layout.addWidget(self._image_label, 0, Qt.AlignmentFlag.AlignHCenter)
         layout.addWidget(self._number_label)
-        layout.addWidget(self._identity_label)
 
     def set_page_number(self, page_number: int) -> None:
         self.page_number = page_number
@@ -109,11 +95,6 @@ class PageThumbnail(QFrame):
 
     def set_pixmap(self, pixmap: QPixmap) -> None:
         self._image_label.setPixmap(pixmap)
-
-    def set_identity_text(self, text: str) -> None:
-        """Orijinal sayfa kimliği ikinci satırı; boşsa gizlenir (gürültü yok)."""
-        self._identity_label.setText(text)
-        self._identity_label.setVisible(bool(text))
 
     def set_selected(self, selected: bool) -> None:
         self._set_flag("selected", selected)
@@ -133,42 +114,13 @@ class PageThumbnail(QFrame):
 
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
-            self._press_position = event.position().toPoint()
+            self._is_pressed = True
 
         super().mousePressEvent(event)
 
-    def mouseMoveEvent(self, event) -> None:
-        if (
-            not self._draggable
-            or self._press_position is None
-            or not event.buttons() & Qt.MouseButton.LeftButton
-        ):
-            return
-
-        distance = (
-            event.position().toPoint() - self._press_position
-        ).manhattanLength()
-
-        if distance < QApplication.startDragDistance():
-            return
-
-        self._press_position = None
-
-        mime = QMimeData()
-        mime.setData(PAGE_MIME, str(self.page_number).encode("ascii"))
-
-        drag = QDrag(self)
-        drag.setMimeData(mime)
-        drag.setPixmap(self.grab().scaledToWidth(90))
-        drag.setHotSpot(QPoint(45, 20))
-        drag.exec(Qt.DropAction.MoveAction)
-
     def mouseReleaseEvent(self, event) -> None:
-        if (
-            self._press_position is not None
-            and event.button() == Qt.MouseButton.LeftButton
-        ):
-            self._press_position = None
+        if self._is_pressed and event.button() == Qt.MouseButton.LeftButton:
+            self._is_pressed = False
             self.clicked.emit(self.page_number)
 
         super().mouseReleaseEvent(event)
@@ -183,19 +135,9 @@ class PageThumbnailView(QScrollArea):
     """
 
     page_clicked = Signal(int)
-    page_dropped = Signal(int, int, bool)  # taşınan, hedef, hedefin sonrasına mı
 
-    def __init__(
-        self,
-        parent: QWidget | None = None,
-        *,
-        single_column: bool = False,
-        draggable: bool = False,
-    ) -> None:
+    def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-
-        self._single_column = single_column
-        self._draggable = draggable
 
         self._document: QPdfDocument | None = None
         # Baştan okunur: sayfa çizilirken sormak çizimin bitmesini bekletir.
@@ -203,7 +145,6 @@ class PageThumbnailView(QScrollArea):
         self._columns = 1
         self._current: int | None = None
         self._selected: set[int] = set()
-        self._identities: list[str] = []
 
         # Görünen bölgedeki küçük resimler (0 tabanlı sıra) ve yedekleri
         self._thumbs: dict[int, PageThumbnail] = {}
@@ -221,8 +162,6 @@ class PageThumbnailView(QScrollArea):
 
         self._content = QWidget()
         self._content.setObjectName("dashboardContent")
-        self._content.setAcceptDrops(draggable)
-        self._content.installEventFilter(self)
         self.setWidget(self._content)
 
         self.verticalScrollBar().valueChanged.connect(self._sync_thumbs)
@@ -235,11 +174,7 @@ class PageThumbnailView(QScrollArea):
     def page_count(self) -> int:
         return len(self._point_sizes)
 
-    def set_document(
-        self, document: QPdfDocument | None, *, keep_scroll: bool = False
-    ) -> None:
-        scroll = self.verticalScrollBar().value() if keep_scroll else 0
-
+    def set_document(self, document: QPdfDocument | None) -> None:
         self._loader.set_document(document)
         self._document = document
         self._point_sizes = [
@@ -247,32 +182,19 @@ class PageThumbnailView(QScrollArea):
             for index in range(document.pageCount() if document else 0)
         ]
         self._images.clear()
-        self._reset_current(keep=keep_scroll)
+        self._reset_current(keep=False)
 
         for index in list(self._thumbs):
             self._release_thumb(index)
 
         self._relayout()
-        self.verticalScrollBar().setValue(scroll)
-
-    def detach_document(self) -> None:
-        """Görünümü ve konumu koruyarak belgeyi bırakır; belge bundan sonra
-        kapatılıp yeniden yüklenebilir. Ardından `set_document` çağrılmalıdır."""
-        self._loader.set_document(None)
-        self._document = None
+        self.verticalScrollBar().setValue(0)
 
     def set_selection(self, selected: set[int]) -> None:
         self._selected = set(selected)
 
         for thumb in self._thumbs.values():
             thumb.set_selected(thumb.page_number in self._selected)
-
-    def set_identities(self, labels: list[str]) -> None:
-        """`labels[i]`: (i+1). sayfanın ikinci satır metni (boş = gösterme)."""
-        self._identities = list(labels)
-
-        for index, thumb in self._thumbs.items():
-            thumb.set_identity_text(self._identity(index))
 
     def ensure_visible(self, page_number: int) -> None:
         if not 1 <= page_number <= self.page_count:
@@ -308,13 +230,8 @@ class PageThumbnailView(QScrollArea):
         viewport = self.viewport().size()
         available = viewport.width() - 2 * _GRID_MARGIN
 
-        self._columns = (
-            1
-            if self._single_column
-            else max(
-                1,
-                (available + _GRID_SPACING) // (THUMB_WIDTH + _GRID_SPACING),
-            )
+        self._columns = max(
+            1, (available + _GRID_SPACING) // (THUMB_WIDTH + _GRID_SPACING)
         )
 
         height = (
@@ -378,11 +295,10 @@ class PageThumbnailView(QScrollArea):
         if self._spare_thumbs:
             thumb = self._spare_thumbs.pop()
         else:
-            thumb = PageThumbnail(self._content, self._draggable)
+            thumb = PageThumbnail(self._content)
             thumb.clicked.connect(self._on_thumb_clicked)
 
         thumb.set_page_number(index + 1)
-        thumb.set_identity_text(self._identity(index))
         thumb.set_selected(index + 1 in self._selected)
         thumb.set_current(index + 1 == self._current and self.hasFocus())
         thumb.set_pixmap(self._images.get(index, QPixmap()))
@@ -392,13 +308,9 @@ class PageThumbnailView(QScrollArea):
         self._thumbs[index] = thumb
 
     def _release_thumb(self, index: int) -> None:
-        # Silinmez: o sırada sürüklenen küçük resim de olabilir.
         thumb = self._thumbs.pop(index)
         thumb.hide()
         self._spare_thumbs.append(thumb)
-
-    def _identity(self, index: int) -> str:
-        return self._identities[index] if index < len(self._identities) else ""
 
     def _request_images(self, near: range) -> None:
         if self._document is None:
@@ -495,48 +407,3 @@ class PageThumbnailView(QScrollArea):
         super().focusOutEvent(event)
 
         self._show_current()
-
-    # ------------------------------------------------------------------
-    # Sürükle-bırak (sayfa sıralama)
-    # ------------------------------------------------------------------
-
-    def eventFilter(self, watched, event) -> bool:
-        if watched is self._content and self._draggable:
-            if event.type() in (QEvent.Type.DragEnter, QEvent.Type.DragMove):
-                if event.mimeData().hasFormat(PAGE_MIME):
-                    event.acceptProposedAction()
-                else:
-                    event.ignore()
-                return True
-
-            if event.type() == QEvent.Type.Drop:
-                self._drop_page(event)
-                return True
-
-        return super().eventFilter(watched, event)
-
-    def _drop_page(self, event) -> None:
-        mime = event.mimeData()
-
-        if not mime.hasFormat(PAGE_MIME) or not self._thumbs:
-            event.ignore()
-            return
-
-        moved_page = int(bytes(mime.data(PAGE_MIME)).decode("ascii"))
-        position = event.position().toPoint()
-
-        target = min(
-            self._thumbs.values(),
-            key=lambda thumb: (
-                (thumb.geometry().center() - position).manhattanLength()
-            ),
-        )
-
-        if self._single_column:
-            after = position.y() > target.geometry().center().y()
-        else:
-            after = position.x() > target.geometry().center().x()
-
-        event.acceptProposedAction()
-
-        self.page_dropped.emit(moved_page, target.page_number, after)

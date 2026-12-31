@@ -3,7 +3,8 @@
 import hashlib
 import re
 from collections import Counter
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from io import BytesIO
 from pathlib import Path
 
@@ -37,29 +38,48 @@ def has_new_syntax_problems(
     cancellation: CancellationToken,
     progress: Callable[[float], None] | None = None,
     changed_data_is_checked: bool = False,
+    *,
+    added_sources: Sequence[Path] = (),
+    pages_may_repeat: bool = False,
 ) -> bool:
     """Gerçek PDF'ler uyarıyla gelebilir; yalnızca kaynakta olmayan yeni
     sorunlar sayılır. `changed_data_is_checked`: çağıran, değişen her
-    veriyi zaten çözüp denetledi."""
+    veriyi zaten çözüp denetledi. `added_sources`: çıktıya sayfa veren öbür
+    belgeler. `pages_may_repeat`: sayfa çoğaltıldıysa kaynaktaki sorun da
+    çoğalır; yalnızca sorunun türü yeniyse sayılır."""
     report = progress or (lambda ratio: None)
+    sources = (source, *added_sources)
 
-    with (
-        pikepdf.open(source) as original,
-        pikepdf.open(candidate) as output,
-    ):
+    with _opened(sources) as originals, pikepdf.open(candidate) as output:
         if _is_clean(
-            original, output, cancellation, report, changed_data_is_checked
+            originals, output, cancellation, report, changed_data_is_checked
         ):
             return False
 
     # Okunan uyarı bir daha verilmez; tam denetim belgeleri yeniden açar.
-    with (
-        pikepdf.open(source) as original,
-        pikepdf.open(candidate) as output,
-    ):
+    with _opened(sources) as originals, pikepdf.open(candidate) as output:
         return _full_check_finds_new(
-            original, output, source, candidate, cancellation, report
+            list(zip(originals, sources, strict=True)),
+            output,
+            candidate,
+            cancellation,
+            report,
+            pages_may_repeat,
         )
+
+
+@contextmanager
+def _opened(paths: Sequence[Path]) -> Iterator[list[pikepdf.Pdf]]:
+    documents: list[pikepdf.Pdf] = []
+
+    try:
+        for path in paths:
+            documents.append(pikepdf.open(path))
+
+        yield documents
+    finally:
+        for document in documents:
+            document.close()
 
 
 class _DiscardingParser(pikepdf.StreamParser):
@@ -71,7 +91,7 @@ class _DiscardingParser(pikepdf.StreamParser):
 
 
 def _is_clean(
-    original: pikepdf.Pdf,
+    originals: Sequence[pikepdf.Pdf],
     output: pikepdf.Pdf,
     cancellation: CancellationToken,
     report: Callable[[float], None],
@@ -82,7 +102,11 @@ def _is_clean(
     veri çözülür. False: karar tam denetime kalır."""
     try:
         if not changed_data_is_checked:
-            known = {key for _, key in _streams(original, cancellation)}
+            known = {
+                key
+                for original in originals
+                for _, key in _streams(original, cancellation)
+            }
 
             for stream, key in _streams(output, cancellation):
                 if key not in known:
@@ -147,12 +171,12 @@ def _decode(stream: pikepdf.Stream) -> None:
 
 
 def _full_check_finds_new(
-    original: pikepdf.Pdf,
+    originals: Sequence[tuple[pikepdf.Pdf, Path]],
     output: pikepdf.Pdf,
-    source: Path,
     candidate: Path,
     cancellation: CancellationToken,
     report: Callable[[float], None],
+    pages_may_repeat: bool,
 ) -> bool:
     def advance(percent: int) -> None:
         cancellation.raise_if_cancelled()
@@ -160,11 +184,16 @@ def _full_check_finds_new(
 
     problems = output.check_pdf_syntax(advance)
 
-    return bool(
-        problems
-        and _normalized(problems, candidate)
-        - _normalized(original.check_pdf_syntax(advance), source)
-    )
+    if not problems:
+        return False
+
+    found = _normalized(problems, candidate)
+    known: Counter = Counter()
+
+    for original, path in originals:
+        known += _normalized(original.check_pdf_syntax(advance), path)
+
+    return bool(set(found) - set(known) if pages_may_repeat else found - known)
 
 
 def _normalized(problems: list[str], path: Path) -> Counter:

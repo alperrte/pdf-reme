@@ -34,6 +34,7 @@ from pdf_reme.infrastructure.pdf.editing.working_document import (
     WorkingDocument,
 )
 from pdf_reme.infrastructure.pdf.fonts.font_reader import Font, read_font
+from pdf_reme.infrastructure.pdf.fonts.font_style import FontStyle
 from pdf_reme.infrastructure.pdf.pdf_page_renderer import (
     open_document,
     render_page,
@@ -194,6 +195,17 @@ class PageView:
             )
         )
 
+    def visible_size(self, glyph: Glyph) -> float | None:
+        """Bir em'in kullanıcı uzayında yazı yönüne dik yüksekliği."""
+        axes = self.axes(glyph)
+
+        if axes is None:
+            return None
+
+        width = np.linalg.norm(axes[0])
+
+        return float(abs(np.linalg.det(axes)) / width) if width else None
+
     def ink(
         self, area: PixelArea, *groups: Sequence[Glyph]
     ) -> list[np.ndarray]:
@@ -266,6 +278,11 @@ class PageView:
         font = self._font(glyph)
 
         return None if font is None else font[0]
+
+    def font_style(self, glyph: Glyph) -> FontStyle | None:
+        font = self._font(glyph)
+
+        return None if font is None else font[1].style
 
     def _font(self, glyph: Glyph) -> tuple[Object, Font] | None:
         reference = glyph.style.font

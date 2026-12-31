@@ -21,6 +21,7 @@ from pikepdf import Array, Dictionary
 from pypdf import PdfReader
 
 from pdf_reme.application.compression.errors import CompressionError
+from pdf_reme.application.editing.pages import HistoryStep
 from pdf_reme.application.editing.refusal import (
     EditRefusalReason,
     EditRefusedError,
@@ -98,7 +99,8 @@ def test_a_word_is_selected_replaced_saved_and_restored(source, tmp_path):
         edited = _save(session, tmp_path / "yeni.pdf")
         assert not session.has_unsaved_changes
 
-        assert session.undo().revision == 2
+        assert session.undo() == HistoryStep((0,), order_changed=False)
+        assert session.describe(0).reference.revision == 2
         assert session.has_unsaved_changes
         restored = _save(session, tmp_path / "geri.pdf")
 
@@ -368,6 +370,11 @@ def test_random_histories_always_return_to_known_states(source, tmp_path):
             assert _state(session) == states[at]
             assert session.can_undo == (at > 0)
             assert session.can_redo == (at < len(states) - 1)
+
+            if isinstance(changed, HistoryStep):
+                (number,) = changed.pages
+                assert not changed.order_changed
+                changed = session.describe(number).reference
 
             if changed is not None:
                 assert changed.revision == revisions[changed.index] + 1
@@ -666,11 +673,21 @@ def test_a_lost_slant_is_reported(tmp_path):
 
     with open_session(path) as session:
         kept = session.replace(find(session, "Eski"), "Yeni")
-        changed = session.replace(
+        slanted = session.replace(
             find(session, "Yeni"), "Şişli", policy=_SUBSTITUTE
+        )
+        # Lira işareti yalnızca dik yedek fontta vardır.
+        changed = session.replace(
+            find(session, "Şişli"), "5 ₺", policy=_SUBSTITUTE
         )
 
     assert not kept.lost_italic
+    assert slanted.substitute_fonts == ("LiberationSans-Italic",)
+    assert not slanted.lost_italic
+    assert changed.substitute_fonts == (
+        "LiberationSans-Italic",
+        "NotoSans-Regular",
+    )
     assert changed.lost_italic
 
 

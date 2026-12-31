@@ -9,6 +9,7 @@ sayfaya, katman listesi benzer adlı başka katmana çevrilebilirdi."""
 import re
 import zlib
 from collections.abc import Callable
+from decimal import Decimal
 
 from pikepdf import Array, Dictionary, Name, Object, Stream
 
@@ -106,7 +107,7 @@ class GraphComparison:
         """Nesnenin kendisini karşılaştırır, çocuklarını sıraya koyar."""
         # Sayı, mantıksal değer ve null Python değeri olarak gelir.
         if not isinstance(old, Object) or not isinstance(new, Object):
-            return type(old) is type(new) and old == new
+            return _same_scalar(old, new)
 
         kind = _kind(old)
 
@@ -145,6 +146,19 @@ class GraphComparison:
         pending.extend(zip(old, new, strict=True))
 
         return True
+
+
+def _same_scalar(old: object, new: object) -> bool:
+    """Bellekte ondalık kurulan -12, dosyadan tam sayı olarak okunur; sayılar
+    değerleriyle karşılaştırılır. true ise 1 değildir."""
+    if _is_number(old) and _is_number(new):
+        return old == new
+
+    return type(old) is type(new) and old == new
+
+
+def _is_number(value: object) -> bool:
+    return isinstance(value, (int, Decimal)) and not isinstance(value, bool)
 
 
 def _kind(value: Object) -> type:

@@ -60,6 +60,14 @@ def reason_of(action):
     raise AssertionError("OperationError bekleniyordu")
 
 
+def reason_of_edit(action):
+    try:
+        action()
+    except Exception as error:
+        return gw.error_reason(error)
+    raise AssertionError("hata bekleniyordu")
+
+
 # --- tür algılama ---
 assert gw.detect_convert_kind([]) == "empty"
 assert gw.detect_convert_kind(["a.JPG", "b.png"]) == "images_to_pdf"
@@ -202,50 +210,84 @@ if sys.platform == "win32":
     assert combined[0].stored_path in launched[0]
 assert reason_of(lambda: gw.reveal_in_folder(str(files / "yok" / "x.pdf"))) == "not_found"
 
-# --- düzenleme zinciri: tek çıktı, kaynak değişmez, ara dosyalar silinir ---
+# --- düzenleme: tek çıktı, kaynak değişmez, hatada iz kalmaz ---
+def never_cancelled():
+    pass
+
+
+def save_edit(session, name, folder=None):
+    return gw.save_edited_pdf(
+        session, name, folder, check_cancelled=never_cancelled
+    )
+
+
+def generated_files():
+    return sorted(path.name for path in paths.generated_dir.iterdir())
+
+
+paths = gw.AppPaths()
 before = len(gw.fetch_library_documents())
-source_size = Path(source).stat().st_size
+source_bytes = Path(source).read_bytes()
 
-workspace = gw.new_edit_workspace()
-step1 = str(workspace / "1.pdf")
-step2 = str(workspace / "2.pdf")
+with gw.open_editing_session(Path(source)) as session:
+    first = session.order[0]
+    session.rotate_pages([first], 90)
+    session.delete_pages(session.order[-1:])
+    session.duplicate_pages([first])
+    assert len(gw.fetch_library_documents()) == before, "ara adımlar kütüphaneye girmemeli"
 
-gw.apply_edit_step(
-    source, gw.EditOperation("rotate_pages", {"page_numbers": [1], "degrees": 90}), step1
-)
-gw.apply_edit_step(
-    step1, gw.EditOperation("delete_pages", {"page_numbers": [5]}), step2
-)
-assert PdfReader(step2).pages[0].get("/Rotate") == 90
-assert len(PdfReader(step2).pages) == 4
-assert len(gw.fetch_library_documents()) == before, "ara adımlar kütüphaneye girmemeli"
+    for name in ("", "   ", "../kacis", "alt/ad", "alt\\ad"):
+        assert reason_of_edit(lambda: save_edit(session, name)) == "invalid_name", name
+    assert session.has_unsaved_changes
 
-saved = gw.save_edit_result(
-    step2,
-    gw.EditOperation("duplicate_pages", {"page_numbers": [1]}),
-    "sonuc",
-)
-assert saved.page_count == 5 and saved.display_name == "sonuc.pdf"
-assert len(gw.fetch_library_documents()) == before + 1
-assert Path(source).stat().st_size == source_size
+    # Kayıt tamamlanamazsa dosya silinir ve belge kaydedilmiş sayılmaz.
+    files_before = generated_files()
+    add = gw.SQLAlchemyDocumentRepository.add
 
-gw.discard_edit_workspace(workspace)
-assert not workspace.exists()
+    def fail(*_args):
+        raise RuntimeError("kayıt yazılamadı")
 
-# --- düzenleme hataları ---
-assert reason_of(
-    lambda: gw.save_edit_result(
-        source, gw.EditOperation("delete_pages", {"page_numbers": [1, 2, 3, 4, 5]}), "x"
-    )
-) == "all_pages_deleted"
-assert reason_of(
-    lambda: gw.save_edit_result(
-        source, gw.EditOperation("duplicate_pages", {"page_numbers": [1]}), ""
-    )
-) == "invalid_name"
-assert reason_of(
-    lambda: gw.save_edit_result(source, gw.EditOperation("bilinmeyen"), "x")
-) == "unknown"
+    gw.SQLAlchemyDocumentRepository.add = fail
+    try:
+        assert reason_of_edit(lambda: save_edit(session, "sonuc")) == "conversion_failed"
+    finally:
+        gw.SQLAlchemyDocumentRepository.add = add
+    assert generated_files() == files_before
+    assert len(gw.fetch_library_documents()) == before
+    assert session.has_unsaved_changes
+
+    saved = save_edit(session, "sonuc")
+    assert not session.has_unsaved_changes
+
+    # Aynı ad ikinci kez: ilk dosya durur, yenisi başka adla yazılır.
+    first_bytes = saved.path.read_bytes()
+    again = save_edit(session, "sonuc.pdf")
+    assert again.path != saved.path
+    assert saved.path.read_bytes() == first_bytes
+
+    # Klasöre kayıt kütüphaneye girmez ve var olan dosyayı ezmez.
+    outside = save_edit(session, "disari", files)
+    assert outside.document_id is None and outside.path == files / "disari.pdf"
+    outside_bytes = outside.path.read_bytes()
+    try:
+        save_edit(session, "disari", files)
+    except FileExistsError:
+        pass
+    else:
+        raise AssertionError("var olan dosya ezilmemeli")
+    assert outside.path.read_bytes() == outside_bytes
+
+documents = {document.id: document for document in gw.fetch_library_documents()}
+assert len(documents) == before + 2
+document = documents[saved.document_id]
+assert document.display_name == "sonuc.pdf"
+assert document.generation_type == "pdf_edit"
+assert document.library_section == "generated"
+assert document.page_count == 5
+assert document.file_size == saved.path.stat().st_size
+assert Path(document.stored_path) == saved.path
+assert [page.rotation for page in PdfReader(saved.path).pages] == [90, 90, 0, 0, 0]
+assert Path(source).read_bytes() == source_bytes
 
 print("SCENARIO OK")
 """

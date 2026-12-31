@@ -106,13 +106,39 @@ class PageLayout:
         inked = [
             at
             for at, glyph in enumerate(glyphs)
-            if not self._placed[glyph_key(glyph)].is_space
+            if not self._is_space(glyph)
         ]
 
         if not inked:
             return None
 
         return TextSelection(glyphs[inked[0] : inked[-1] + 1])
+
+    def with_word_space(self, selection: TextSelection) -> TextSelection:
+        """Seçim silinince geride kalacak fazla boşlukla birlikte seçim."""
+        first, last = selection.glyphs[0], selection.glyphs[-1]
+        line, start = self._positions.get(glyph_key(first), (None, 0))
+        same_line, end = self._positions.get(glyph_key(last), (None, 0))
+
+        if line is None or line != same_line:
+            return selection
+
+        glyphs = self.lines[line].glyphs
+        before = glyphs[start - 1] if start else None
+        after = glyphs[end + 1] if end + 1 < len(glyphs) else None
+
+        if (
+            after is None
+            or not self._is_space(after)
+            or after.source != last.source
+            or (before is not None and not self._is_space(before))
+        ):
+            return selection
+
+        return TextSelection((*selection.glyphs, after))
+
+    def _is_space(self, glyph: Glyph) -> bool:
+        return self._placed[glyph_key(glyph)].is_space
 
     def find(self, text: str) -> tuple[TextSelection, ...]:
         """Bütün geçişler; ekranda yukarıdan aşağıya, aynı yükseklikte soldan

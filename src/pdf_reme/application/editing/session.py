@@ -2,9 +2,9 @@
 
 import unicodedata
 from collections import OrderedDict
-from collections.abc import Iterator
+from collections.abc import Hashable, Iterable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from threading import get_ident
 from typing import Self
@@ -16,27 +16,51 @@ from pdf_reme.application.document_layout.page_layout import (
 from pdf_reme.application.editing.backend import (
     CancelCheck,
     DocumentEditor,
+    PageChange,
     PageState,
+    PreparedEdit,
 )
 from pdf_reme.application.editing.editability import (
     EditAction,
     selection_decision,
 )
 from pdf_reme.application.editing.history import EditHistory
+from pdf_reme.application.editing.new_text import (
+    NewText,
+    PlacedText,
+    SelectedStyle,
+    TextFormat,
+)
+from pdf_reme.application.editing.pages import (
+    HistoryStep,
+    PageEditError,
+    PageEditReason,
+    PageId,
+    RenderSource,
+    SessionPage,
+)
 from pdf_reme.application.editing.refusal import (
     EditRefusalReason,
     EditRefusedError,
+    RefusalReason,
 )
 from pdf_reme.application.editing.result import EditResult, FontPolicy
 from pdf_reme.domain.document.page_content import PageContent
+from pdf_reme.domain.document.refusal import DocumentRefusalReason
 from pdf_reme.domain.document.selection import (
     GlyphKey,
     TextSelection,
     glyph_key,
 )
-from pdf_reme.domain.document.source import PageReference, StaleReferenceError
+from pdf_reme.domain.document.source import (
+    PageReference,
+    StaleReferenceError,
+)
+from pdf_reme.domain.document.text import Glyph
 
 _HISTORY_LIMIT = 200
+_QUARTER_TURN = 90
+_FULL_TURN = 360
 # 200.000 harflik en büyük sayfa düzeni ve arama dizinleriyle 360-530 MiB
 # tutar. Bellekte en çok o kadar harf kalır; gezinirken komşu sayfalar yeniden
 # okunmaz.
@@ -64,11 +88,41 @@ class AnalyzedPage:
     layout: PageLayout
 
 
+@dataclass(frozen=True, slots=True)
+class SelectionDescription:
+    """Seçilen metnin, değiştirilmeden önce arayüzde gösterilecek hali."""
+
+    # Boş değilse metin değiştirilemez.
+    reasons: frozenset[RefusalReason]
+    style: SelectedStyle | None = None
+    # Yeni metnin eni farklıysa onunla birlikte kayacak harfler.
+    following: tuple[Glyph, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class EditPreview:
+    """Doğrulanmış ama uygulanmamış değişiklik."""
+
+    source: RenderSource
+    result: EditResult | None
+
+
+_KEEP_FORMAT = TextFormat()
+_Order = tuple[PageId, ...]
+
+
 @dataclass(frozen=True, slots=True, eq=False)
-class _Change:
-    page_index: int
-    before: PageState
-    after: PageState
+class _Step:
+    """Geçmişin bir adımı: değişen sayfa halleri ve sıranın iki hali."""
+
+    pages: tuple[PageId, ...]
+    changes: tuple[PageChange, ...]
+    order_before: _Order
+    order_after: _Order
+
+    @property
+    def result(self) -> HistoryStep:
+        return HistoryStep(self.pages, self.order_before != self.order_after)
 
 
 def _never_cancelled() -> None:
@@ -83,8 +137,11 @@ class EditingSession:
         self._editor: DocumentEditor | None = editor
         self._thread = get_ident()
         self._is_busy = False
-        self._history = EditHistory[_Change](_HISTORY_LIMIT)
-        self._pages: OrderedDict[int, AnalyzedPage] = OrderedDict()
+        self._order = editor.source_order
+        self._history = EditHistory[_Step](_HISTORY_LIMIT)
+        self._pages: OrderedDict[PageId, AnalyzedPage] = OrderedDict()
+        # Önizlenen değişiklik uygulanırken yeniden hazırlanmaz.
+        self._prepared: tuple[Hashable, PreparedEdit] | None = None
 
     def __enter__(self) -> Self:
         return self
@@ -104,7 +161,19 @@ class EditingSession:
 
     @property
     def page_count(self) -> int:
-        return self._usable_editor().page_count
+        return len(self.order)
+
+    @property
+    def order(self) -> tuple[PageId, ...]:
+        """Sayfaların güncel sırası."""
+        self._usable_editor()
+
+        return self._order
+
+    @property
+    def text_restriction(self) -> DocumentRefusalReason | None:
+        """None değilse metin işlemleri reddedilir; sayfa işlemleri çalışır."""
+        return self._usable_editor().text_restriction
 
     @property
     def can_undo(self) -> bool:
@@ -119,52 +188,92 @@ class EditingSession:
         return not self._history.is_saved
 
     def page(
-        self, index: int, *, check_cancelled: CancelCheck = _never_cancelled
+        self, page_id: PageId, *, check_cancelled: CancelCheck = _never_cancelled
     ) -> AnalyzedPage:
         """Sayfanın güncel içeriği. Yalnızca istenen sayfa okunur."""
         with self._operation() as editor:
-            return self._analyzed_page(editor, index, check_cancelled)
+            self._require_page(page_id)
+
+            return self._analyzed_page(editor, page_id, check_cancelled)
+
+    def describe(self, page_id: PageId) -> SessionPage:
+        with self._operation() as editor:
+            self._require_page(page_id)
+
+            return editor.describe(page_id)
+
+    def render_source(self, page_id: PageId) -> RenderSource:
+        """Sayfayı güncel haliyle çizdirecek dosya. Belgenin bütünü diske
+        yazılmaz."""
+        with self._operation() as editor:
+            self._require_page(page_id)
+
+            return editor.render_source(page_id)
+
+    def describe_selection(
+        self,
+        selection: TextSelection,
+        *,
+        check_cancelled: CancelCheck = _never_cancelled,
+    ) -> SelectionDescription:
+        with self._operation() as editor:
+            content, selected = self._located(
+                editor, selection, check_cancelled
+            )
+            decision = selection_decision(
+                content, selection.glyphs, EditAction.REPLACE_TEXT
+            )
+
+            if not decision.is_allowed:
+                return SelectionDescription(decision.reasons)
+
+            try:
+                style, following = editor.describe_text(content, selected)
+            except EditRefusedError as error:
+                return SelectionDescription(error.reasons)
+
+            return SelectionDescription(
+                frozenset(),
+                style,
+                tuple(content.glyphs[index] for index in following),
+            )
+
+    def preview(
+        self,
+        selection: TextSelection,
+        text: str,
+        *,
+        format: TextFormat = _KEEP_FORMAT,
+        policy: FontPolicy = FontPolicy.KEEP_ORIGINAL,
+        check_cancelled: CancelCheck = _never_cancelled,
+    ) -> EditPreview:
+        """`replace` ile aynı denetimler; belge ve geçmiş değişmez. Çizim
+        dosyası bir sonraki işleme kadar geçerlidir."""
+        with self._operation() as editor:
+            edit = self._replacement(
+                editor, selection, text, format, policy, check_cancelled
+            )
+
+            return EditPreview(edit.source, edit.result)
 
     def replace(
         self,
         selection: TextSelection,
         text: str,
         *,
+        format: TextFormat = _KEEP_FORMAT,
         policy: FontPolicy = FontPolicy.KEEP_ORIGINAL,
         check_cancelled: CancelCheck = _never_cancelled,
     ) -> EditResult:
         """Yapılamayan değişiklik EditRefusedError, eski seçim
         StaleReferenceError verir."""
-        text = unicodedata.normalize("NFC", text)
-
-        if not all(map(_is_writable, text)):
-            raise EditRefusedError(EditRefusalReason.CONTROL_CHARACTER)
-
         with self._operation() as editor:
-            index = selection.page.index
-            selection.page.ensure_current(editor.page_reference(index))
-            content = self._analyzed_page(editor, index, check_cancelled).content
-            selected = _positions(content, selection)
-
-            if selection.text == text:
-                raise EditRefusedError(EditRefusalReason.NO_CHANGE)
-
-            decision = selection_decision(
-                content,
-                selection.glyphs,
-                EditAction.REPLACE_TEXT if text else EditAction.DELETE_TEXT,
+            edit = self._replacement(
+                editor, selection, text, format, policy, check_cancelled
             )
+            page = self._commit(editor, edit)
 
-            if not decision.is_allowed:
-                raise EditRefusedError(*decision.reasons)
-
-            edit = editor.replace_text(
-                content, selected, text, policy, check_cancelled
-            )
-            self._history.add(_Change(index, edit.before, edit.after))
-            self._pages.pop(index, None)
-
-            return edit.result
+            return replace(edit.result, page=page)
 
     def delete(
         self,
@@ -176,47 +285,190 @@ class EditingSession:
         aynı bilgi üst veride, eklerde veya başka sayfada kalabilir."""
         return self.replace(selection, "", check_cancelled=check_cancelled)
 
-    def undo(self) -> PageReference | None:
-        """Değişen sayfanın yeni sürümü; geri alınacak bir şey yoksa None."""
+    def added_texts(self, page_id: PageId) -> tuple[PlacedText, ...]:
+        """Bu oturumda sayfaya eklenen metinler, eklenme sırasıyla."""
         with self._operation() as editor:
-            change = self._history.next_undo
+            self._require_page(page_id)
 
-            if change is None:
-                return None
+            return editor.added_texts(page_id)
 
-            page = editor.restore(change.page_index, change.before)
-            self._history.undo()
-            self._pages.pop(change.page_index, None)
+    def measure_text(self, text: NewText) -> PlacedText:
+        with self._operation() as editor:
+            return editor.measure(_normalized(text))
+
+    def preview_added_texts(
+        self,
+        page_id: PageId,
+        texts: Iterable[NewText],
+        *,
+        check_cancelled: CancelCheck = _never_cancelled,
+    ) -> EditPreview:
+        """`set_added_texts` ile aynı denetimler; belge değişmez."""
+        with self._operation() as editor:
+            edit = self._addition(
+                editor,
+                page_id,
+                tuple(map(_normalized, texts)),
+                check_cancelled,
+            )
+
+            return EditPreview(edit.source, None)
+
+    def set_added_texts(
+        self,
+        page_id: PageId,
+        texts: Iterable[NewText],
+        *,
+        check_cancelled: CancelCheck = _never_cancelled,
+    ) -> None:
+        """Sayfaya eklenen metinlerin yeni hali: ekleme, değiştirme, taşıma ve
+        silme. Tek geçmiş adımıdır; değişiklik yoksa adım oluşmaz."""
+        with self._operation() as editor:
+            texts = tuple(map(_normalized, texts))
+
+            if texts != self._added(editor, page_id):
+                self._commit(
+                    editor,
+                    self._addition(editor, page_id, texts, check_cancelled),
+                )
+
+    def move_pages(self, page_ids: Iterable[PageId], position: int) -> None:
+        """Seçilen sayfalar kendi aralarındaki sırayla, kalan sayfaların
+        arasındaki `position` yerine taşınır."""
+        with self._operation():
+            moved = self._selected(page_ids)
+            rest = [page for page in self._order if page not in moved]
+            _require_position(position, len(rest))
+            order = (*rest[:position], *moved, *rest[position:])
+
+            if order != self._order:
+                self._record(moved, order)
+
+    def rotate_pages(self, page_ids: Iterable[PageId], degrees: int) -> None:
+        """Saat yönünde, sayfanın o anki açısına göre; tek geçmiş adımı."""
+        with self._operation() as editor:
+            pages = self._selected(page_ids)
+
+            if degrees % _QUARTER_TURN:
+                raise PageEditError(PageEditReason.INVALID_ANGLE)
+
+            if degrees % _FULL_TURN:
+                self._record(
+                    pages, self._order, editor.rotate(pages, degrees)
+                )
+
+    def delete_pages(self, page_ids: Iterable[PageId]) -> None:
+        with self._operation():
+            deleted = self._selected(page_ids)
+
+            if len(deleted) == len(self._order):
+                raise PageEditError(PageEditReason.ALL_PAGES)
+
+            self._record(
+                deleted,
+                tuple(page for page in self._order if page not in deleted),
+            )
+
+    def duplicate_pages(self, page_ids: Iterable[PageId]) -> tuple[PageId, ...]:
+        """Her kopya aslının hemen ardındadır ve ondan bağımsızdır."""
+        with self._operation() as editor:
+            sources = self._selected(page_ids)
+            copies = dict(zip(sources, editor.duplicate(sources), strict=True))
+            order = tuple(
+                page
+                for source in self._order
+                for page in (source, copies.get(source))
+                if page is not None
+            )
+            self._record(tuple(copies.values()), order)
+
+            return tuple(copies.values())
+
+    def insert_blank_page(self, position: int) -> PageId:
+        """Boyutu, önündeki (baştaysa ardındaki) sayfanın görünen boyutudur."""
+        with self._operation() as editor:
+            _require_position(position, len(self._order))
+            page = editor.add_blank(self._order[max(position - 1, 0)])
+            self._insert((page,), position)
 
             return page
 
-    def redo(self) -> PageReference | None:
+    def insert_pages(
+        self,
+        source: Path,
+        indexes: Iterable[int],
+        position: int,
+        *,
+        check_cancelled: CancelCheck = _never_cancelled,
+    ) -> tuple[PageId, ...]:
+        """Başka PDF'in 0 tabanlı sayfalarını verilen sırayla ekler."""
+        with self._operation() as editor:
+            _require_position(position, len(self._order))
+            pages = editor.insert(source, tuple(indexes), check_cancelled)
+            self._insert(pages, position)
+
+            return pages
+
+    def undo(self) -> HistoryStep | None:
+        """Geri alınan adım; geri alınacak bir şey yoksa None."""
+        with self._operation() as editor:
+            step = self._history.next_undo
+
+            if step is None:
+                return None
+
+            self._restore(
+                editor,
+                {change.page: change.before for change in step.changes},
+                step.order_before,
+            )
+            self._history.undo()
+
+            return step.result
+
+    def redo(self) -> HistoryStep | None:
         """`undo` gibi; yinelenecek bir şey yoksa None."""
         with self._operation() as editor:
-            change = self._history.next_redo
+            step = self._history.next_redo
 
-            if change is None:
+            if step is None:
                 return None
 
-            page = editor.restore(change.page_index, change.after)
+            self._restore(
+                editor,
+                {change.page: change.after for change in step.changes},
+                step.order_after,
+            )
             self._history.redo()
-            self._pages.pop(change.page_index, None)
 
-            return page
+            return step.result
 
     def discard_changes(self) -> None:
         """Belge kaynaktaki haline döner; geçmiş silinir."""
         with self._operation() as editor:
             editor.restore_all()
+            self._order = editor.source_order
             self._forget_changes()
 
     def save_as(
-        self, target: Path, *, check_cancelled: CancelCheck = _never_cancelled
+        self,
+        target: Path,
+        *,
+        marks_saved: bool = True,
+        check_cancelled: CancelCheck = _never_cancelled,
     ) -> None:
         """Yeni bir dosyaya yazar; kaynağın veya var olan bir dosyanın üzerine
-        yazılamaz. Oturum açık kalır."""
+        yazılamaz. Oturum açık kalır. Dosyanın kaydı daha sonra geri
+        alınabilecekse `marks_saved` kapatılır, kayıt kesinleşince
+        `mark_saved` çağrılır."""
         with self._operation() as editor:
-            editor.save(target, check_cancelled)
+            editor.save(target, self._order, check_cancelled)
+
+            if marks_saved:
+                self._history.mark_saved()
+
+    def mark_saved(self) -> None:
+        with self._operation():
             self._history.mark_saved()
 
     @contextmanager
@@ -242,6 +494,153 @@ class EditingSession:
 
         return self._editor
 
+    def _located(
+        self,
+        editor: DocumentEditor,
+        selection: TextSelection,
+        check_cancelled: CancelCheck,
+    ) -> tuple[PageContent, tuple[int, ...]]:
+        index = selection.page.index
+
+        if index not in self._order:
+            raise StaleReferenceError("Seçilen sayfa belgede yok.")
+
+        selection.page.ensure_current(editor.page_reference(index))
+        content = self._analyzed_page(editor, index, check_cancelled).content
+
+        return content, _positions(content, selection)
+
+    def _replacement(
+        self,
+        editor: DocumentEditor,
+        selection: TextSelection,
+        text: str,
+        format: TextFormat,
+        policy: FontPolicy,
+        check_cancelled: CancelCheck,
+    ) -> PreparedEdit:
+        text = unicodedata.normalize("NFC", text)
+
+        if not all(map(_is_writable, text)):
+            raise EditRefusedError(EditRefusalReason.CONTROL_CHARACTER)
+
+        content, selected = self._located(editor, selection, check_cancelled)
+        key = (content.page, selected, text, format, policy)
+
+        if (edit := self._already_prepared(key)) is not None:
+            return edit
+
+        if selection.text == text and format.is_empty:
+            raise EditRefusedError(EditRefusalReason.NO_CHANGE)
+
+        decision = selection_decision(
+            content,
+            selection.glyphs,
+            EditAction.REPLACE_TEXT if text else EditAction.DELETE_TEXT,
+        )
+
+        if not decision.is_allowed:
+            raise EditRefusedError(*decision.reasons)
+
+        self._prepared = None
+        edit = editor.prepare_text(
+            content, selected, text, format, policy, check_cancelled
+        )
+        self._prepared = key, edit
+
+        return edit
+
+    def _addition(
+        self,
+        editor: DocumentEditor,
+        page_id: PageId,
+        texts: tuple[NewText, ...],
+        check_cancelled: CancelCheck,
+    ) -> PreparedEdit:
+        self._require_page(page_id)
+        key = (editor.page_reference(page_id), texts)
+
+        if (edit := self._already_prepared(key)) is not None:
+            return edit
+
+        self._prepared = None
+        edit = editor.prepare_added_texts(page_id, texts, check_cancelled)
+        self._prepared = key, edit
+
+        return edit
+
+    def _added(
+        self, editor: DocumentEditor, page_id: PageId
+    ) -> tuple[NewText, ...]:
+        self._require_page(page_id)
+
+        return tuple(placed.text for placed in editor.added_texts(page_id))
+
+    def _already_prepared(self, key: Hashable) -> PreparedEdit | None:
+        if self._prepared is None or self._prepared[0] != key:
+            return None
+
+        return self._prepared[1]
+
+    def _commit(
+        self, editor: DocumentEditor, edit: PreparedEdit
+    ) -> PageReference:
+        page = editor.commit(edit)
+        self._prepared = None
+        self._record(
+            (edit.page,),
+            self._order,
+            (PageChange(edit.page, edit.before, edit.after),),
+        )
+
+        return page
+
+    def _require_page(self, page_id: PageId) -> None:
+        if page_id not in self._order:
+            raise IndexError(f"Sayfa yok: {page_id}")
+
+    def _selected(self, page_ids: Iterable[PageId]) -> tuple[PageId, ...]:
+        """Seçilen sayfalar, tekrarsız ve belgedeki sırasıyla."""
+        wanted = set(page_ids)
+
+        if not wanted:
+            raise PageEditError(PageEditReason.NO_PAGES)
+
+        if not wanted.issubset(self._order):
+            raise PageEditError(PageEditReason.UNKNOWN_PAGE)
+
+        return tuple(page for page in self._order if page in wanted)
+
+    def _insert(self, pages: tuple[PageId, ...], position: int) -> None:
+        order = (*self._order[:position], *pages, *self._order[position:])
+        self._record(pages, order)
+
+    def _record(
+        self,
+        pages: tuple[PageId, ...],
+        order: tuple[PageId, ...],
+        changes: tuple[PageChange, ...] = (),
+    ) -> None:
+        self._history.add(_Step(pages, changes, self._order, order))
+        self._order = order
+        self._forget_pages(change.page for change in changes)
+
+    def _restore(
+        self,
+        editor: DocumentEditor,
+        states: dict[PageId, PageState],
+        order: tuple[PageId, ...],
+    ) -> None:
+        if states:
+            editor.restore(states)
+
+        self._order = order
+        self._forget_pages(states)
+
+    def _forget_pages(self, pages: Iterable[PageId]) -> None:
+        for page in pages:
+            self._pages.pop(page, None)
+
     def _analyzed_page(
         self, editor: DocumentEditor, index: int, check_cancelled: CancelCheck
     ) -> AnalyzedPage:
@@ -259,7 +658,8 @@ class EditingSession:
         return self._pages[index]
 
     def _forget_changes(self) -> None:
-        self._history = EditHistory[_Change](_HISTORY_LIMIT)
+        self._prepared = None
+        self._history = EditHistory[_Step](_HISTORY_LIMIT)
         self._pages.clear()
 
     def _evict_pages(self) -> None:
@@ -290,6 +690,15 @@ def _positions(
         raise StaleReferenceError("Seçim sayfanın güncel içeriğine ait değil.")
 
     return tuple(found[glyph_key(glyph)] for glyph in selection.glyphs)
+
+
+def _require_position(position: int, count: int) -> None:
+    if not 0 <= position <= count:
+        raise PageEditError(PageEditReason.INVALID_POSITION)
+
+
+def _normalized(text: NewText) -> NewText:
+    return replace(text, text=unicodedata.normalize("NFC", text.text))
 
 
 def _is_writable(character: str) -> bool:

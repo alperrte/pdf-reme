@@ -4,29 +4,37 @@
 her harf yerinde ve yeni metin seçimin yerinde mi; yeni metin gerçekten
 görünüyor, okunuyor ve başka içeriğe değmiyor mu?"""
 
-import unicodedata
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from itertools import takewhile
-from math import ceil
+from math import ceil, isclose
 from pathlib import Path
 
 import numpy as np
 
-from pdf_reme.application.compression.errors import CompressionError
+from pdf_reme.application.editing.new_text import TextFormat
 from pdf_reme.application.editing.refusal import (
     EditRefusalReason,
     EditRefusedError,
 )
 from pdf_reme.application.editing.result import FontPolicy
-from pdf_reme.domain.document.refusal import DocumentRefusedError
 from pdf_reme.domain.document.selection import glyph_key
 from pdf_reme.domain.document.source import (
-    ResourceReference,
     SourceReference,
 )
-from pdf_reme.domain.document.text import Glyph, TextStyle, Unresolved
+from pdf_reme.domain.document.text import (
+    Glyph,
+)
 from pdf_reme.infrastructure.pdf.editing.font_check import check_fonts
+from pdf_reme.infrastructure.pdf.editing.glyph_check import (
+    READ_ERRORS,
+    are_same_letters,
+    compact,
+    has_color,
+    is_near,
+    is_on_page,
+    joined,
+)
 from pdf_reme.infrastructure.pdf.editing.movement_check import (
     movable_letters,
 )
@@ -41,31 +49,22 @@ from pdf_reme.infrastructure.pdf.editing.page_view import (
     user_quads,
 )
 from pdf_reme.infrastructure.pdf.editing.pixel_area import PixelArea
-from pdf_reme.infrastructure.pdf.editing.qt_text import qt_text_between
+from pdf_reme.infrastructure.pdf.editing.qt_text import (
+    qt_has_text_at,
+    qt_text_between,
+)
 from pdf_reme.infrastructure.pdf.editing.text_collision import (
     EditSide,
     inked,
     text_problem,
 )
-from pdf_reme.infrastructure.pdf.pdf_image_usage import PDF_OBJECT_ERRORS
 
-# Punto.
-_POSITION_TOLERANCE = 0.01
 # Bundan küçük fark kayma değil, hesap yuvarlamasıdır.
 _ROUNDOFF = 0.001
-# Harfin görünen alanın dışına taşabilecek payı; yüksekliğine oranla.
-_OVERFLOW = 0.1
+# İstenen yazı boyutuna oranla.
+_SIZE_TOLERANCE = 1e-3
 # Harf çiziminin kutusundan taşabileceği en büyük pay; yüksekliğine oranla.
 _OVERHANG = 0.3
-# PDFium satır sonundaki tireyi denetim karakteriyle verir. Tireyi kendi
-# okuyucumuz ayrıca denetler.
-_HYPHENS = dict.fromkeys(map(ord, "-\u00ad\u2010\u2011\x02\ufffe"))
-_READ_ERRORS = (
-    *PDF_OBJECT_ERRORS,
-    KeyError,
-    CompressionError,
-    DocumentRefusedError,
-)
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,11 +84,13 @@ def check_text_edit(
     selected: Sequence[Glyph],
     text: str,
     policy: FontPolicy,
+    format: TextFormat,
     *,
     check_cancelled: Callable[[], None],
 ) -> None:
     """`before` ve `after`: sayfanın tek sayfalık kopyaları. `selected`:
-    `before` sayfasında seçilen harfler. İstenenden başka bir sonuç
+    `before` sayfasında seçilen harfler. `format`: yeni metnin seçimden
+    ayrılması istenen özellikleri. İstenenden başka bir sonuç
     EditRefusedError verir."""
     try:
         with (
@@ -97,17 +98,18 @@ def check_text_edit(
             PageView.open(after, check_cancelled) as new,
         ):
             chosen = _located(old, selected)
-            _check_content(old, new, chosen, check_cancelled)
-            letters = _check_letters(old, new, chosen)
+            _check_content(old, new, chosen, format, check_cancelled)
+            letters = _check_letters(old, new, chosen, format)
 
-            if _joined(letters.written) != text:
+            if joined(letters.written) != text:
                 raise EditRefusedError(EditRefusalReason.TEXT_MISMATCH)
 
-            check_fonts(new, chosen, letters.written, policy)
+            _check_format(new, letters.written, format)
+            check_fonts(old, new, chosen, letters.written, policy, format)
             _check_view(old, new, chosen, letters)
             _check_reading(before, old, chosen)
             _check_reading(after, new, letters.written)
-    except _READ_ERRORS as error:
+    except READ_ERRORS as error:
         raise EditRefusedError(EditRefusalReason.INVALID_OUTPUT) from error
 
 
@@ -134,6 +136,7 @@ def _check_content(
     old: PageView,
     new: PageView,
     chosen: Sequence[Glyph],
+    format: TextFormat,
     check_cancelled: Callable[[], None],
 ) -> None:
     if not is_rest_unchanged(
@@ -142,6 +145,7 @@ def _check_content(
         chosen[0].source.form_path,
         {glyph.source.instruction for glyph in chosen},
         check_cancelled,
+        may_change_color=format.color is not None,
     ):
         raise EditRefusedError(EditRefusalReason.UNSELECTED_CONTENT_CHANGED)
 
@@ -150,6 +154,7 @@ def _check_letters(
     old: PageView,
     new: PageView,
     chosen: Sequence[Glyph],
+    format: TextFormat,
 ) -> _Letters:
     """Kalan her harf aynı ve yerinde, yeni harfler seçimin başladığı yerden
     ardışık olmalıdır."""
@@ -175,13 +180,13 @@ def _check_letters(
 
     written = list(glyphs[at : at + size])
     rest = [*glyphs[:at], *glyphs[at + size :]]
-    end = _check_placement(anchor, written)
+    end = _check_placement(anchor, written, format)
     places, found = user_quads(kept), user_quads(rest)
     moved = _moved(old, replaced, kept, found - places, end - _end(last))
     # Metnin devamı bilerek, yeni metnin bittiği yeri izler.
     places[moved] += end - _end(last)
 
-    if not _are_same_letters(kept, rest) or not _is_near(places, found):
+    if not are_same_letters(kept, rest) or not is_near(places, found):
         raise EditRefusedError(EditRefusalReason.UNSELECTED_TEXT_CHANGED)
 
     old_commands = {glyph.source for glyph in chosen}
@@ -233,15 +238,25 @@ def _moved(
     return moved
 
 
-def _check_placement(anchor: Glyph, written: Sequence[Glyph]) -> np.ndarray:
+def _check_placement(
+    anchor: Glyph, written: Sequence[Glyph], format: TextFormat
+) -> np.ndarray:
     """Yeni metnin bittiği yer."""
     end = _start(anchor)
-    style = _without_font(anchor.style)
+    # Değişmesi istenen özellikleri `_check_format`, fontu `check_fonts`
+    # denetler.
+    changing = {"font": anchor.style.font}
+
+    if format.size is not None:
+        changing["size"] = anchor.style.size
+
+    if format.color is not None:
+        changing["fill_color"] = anchor.style.fill_color
 
     for glyph in written:
         if (
-            not _is_near(_start(glyph), end)
-            or _without_font(glyph.style) != style
+            not is_near(_start(glyph), end)
+            or replace(glyph.style, **changing) != anchor.style
             or glyph.reasons - anchor.reasons
         ):
             raise EditRefusedError(EditRefusalReason.TEXT_MISMATCH)
@@ -251,30 +266,23 @@ def _check_placement(anchor: Glyph, written: Sequence[Glyph]) -> np.ndarray:
     return end
 
 
-def _are_same_letters(old: Sequence[Glyph], new: Sequence[Glyph]) -> bool:
-    """Font, sayfadaki adıyla karşılaştırılır; adın gösterdiği kaynağın aynı
-    olduğunu `is_rest_unchanged` kanıtlar."""
-    same_styles: dict[tuple[int, int], bool] = {}
+def _check_format(
+    view: PageView, written: Sequence[Glyph], format: TextFormat
+) -> None:
+    """Yeni harfler istenen boyutta ve renkte mi?"""
+    for glyph in written:
+        if format.color is not None and not has_color(glyph, format.color):
+            raise EditRefusedError(EditRefusalReason.TEXT_MISMATCH)
 
-    for first, second in zip(old, new, strict=True):
-        if (first.code, first.text, first.reasons) != (
-            second.code,
-            second.text,
-            second.reasons,
-        ):
-            return False
+        if format.size is not None:
+            size = view.visible_size(glyph)
 
-        styles = id(first.style), id(second.style)
+            if size is None or not isclose(
+                size, format.size, rel_tol=_SIZE_TOLERANCE
+            ):
+                raise EditRefusedError(EditRefusalReason.TEXT_MISMATCH)
 
-        if styles not in same_styles:
-            same_styles[styles] = _font_name(first.style) == _font_name(
-                second.style
-            ) and _without_font(first.style) == _without_font(second.style)
 
-        if not same_styles[styles]:
-            return False
-
-    return True
 
 
 def _check_view(
@@ -286,11 +294,11 @@ def _check_view(
     moved = [
         pair
         for pair in letters.moved
-        if inked(pair) and _is_on_page(old, pair[0])
+        if inked(pair) and is_on_page(old, pair[0])
     ]
     shown = [*inked(letters.written), *(glyph for _, glyph in moved)]
 
-    if not all(_is_on_page(new, glyph) for glyph in shown):
+    if not all(is_on_page(new, glyph) for glyph in shown):
         raise EditRefusedError(EditRefusalReason.OUTSIDE_VISIBLE_AREA)
 
     replaced = [*inked(chosen), *(glyph for glyph, _ in moved)]
@@ -348,41 +356,15 @@ def _check_reading(
         return
 
     first, last = view.quads((visible[0], visible[-1]))
-    read = qt_text_between(path, first, last, view.size)
+    text = joined(glyphs)
 
-    if _compact(_joined(glyphs)) not in _compact(read):
+    if compact(text) not in compact(
+        qt_text_between(path, first, last, view.size)
+    ) and not qt_has_text_at(path, text, first, last, view.size):
         raise EditRefusedError(EditRefusalReason.TEXT_MISMATCH)
 
 
-def _compact(text: str) -> str:
-    folded = unicodedata.normalize("NFKC", text).translate(_HYPHENS)
 
-    return "".join(folded.split())
-
-
-def _joined(glyphs: Iterable[Glyph]) -> str:
-    """Bilinmeyen harf hiçbir metne eşit değildir."""
-    return "".join(
-        glyph.text if isinstance(glyph.text, str) else "\N{REPLACEMENT CHARACTER}"
-        for glyph in glyphs
-    )
-
-
-def _is_on_page(view: PageView, glyph: Glyph) -> bool:
-    """Harfin iki yan kenarının ortası görünen alanda mı? Kırpma alanını
-    çizim denetimi yakalar."""
-    ((low_left, low_right, high_right, high_left),) = user_quads([glyph])
-    box = view.content.geometry.visible_box
-    margin = _OVERFLOW * np.abs(high_left - low_left).max()
-
-    return all(
-        box.left - margin <= x <= box.right + margin
-        and box.bottom - margin <= y <= box.top + margin
-        for x, y in (
-            (low_left + high_left) / 2,
-            (low_right + high_right) / 2,
-        )
-    )
 
 
 def _start(glyph: Glyph) -> np.ndarray:
@@ -393,23 +375,10 @@ def _end(glyph: Glyph) -> np.ndarray:
     return _start(glyph) + (glyph.advance.x, glyph.advance.y)
 
 
-def _is_near(first: np.ndarray, second: np.ndarray) -> bool:
-    return bool((np.abs(first - second) <= _POSITION_TOLERANCE).all())
-
 
 def _follows(change: np.ndarray, shift: np.ndarray) -> bool:
     """Değişim, yerinde kalmaktan çok `shift` kadar kaymaya mı yakın?"""
     return (
-        _is_near(change, shift)
+        is_near(change, shift)
         and np.abs(change - shift).max() < np.abs(change).max()
     )
-
-
-def _font_name(style: TextStyle) -> object:
-    font = style.font
-
-    return font.name if isinstance(font, ResourceReference) else font
-
-
-def _without_font(style: TextStyle) -> TextStyle:
-    return replace(style, font=Unresolved.UNKNOWN)

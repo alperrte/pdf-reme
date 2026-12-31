@@ -25,6 +25,9 @@ class SourcePage:
     pdf: Pdf
     index: int
     rotation: int = 0
+    # Aynı sayfa birkaç kez alınırsa bağlantı ve yer imleri buna gider;
+    # hiçbiri işaretli değilse ilkine.
+    is_primary: bool = False
 
 
 @dataclass(frozen=True)
@@ -45,18 +48,25 @@ def blank_page_like(page: Page) -> BlankPage:
 
 
 def write_pages(parts: Sequence[SourcePage | BlankPage], target: Path) -> Path:
+    with staged_output(target) as candidate, assemble(parts) as pdf:
+        save_assembled(pdf, parts, candidate)
+
+    return target
+
+
+def save_assembled(
+    pdf: Pdf, parts: Sequence[SourcePage | BlankPage], path: Path
+) -> None:
+    """`assemble` sonucunu, kaynakların en yeni sürümünden eski olmayacak
+    şekilde yazar."""
     versions = [
         part.pdf.pdf_version for part in parts if isinstance(part, SourcePage)
     ]
-
-    with staged_output(target) as candidate, assemble(parts) as pdf:
-        pdf.save(
-            candidate,
-            min_version=max(versions, default=""),
-            object_stream_mode=pikepdf.ObjectStreamMode.generate,
-        )
-
-    return target
+    pdf.save(
+        path,
+        min_version=max(versions, default=""),
+        object_stream_mode=pikepdf.ObjectStreamMode.generate,
+    )
 
 
 def assemble(parts: Sequence[SourcePage | BlankPage]) -> Pdf:
@@ -69,7 +79,7 @@ def assemble(parts: Sequence[SourcePage | BlankPage]) -> Pdf:
     """
     target = Pdf.new()
     sources: dict[int, _SourceCopy] = {}
-    copies: list[tuple[Page, Page]] = []
+    added: list[tuple[_SourceCopy, int, Page]] = []
 
     for part in parts:
         if isinstance(part, BlankPage):
@@ -79,10 +89,8 @@ def assemble(parts: Sequence[SourcePage | BlankPage]) -> Pdf:
         source = sources.setdefault(
             id(part.pdf), _SourceCopy(part.pdf, target)
         )
-        page, first = source.add_page(part.index)
-
-        if first is not None:
-            copies.append((page, first))
+        page = source.add_page(part.index, part.is_primary)
+        added.append((source, part.index, page))
 
         if part.rotation:
             page.rotate(part.rotation, relative=True)
@@ -93,8 +101,10 @@ def assemble(parts: Sequence[SourcePage | BlankPage]) -> Pdf:
         source.copy_layers()
         source.copy_outline()
 
-    for page, first in copies:
-        if Name.Annots in first.obj:
+    for source, index, page in added:
+        first = source.primary(index)
+
+        if page.obj.objgen != first.obj.objgen and Name.Annots in first.obj:
             target.acroform.fix_copied_annotations(
                 page, first, target.acroform
             )
@@ -113,12 +123,11 @@ class _SourceCopy:
     def __init__(self, source: Pdf, target: Pdf) -> None:
         self._source = source
         self._target = target
-        # Kaynak sayfa sırası -> hedefteki ilk kopyası
+        # Kaynak sayfa sırası -> hedefteki asıl kopyası
         self._pages: dict[int, Page] = {}
         self._destinations = _Destinations(source)
 
-    def add_page(self, index: int) -> tuple[Page, Page | None]:
-        """Eklenen sayfa ve sayfa daha önce eklendiyse ilk kopyası."""
+    def add_page(self, index: int, is_primary: bool) -> Page:
         self._target.pages.append(self._source.pages[index])
         page = self._target.pages[-1]
 
@@ -127,9 +136,15 @@ class _SourceCopy:
             if key in page.obj:
                 del page.obj[key]
 
-        first = self._pages.setdefault(index, page)
+        if is_primary:
+            self._pages[index] = page
+        else:
+            self._pages.setdefault(index, page)
 
-        return page, None if first is page else first
+        return page
+
+    def primary(self, index: int) -> Page:
+        return self._pages[index]
 
     def relink_annotations(self) -> None:
         """Bağlantıları çıktının sayfalarına bağlar.

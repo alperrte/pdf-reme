@@ -35,6 +35,7 @@ def test_startup_does_not_load_image_libraries():
     [
         "pdf_reme.infrastructure.pdf.bates.preview",
         "pdf_reme.infrastructure.pdf.color.gray_images",
+        "pdf_reme.infrastructure.pdf.editing.pdf_document_editor",
         "pdf_reme.infrastructure.pdf.enhancement.page_enhancer",
         "pdf_reme.infrastructure.pdf.large_image_codec",
     ],

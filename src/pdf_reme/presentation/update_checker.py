@@ -12,16 +12,19 @@ from PySide6.QtNetwork import (
     QNetworkRequest,
 )
 
+from pdf_reme.presentation import app_settings
 from pdf_reme.presentation.app_info import (
     APP_NAME,
     APP_VERSION,
     GITHUB_LATEST_API_URL,
+    GITHUB_RELEASES_API_URL,
     GITHUB_RELEASES_URL,
 )
 from pdf_reme.presentation.runtime_paths import (
     InstallationKind,
     installation_kind,
 )
+from pdf_reme.shared import semver
 
 _TIMEOUT_MS = 8000
 _MAX_PACKAGE_BYTES = 1024**3
@@ -30,7 +33,8 @@ _MAX_REDIRECTS = 5
 _HTTP_OK = 200
 _HTTP_NOT_FOUND = 404
 _CHECKSUMS_NAME = "SHA256SUMS.txt"
-_VERSION_TAG = re.compile(r"v\d+\.\d+\.\d+", re.ASCII)
+# Ön sürüm kanalının taradığı en yeni yayın sayısı.
+_LIST_PAGE_SIZE = 30
 _DIGEST = re.compile(r"sha256:([0-9a-fA-F]{64})")
 _CHECKSUM_LINE = re.compile(r"([0-9a-fA-F]{64}) [ *](.+)")
 _SETUP_SUFFIX = "Setup.exe"
@@ -81,6 +85,9 @@ class UpdateResult:
     notes: str = ""
     packages: tuple[UpdatePackage, ...] = ()
     package_error: PackageError | None = None
+    # Sunulan sürüm ayrı kimlikte (kararlı <-> ön sürüm) kurulur; çalışan
+    # kurulumun üzerine uygulanmaz.
+    side_by_side: bool = False
 
 
 def is_github_download_url(url: QUrl) -> bool:
@@ -91,31 +98,10 @@ def is_github_download_url(url: QUrl) -> bool:
     )
 
 
-def parse_version(text: str) -> tuple[int, ...]:
-    """'v1.2.10' -> (1, 2, 10); '1.4.0-beta' -> (1, 4, 0)."""
-    numbers: list[int] = []
-
-    # Ön sürüm/derleme eki ('-beta.1', '+abc') sürüm sayılarına katılmaz.
-    core = re.split(r"[-+]", text.strip().lstrip("vV"), maxsplit=1)[0]
-
-    for part in core.split("."):
-        match = re.match(r"\d+", part)
-
-        if match is None:
-            break
-
-        numbers.append(int(match.group()))
-
-    return tuple(numbers)
-
-
 def is_newer(tag: str, current: str = APP_VERSION) -> bool:
-    latest = parse_version(tag)
+    latest = semver.parse(tag.removeprefix("v"))
 
-    if not latest:
-        return False
-
-    return latest > parse_version(current)
+    return latest is not None and latest > semver.require(current)
 
 
 def _release_page(url: object) -> str:
@@ -203,52 +189,119 @@ def _packages(
     return tuple(packages), None
 
 
+def _releases(body: bytes, prereleases: bool) -> list | None:
+    """Ön sürüm kanalı yayın listesini, kararlı kanal tek yayını okur; yanıt
+    kanala uymuyorsa None."""
+    try:
+        payload = json.loads(body.decode("utf-8"))
+
+    except ValueError:
+        return None
+
+    if prereleases:
+        return payload if isinstance(payload, list) else None
+
+    if isinstance(payload, dict) and "tag_name" in payload:
+        return [payload]
+
+    return None
+
+
+def _release_version(
+    release: object, prereleases: bool
+) -> semver.Version | None:
+    """Sunulabilecek yayının sürümü; taslak, tanınmayan etiket ve etiketiyle
+    çelişen 'prerelease' işareti sayılmaz."""
+    if not isinstance(release, dict) or release.get("draft"):
+        return None
+
+    tag = str(release.get("tag_name"))
+    version = semver.parse(tag.removeprefix("v"))
+
+    if (
+        version is None
+        or not tag.startswith("v")
+        or bool(release.get("prerelease")) != version.is_prerelease
+        or (version.is_prerelease and not prereleases)
+    ):
+        return None
+
+    return version
+
+
+def _offer(
+    found: list[tuple[semver.Version, dict]], current: str
+) -> tuple[semver.Version, dict] | None:
+    newer = [item for item in found if is_newer(item[1]["tag_name"], current)]
+
+    # Kararlı uygulamada bekleyen kararlı güncelleme ön sürümden önce gelir.
+    if not semver.require(current).is_prerelease:
+        newer = [
+            item for item in newer if not item[0].is_prerelease
+        ] or newer
+
+    return max(newer, key=lambda item: item[0], default=None)
+
+
 def interpret_response(
     status_code: int,
     body: bytes,
     current: str = APP_VERSION,
     kind: InstallationKind | None = None,
     checksums: bytes = b"",
+    prereleases: bool | None = None,
 ) -> UpdateResult:
-    """GitHub 'releases/latest' yanıtını sonuca çevirir (ağ gerektirmez)."""
+    """GitHub yayın yanıtını sonuca çevirir (ağ gerektirmez).
+
+    `prereleases` verilmezse kanal çalışan sürümden belirlenir.
+    """
     if status_code == _HTTP_NOT_FOUND:
         return UpdateResult(STATUS_NO_RELEASE)
 
     if status_code != _HTTP_OK:
         return UpdateResult(STATUS_ERROR)
 
-    try:
-        payload = json.loads(body.decode("utf-8"))
-        tag = str(payload["tag_name"])
+    running = semver.require(current)
 
-    except (ValueError, KeyError, TypeError):
+    if prereleases is None:
+        prereleases = running.is_prerelease
+
+    releases = _releases(body, prereleases)
+
+    if releases is None:
         return UpdateResult(STATUS_ERROR)
 
-    # Yalnızca tam 'vX.Y.Z' etiketli, kararlı yayınlar sunulur.
-    if (
-        payload.get("draft")
-        or payload.get("prerelease")
-        or not _VERSION_TAG.fullmatch(tag)
-    ):
-        return UpdateResult(STATUS_UP_TO_DATE, version=current)
+    if not releases:
+        return UpdateResult(STATUS_NO_RELEASE)
 
-    version = tag.removeprefix("v")
+    found = [
+        (version, release)
+        for release in releases
+        if (version := _release_version(release, prereleases))
+    ]
+    offered = _offer(found, current)
 
-    if not is_newer(tag, current):
-        return UpdateResult(STATUS_UP_TO_DATE, version=version)
+    if offered is None:
+        latest = max((version for version, _ in found), default=running)
+        return UpdateResult(STATUS_UP_TO_DATE, version=str(latest))
 
+    version, release = offered
     packages, package_error = _packages(
-        tag, payload.get("assets"), kind or installation_kind(), checksums
+        release["tag_name"],
+        release.get("assets"),
+        kind or installation_kind(),
+        checksums,
     )
 
     return UpdateResult(
         STATUS_UPDATE_AVAILABLE,
-        version=version,
-        url=_release_page(payload.get("html_url")),
-        published=_published(payload.get("published_at")),
-        notes=str(payload.get("body") or ""),
+        version=str(version),
+        url=_release_page(release.get("html_url")),
+        published=_published(release.get("published_at")),
+        notes=str(release.get("body") or ""),
         packages=packages,
         package_error=package_error,
+        side_by_side=version.is_prerelease != running.is_prerelease,
     )
 
 
@@ -261,12 +314,15 @@ def _request(url: QUrl) -> QNetworkRequest:
 
 
 class UpdateChecker(QObject):
-    """GitHub'daki son yayını sorgular.
+    """GitHub'daki yayınları sorgular.
+
+    Kararlı kanal yalnızca son kararlı yayını, ön sürüm kanalı yayın listesini
+    okur. Ön sürüm uygulaması her zaman ön sürüm kanalındadır; kararlı
+    uygulama yalnızca kullanıcı seçerse.
 
     Yalnızca `check()` çağrıldığında (kullanıcı düğmesi ya da 'açılışta
-    denetle' ayarı) istek atılır: son yayının bilgisi, yeni sürüm varsa
-    ayrıca o yayının `SHA256SUMS.txt` dosyası. Kullanıcıya dair veri
-    gönderilmez.
+    denetle' ayarı) istek atılır: yayın bilgisi, yeni sürüm varsa ayrıca o
+    yayının `SHA256SUMS.txt` dosyası. Kullanıcıya dair veri gönderilmez.
     """
 
     finished = Signal(object)
@@ -276,6 +332,12 @@ class UpdateChecker(QObject):
         parent: QObject | None = None,
         *,
         api_url: str = GITHUB_LATEST_API_URL,
+        list_url: str = (
+            f"{GITHUB_RELEASES_API_URL}?per_page={_LIST_PAGE_SIZE}"
+        ),
+        opted_into_prereleases: Callable[
+            [], bool
+        ] = app_settings.prerelease_updates,
         releases_url: str = GITHUB_RELEASES_URL,
         allows_url: Callable[[QUrl], bool] = is_github_download_url,
         current_version: str = APP_VERSION,
@@ -285,6 +347,9 @@ class UpdateChecker(QObject):
 
         self._manager = QNetworkAccessManager(self)
         self._api_url = api_url
+        self._list_url = list_url
+        self._opted_into_prereleases = opted_into_prereleases
+        self._prereleases = False
         self._releases_url = releases_url
         self._allows_url = allows_url
         self._current_version = current_version
@@ -302,7 +367,13 @@ class UpdateChecker(QObject):
         if self._reply is not None:
             return
 
-        request = _request(QUrl(self._api_url))
+        # Ayar uygulama açıkken değişebilir; her denetimde yeniden okunur.
+        self._prereleases = (
+            semver.require(self._current_version).is_prerelease
+            or self._opted_into_prereleases()
+        )
+        url = self._list_url if self._prereleases else self._api_url
+        request = _request(QUrl(url))
         request.setRawHeader(b"Accept", b"application/vnd.github+json")
         request.setAttribute(
             QNetworkRequest.Attribute.RedirectPolicyAttribute,
@@ -346,6 +417,7 @@ class UpdateChecker(QObject):
             current=self._current_version,
             kind=self._kind,
             checksums=checksums,
+            prereleases=self._prereleases,
         )
 
     def _on_release(self, reply: QNetworkReply) -> None:

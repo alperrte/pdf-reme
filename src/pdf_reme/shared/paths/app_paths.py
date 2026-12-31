@@ -1,15 +1,15 @@
 import sys
 from pathlib import Path
 
-APP_NAME = "PDF-REME"
+from pdf_reme.shared.app_identity import IDENTITY
 
 
 def get_app_data_dir() -> Path:
     if sys.platform == "win32":
-        return Path.home() / "Documents" / APP_NAME
+        return Path.home() / "Documents" / IDENTITY.name
 
     if sys.platform.startswith("linux"):
-        return Path.home() / "Documents" / APP_NAME
+        return Path.home() / "Documents" / IDENTITY.name
 
     raise RuntimeError(
         f"Desteklenmeyen işletim sistemi: {sys.platform}"

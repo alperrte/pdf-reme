@@ -14,13 +14,17 @@ from pdf_reme.application.services.page_selection_parser import (
     PageSelectionParser,
 )
 from pdf_reme.application.use_cases.split_pdf import SplitPdfUseCase
+from pdf_reme.domain.document.refusal import (
+    DocumentRefusalReason,
+    DocumentRefusedError,
+)
 from pdf_reme.infrastructure.conversion.pdf_to_image_service import (
     PdfToImageService,
 )
-from pdf_reme.infrastructure.pdf.pdf_merge_service import PdfMergeService
-from pdf_reme.infrastructure.pdf.pdf_page_edit_service import (
-    PdfPageEditService,
+from pdf_reme.infrastructure.pdf.editing.pdf_document_editor import (
+    open_session,
 )
+from pdf_reme.infrastructure.pdf.pdf_merge_service import PdfMergeService
 from pdf_reme.infrastructure.pdf.pdf_split_service import PdfSplitService
 
 
@@ -68,7 +72,9 @@ def merge(source, folder):
 
 
 def delete_page(source, folder):
-    PdfPageEditService().delete_pages(source, [1], folder / "out.pdf")
+    with open_session(source) as session:
+        session.delete_pages(session.order[:1])
+        session.save_as(folder / "out.pdf")
 
 
 def convert_to_images(source, folder):
@@ -88,7 +94,6 @@ OPERATIONS = [
     extract,
     split,
     merge,
-    delete_page,
     convert_to_images,
     select_pages,
 ]
@@ -102,11 +107,27 @@ def folder(tmp_path):
     return path
 
 
-@pytest.mark.parametrize("operation", OPERATIONS)
-@pytest.mark.parametrize(
+DAMAGES = pytest.mark.parametrize(
     ("damage", "declared"),
     [(lost_page, 3), (unreadable_page, 3), (lost_branch, 3), (None, 5)],
 )
+
+
+@DAMAGES
+def test_missing_pages_stop_the_editor(tmp_path, folder, damage, declared):
+    source = three_pages(tmp_path / "source.pdf", damage, declared)
+    before = source.read_bytes()
+
+    with pytest.raises(DocumentRefusedError) as error:
+        delete_page(source, folder)
+
+    assert error.value.reason == DocumentRefusalReason.CORRUPT
+    assert not list(folder.iterdir())
+    assert source.read_bytes() == before
+
+
+@pytest.mark.parametrize("operation", OPERATIONS)
+@DAMAGES
 def test_missing_pages_stop_the_operation(
     tmp_path, folder, operation, damage, declared
 ):
@@ -121,7 +142,7 @@ def test_missing_pages_stop_the_operation(
     assert source.read_bytes() == before
 
 
-@pytest.mark.parametrize("operation", OPERATIONS[:-1])
+@pytest.mark.parametrize("operation", [*OPERATIONS[:-1], delete_page])
 def test_healthy_document_is_processed(tmp_path, folder, operation):
     operation(three_pages(tmp_path / "source.pdf"), folder)
 

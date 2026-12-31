@@ -18,6 +18,7 @@ from pdf_reme.infrastructure.pdf.fonts.substitution import (
     SubstitutionError,
     SubstitutionProblem,
     embed,
+    loses_italic,
     substitute,
 )
 
@@ -35,8 +36,27 @@ _STYLES = {
         FontStyle(is_serif=True, is_bold=True),
         "LiberationSerif-Bold",
     ),
-    # Eğik dosya paketlenmez; eğik yazı dik yazılır.
-    "italic": (FontStyle(is_italic=True), "LiberationSans-Regular"),
+    "italic": (FontStyle(is_italic=True), "LiberationSans-Italic"),
+    "italic serif": (
+        FontStyle(is_serif=True, is_italic=True),
+        "LiberationSerif-Italic",
+    ),
+    "italic mono": (
+        FontStyle(is_fixed_pitch=True, is_italic=True),
+        "LiberationMono-Italic",
+    ),
+    "bold italic": (
+        FontStyle(is_bold=True, is_italic=True),
+        "LiberationSans-BoldItalic",
+    ),
+    "bold italic serif": (
+        FontStyle(is_serif=True, is_bold=True, is_italic=True),
+        "LiberationSerif-BoldItalic",
+    ),
+    "bold italic mono": (
+        FontStyle(is_fixed_pitch=True, is_bold=True, is_italic=True),
+        "LiberationMono-BoldItalic",
+    ),
 }
 _ALPHABET = (
     "ABCÇDEFGĞHIİJKLMNOÖPRSŞTUÜVYZ"
@@ -154,9 +174,7 @@ def test_whole_turkish_alphabet_can_be_written(style, name):
 
 @pytest.mark.parametrize("text", _TEXTS)
 @pytest.mark.parametrize(
-    "style",
-    [FontStyle(), FontStyle(is_serif=True, is_bold=True)],
-    ids=["sans", "bold serif"],
+    "style", [style for style, _ in _STYLES.values()], ids=_STYLES
 )
 def test_saved_text_reads_back_letter_for_letter(tmp_path, text, style):
     path = tmp_path / "o.pdf"
@@ -193,6 +211,17 @@ def test_saved_text_reads_back_letter_for_letter(tmp_path, text, style):
                 if run.font is font:
                     total = sum(widths[glyph] for glyph, _ in run.glyphs)
                     assert run.width == pytest.approx(total / 1000)
+
+
+@pytest.mark.parametrize(("style", "name"), _STYLES.values(), ids=_STYLES)
+def test_only_a_letter_from_an_upright_fallback_loses_the_slant(style, name):
+    """Liberation'da lira işareti yoktur; yedeğin eğik türü paketlenmez."""
+    assert not loses_italic("Çağrı ŞİMŞEK", style)
+    assert loses_italic("5 ₺", style) is style.is_italic
+
+
+def test_empty_text_loses_no_slant():
+    assert not loses_italic("", FontStyle(is_italic=True))
 
 
 def test_same_input_gives_the_same_bytes(tmp_path):

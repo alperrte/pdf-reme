@@ -131,7 +131,7 @@ figure img { width: 100%; box-shadow: 0 0 0 1px var(--line), var(--shade); }
 .tag.before { left: 1rem; }
 .tag.after { right: 1rem; }
 
-.pages > .copy, .library .copy { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); align-items: end; gap: 1.5rem clamp(2rem, 6vw, 6rem); }
+:is(.pages, .preview) > .copy, .library .copy { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); align-items: end; gap: 1.5rem clamp(2rem, 6vw, 6rem); }
 .pages .copy h2 + .lead { margin: 0; }
 .tabs { margin-top: clamp(2.5rem, 5vw, 4rem); }
 .tabs [role=tablist] { display: flex; gap: clamp(1.25rem, 3vw, 2.75rem); border-bottom: 1px solid var(--line); }
@@ -206,6 +206,11 @@ td .icon { margin-right: 1rem; vertical-align: -.25em; }
 .js .panels [data-idle] { visibility: hidden; }
 html:not(.js) .panels { grid-column: 1 / -1; gap: 3rem; }
 
+.preview .copy .note { margin-top: 1rem; color: var(--ink); font-weight: 600; }
+.preview figure { margin-top: clamp(2.5rem, 5vw, 4rem); }
+.preview .points { grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: 1rem clamp(1.5rem, 4vw, 3.5rem); padding-top: 0; border-top: 0; }
+.preview > .note { margin-top: 2rem; }
+
 .roadmap { padding: var(--rise) var(--edge); }
 .roadmap ol { margin-top: clamp(2.5rem, 5vw, 4rem); }
 .roadmap ol > li { display: grid; grid-template-columns: minmax(6rem, 2fr) minmax(0, 4fr) minmax(0, 6fr); gap: .75rem clamp(1.5rem, 4vw, 4rem); padding-block: clamp(1.75rem, 3vw, 2.5rem); border-top: 1px solid var(--line); }
@@ -245,7 +250,7 @@ footer nav a { display: inline-grid; align-items: center; min-height: 2.75rem; }
 
 @media (max-width: 900px) {
   .compress, .scan, .convert, .lock, .privacy, .performance, .releases { grid-template-columns: minmax(0, 1fr); }
-  .pages > .copy, .library .copy, .tabs [role=tabpanel] { grid-template-columns: minmax(0, 1fr); }
+  :is(.pages, .preview) > .copy, .library .copy, .tabs [role=tabpanel] { grid-template-columns: minmax(0, 1fr); }
   .compress .bleed img { width: 150%; }
   .scan .copy { order: 0; position: static; }
   .bates { overflow: clip; }

@@ -23,10 +23,11 @@ _GEOMETRY = PageGeometry(_AREA, _AREA)
 class _Editor:
     """Sayfaların harfi yoktur; yalnızca çağrıları sayar."""
 
-    page_count = 40
+    source_order = tuple(range(40))
+    text_restriction = None
 
     def __init__(self):
-        self.revisions = [0] * self.page_count
+        self.revisions = [0] * len(self.source_order)
         self.reads = []
         self.closed = 0
 
@@ -39,10 +40,9 @@ class _Editor:
 
         return PageContent(reference, _GEOMETRY)
 
-    def restore(self, index, state):
-        self.revisions[index] += 1
-
-        return self.page_reference(index)
+    def restore(self, states):
+        for index in states:
+            self.revisions[index] += 1
 
     def close(self):
         self.closed += 1

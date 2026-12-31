@@ -168,70 +168,6 @@ assert rejected_calls == [], rejected_calls
 print("SCENARIO OK")
 """
 
-# Senaryo 3: Duzenle'de sifreli bir kaynak dogru parolayla acilir; sayfa
-# sayisi dogru okunur. Ardindan _on_new() cagrilinca cozumleyicinin urettigi
-# gecici duz kopya diskten silinir (temp sizintisi yok).
-EDIT_OPEN_ENCRYPTED_SUCCESS = r"""
-from pdf_reme.presentation.pages.edit_page import EditPage
-
-locked = make_encrypted_pdf("edit_locked.pdf", pages=6, password="acsifre")
-
-EncryptedPdfPasswordDialog.prompt = staticmethod(
-    lambda parent, *, path, file_name: "acsifre"
-)
-
-page = EditPage()
-page.resize(1300, 800)
-page.show()
-pump(200)
-
-page._open_source(locked)
-pump(500)
-
-assert page._stack.currentIndex() == 1
-assert page._page_count == 6, page._page_count
-assert page._source_path != locked
-resolved_source = page._source_path
-assert Path(resolved_source).exists()
-
-page._on_new()
-pump(200)
-
-assert page._stack.currentIndex() == 0
-assert not Path(resolved_source).exists()
-
-page.shutdown()
-print("SCENARIO OK")
-"""
-
-# Senaryo 4: Duzenle'de sifreli kaynak secilir ama parola iptal edilir ->
-# tum islem iptal edilir, editor bos durumda kalir (once acilmis bir belge
-# yoksa hicbir sey degismez, cokme olmaz).
-EDIT_OPEN_ENCRYPTED_CANCEL = r"""
-from pdf_reme.presentation.pages.edit_page import EditPage
-
-locked = make_encrypted_pdf("edit_cancel.pdf", pages=2, password="acsifre")
-
-EncryptedPdfPasswordDialog.prompt = staticmethod(
-    lambda parent, *, path, file_name: None
-)
-
-page = EditPage()
-page.resize(1300, 800)
-page.show()
-pump(200)
-
-page._open_source(locked)
-pump(200)
-
-assert page._stack.currentIndex() == 0
-assert page._source_path is None
-assert page._states == []
-
-page.shutdown()
-print("SCENARIO OK")
-"""
-
 # Senaryo 5: Donustur'e sifreli bir PDF dogru parolayla eklenir -> duz
 # gecici kopyaya cozumlenir, PDF -> Gorsel donusumu sayfa basina bir gorsel
 # ureterek basariyla tamamlanir.
@@ -373,14 +309,6 @@ def test_merge_encrypted_file_with_correct_password(tmp_path):
 
 def test_merge_encrypted_file_cancel_skips_silently(tmp_path):
     _run(MERGE_CANCEL_SKIPS, tmp_path)
-
-
-def test_edit_open_encrypted_source_success_and_cleanup(tmp_path):
-    _run(EDIT_OPEN_ENCRYPTED_SUCCESS, tmp_path)
-
-
-def test_edit_open_encrypted_source_cancel_leaves_state_unchanged(tmp_path):
-    _run(EDIT_OPEN_ENCRYPTED_CANCEL, tmp_path)
 
 
 def test_convert_encrypted_pdf_to_images_with_correct_password(tmp_path):

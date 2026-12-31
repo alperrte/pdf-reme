@@ -5,20 +5,37 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/) düzenini izler;
 
 ## [Yayınlanmadı]
 
-V2.0 için iç hazırlık. Uygulamada kullanılabilen bir PDF içeriği düzenleme ekranı henüz yoktur.
+2.0.0-alpha.1 hazırlığı: PDF'in metnini ve sayfalarını tek ekranda düzenleyen yeni **Düzenle** sayfası.
+
+### Eklendi
+
+- **PDF'teki metni değiştirme ve silme:** Metni sayfada seçip üzerine yazarsınız. Sonuç uygulanmadan önce gösterilir.
+  Seçilmeyen sütun, tutar ve değerler yerinde kalır; sığmayan veya güvenle değiştirilemeyen metin nedeni yazılarak
+  reddedilir.
+- **Yeni metin:** Sayfaya tıklayıp yazarsınız; sürükleyerek taşır, yazı tipini, boyutunu, rengini, kalın ve italik
+  biçimini ve hizalamasını değiştirirsiniz. Metin sayfaya gerçek metin olarak yazılır, aranır ve kopyalanır.
+- **Tek geri alma geçmişi:** Metin ve sayfa değişiklikleri yapıldıkları sırayla geri alınır ve tek dosyaya kaydedilir.
+- Paketli yazı tiplerinin italik ve kalın italik biçimleri.
+- **Ön sürüm kanalı:** Alpha, beta ve RC sürümleri "PDF-REME Preview" adıyla ayrı kurulur; kararlı sürümün
+  kütüphanesine, ayarlarına ve kısayollarına dokunmaz. Kararlı sürüme ön sürüm önerilmez.
 
 ### Değişti
 
-- PDF açma ve ret kuralları tek yerde toplandı; işlemlerin sonuçları aynı kaldı.
-- İleride geliştirilecek düzenleyicinin kullanacağı belge modeli ve sayfa içeriğini okuyan salt okunur bileşen
-  eklendi; arayüzde bir karşılığı yoktur.
-- PDF'teki metni değiştiren ve silen, geri alma ve doğrulanmış kayıt yapan motor eklendi; henüz arayüze bağlı
-  değildir. Seçilmeyen sütun, tutar ve değerler düzenlemede yerinde kalır.
-- Bates numaralandırmanın font kodu bu motorla ortaklaştırıldı; numaralandırma aynı kaldı.
+- **Düzenle sayfası yenilendi:** Sayfa sıralama, döndürme, silme, çoğaltma, boş sayfa ve başka PDF'ten sayfa ekleme
+  metin düzenlemeyle aynı ekrandadır. Kaydedilmemiş değişiklik varken kapatma veya başka belge açma önce sorar.
+- PDF açma ve ret kuralları tek yerde toplandı; öteki işlemlerin sonuçları aynı kaldı.
+- Bates numaralandırmanın font kodu düzenleme motoruyla ortaklaştırıldı; numaralandırma aynı kaldı.
 
 ### Düzeltildi
 
 - Sayfa listesi hasarlı bazı PDF'lerde genel bir hata yerine dosyanın hasarlı olduğu bildirilir.
+- Daha yeni bir sürümün kütüphanesi eski sürümle açılmaya çalışılırsa program anlaşılır bir ileti verip durur ve
+  veritabanına dokunmaz.
+
+### Bilinen sınırlar
+
+- Metin silmek güvenli karartma değildir. Paragraf akışı yoktur: uzayan metin alt satıra geçmez. Görsel düzenleme
+  henüz yoktur.
 
 ## [1.5.4] - 2026-12-29
 

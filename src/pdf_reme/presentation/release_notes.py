@@ -1,6 +1,9 @@
-"""GitHub yayın notunu güncelleme penceresi için kısa düz metne indirger."""
+"""Sürüm etiketi ve güncelleme penceresindeki kısa yayın notu."""
 
 import re
+from collections.abc import Callable
+
+from pdf_reme.shared import semver
 
 _MAX_LINES = 6
 _MAX_LINE_LENGTH = 140
@@ -18,6 +21,16 @@ _HTML_TAG_OR_URL = re.compile(r"<[^>]*>|https?://\S+")
 _STRONG_OR_CODE = re.compile(r"\*\*|__|~~|`")
 _EMPHASIS = re.compile(r"(?<!\w)([*_])(?=\S)(.+?)(?<=\S)\1(?!\w)")
 _SEPARATORS = " ·|,;-"
+
+
+def version_text(version: str, tr: Callable[[str], str]) -> str:
+    """Ekranda gösterilen sürüm; ön sürümler ayrıca etiketlenir."""
+    parsed = semver.parse(version)
+
+    if parsed is None or not parsed.is_prerelease:
+        return version
+
+    return f"{version} ({tr('app.prerelease')})"
 
 
 def _language_section(lines: list[str], language: str) -> list[str]:

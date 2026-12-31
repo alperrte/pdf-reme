@@ -187,3 +187,31 @@ def test_selection_box_has_one_area_per_line():
         Box(50, 698, 65, 708),
         Box(50, 686, 65, 696),
     )
+
+
+@pytest.mark.parametrize(
+    ("word", "taken"),
+    [
+        ("alpha", "alpha "),
+        ("beta", "beta "),
+        # Son sözcüğün ardında boşluk yoktur.
+        ("gamma", "gamma"),
+        # Sözcüğün parçası silinince boşluk yerinde kalır.
+        ("eta", "eta"),
+        ("alpha beta gamma", "alpha beta gamma"),
+    ],
+)
+def test_deleted_word_takes_the_space_it_would_leave(word, taken):
+    page = layout(write("alpha beta gamma", 50, 700))
+    (selection,) = page.find(word)
+
+    widened = page.with_word_space(selection)
+
+    assert "".join(glyph.text for glyph in widened.glyphs) == taken
+
+
+def test_deleted_word_leaves_a_space_of_another_command():
+    page = layout(write("alpha", 50, 700), write(" beta", 75, 700))
+    (selection,) = page.find("alpha")
+
+    assert page.with_word_space(selection) == selection

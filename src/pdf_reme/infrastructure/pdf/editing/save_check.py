@@ -1,15 +1,19 @@
 """Yayından önce kaydedilen belgenin bütününün denetimi.
 
-Düzenlenen sayfaların `/Contents` ve `/Resources` girdileri dışında her şey
-kaynakla aynı olmalıdır; o ikisi de son denetimden geçen tek sayfalık
-kopyayla aynı görünmeli ve eski kaynakların hiçbirini yitirmemelidir.
+Yalnızca metin değiştiyse (`check_saved_output`), düzenlenen sayfaların
+`/Contents` ve `/Resources` girdileri dışında her şey kaynakla aynı olmalıdır;
+o ikisi de son denetimden geçen tek sayfalık kopyayla aynı görünmeli ve eski
+kaynakların hiçbirini yitirmemelidir. Sayfa işlemiyle yeniden kurulan belge
+(`check_assembled_output`) oturumdaki sayfalarla, sırasıyla karşılaştırılır.
 Kanıtlanamayan her durum rettir."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from hashlib import sha256
 from pathlib import Path
 
 import pikepdf
+from pikepdf import Array, Dictionary, Name, Object, Stream
 from PySide6.QtPdf import QPdfDocument
 
 from pdf_reme.application.compression.cancellation import CancellationToken
@@ -51,6 +55,9 @@ _TRAILER_KEYS = frozenset(
 )
 _REWRITTEN_ROOT_KEYS = frozenset({"/Extensions"})
 _PAGE_CONTENT_KEYS = frozenset({"/Contents", "/Resources"})
+# Sayfanın çıktıya kopyalanan, veri taşıyan girdileri.
+_PAGE_DATA_KEYS = ("/Contents", "/Resources", "/Annots")
+_ANNOTATION_KEYS = ("/Subtype", "/AS", "/AP")
 _READ_ERRORS = (*PDF_OBJECT_ERRORS, pikepdf.QpdfRuntimeError, KeyError)
 
 
@@ -58,6 +65,17 @@ _READ_ERRORS = (*PDF_OBJECT_ERRORS, pikepdf.QpdfRuntimeError, KeyError)
 class VerifiedPage:
     # Sayfanın denetimden geçen son halinin `extract_page` kopyası.
     extract: Path
+
+
+@dataclass(frozen=True, slots=True)
+class SessionPageCheck:
+    """Yeniden kurulan belgede sırası gelen sayfanın olması gereken hali."""
+
+    page: pikepdf.Page
+    # Sayfanın nesnelerinin sahibi; nesne eşleşmesi belge başınadır.
+    owner: object
+    # Yalnızca içeriği değişmiş sayfada.
+    verified: VerifiedPage | None = None
 
 
 def _never_cancelled() -> None:
@@ -89,6 +107,40 @@ def check_saved_output(
         raise EditRefusedError(EditRefusalReason.INVALID_OUTPUT) from error
 
 
+def check_assembled_output(
+    sources: Sequence[Path],
+    output: Path,
+    pages: Sequence[SessionPageCheck],
+    removed_contents: Sequence[Object],
+    *,
+    pages_may_repeat: bool,
+    check_cancelled: Callable[[], None] = _never_cancelled,
+) -> None:
+    """`sources`: sayfa veren belgeler, ilki açılan belgedir.
+    `removed_contents`: çıkarılan sayfaların içerikleri. İptal ve ret
+    `check_saved_output` gibidir."""
+    check_cancelled()
+
+    if not output.is_file():
+        _refuse(EditRefusalReason.INVALID_OUTPUT)
+
+    try:
+        _check_readable(
+            sources[0],
+            output,
+            check_cancelled,
+            added_sources=sources[1:],
+            pages_may_repeat=pages_may_repeat,
+        )
+
+        with pikepdf.open(output) as new:
+            _check_pages(new, pages, check_cancelled)
+            _check_removed(new, pages, removed_contents, check_cancelled)
+            _check_changed_appearance(new, output, pages, check_cancelled)
+    except (*_READ_ERRORS, CompressionError) as error:
+        raise EditRefusedError(EditRefusalReason.INVALID_OUTPUT) from error
+
+
 class _Cancellation(CancellationToken):
     """V1 sözdizimi denetimine iptal işlevini verir."""
 
@@ -102,7 +154,12 @@ def _refuse(reason: EditRefusalReason) -> None:
 
 
 def _check_readable(
-    source: Path, output: Path, check_cancelled: Callable[[], None]
+    source: Path,
+    output: Path,
+    check_cancelled: Callable[[], None],
+    *,
+    added_sources: Sequence[Path] = (),
+    pages_may_repeat: bool = False,
 ) -> None:
     """İki okuyucu da onarmadan açabiliyor ve kayıt yeni bir sözdizimi
     sorunu getirmemiş."""
@@ -121,7 +178,13 @@ def _check_readable(
 
     check_cancelled()
 
-    if has_new_syntax_problems(source, output, _Cancellation(check_cancelled)):
+    if has_new_syntax_problems(
+        source,
+        output,
+        _Cancellation(check_cancelled),
+        added_sources=added_sources,
+        pages_may_repeat=pages_may_repeat,
+    ):
         _refuse(EditRefusalReason.INVALID_OUTPUT)
 
 
@@ -245,3 +308,179 @@ def _check_content(
 
     if not all(comparison.same(*pair) for pair in pairs):
         _refuse(EditRefusalReason.UNSELECTED_CONTENT_CHANGED)
+
+
+def _check_pages(
+    new: pikepdf.Pdf,
+    pages: Sequence[SessionPageCheck],
+    check_cancelled: Callable[[], None],
+) -> None:
+    """Sayfa sayısı, sırası, çerçevesi, içeriği, kaynakları ve annotation'ları
+    oturumdakiyle aynı."""
+    if len(new.pages) != len(pages):
+        _refuse(EditRefusalReason.DOCUMENT_CHANGED)
+
+    comparisons: dict[object, GraphComparison] = {}
+
+    for expected, page in zip(pages, new.pages, strict=True):
+        check_cancelled()
+
+        if page_frame_difference(expected.page, page):
+            _refuse(EditRefusalReason.DOCUMENT_CHANGED)
+
+        comparison = comparisons.setdefault(
+            expected.owner, GraphComparison(check_cancelled)
+        )
+
+        if not all(
+            comparison.same(expected.page.obj.get(key), page.obj.get(key))
+            for key in _PAGE_CONTENT_KEYS
+        ):
+            _refuse(EditRefusalReason.UNSELECTED_CONTENT_CHANGED)
+
+        _check_annotations(expected.page, page, check_cancelled)
+
+
+def _check_annotations(
+    expected: pikepdf.Page,
+    page: pikepdf.Page,
+    check_cancelled: Callable[[], None],
+) -> None:
+    """Bağlantı hedefi ve alan bağı yeni belgede yeniden kurulur; türü, yeri
+    ve görünümü aynı kalmalıdır."""
+    for old, new in zip(
+        expected.obj.get("/Annots", []),
+        page.obj.get("/Annots", []),
+        strict=True,
+    ):
+        if not isinstance(old, Dictionary) or not isinstance(new, Dictionary):
+            continue
+
+        if _numbers(old.get("/Rect")) != _numbers(new.get("/Rect")) or not all(
+            GraphComparison(check_cancelled).same(old.get(key), new.get(key))
+            for key in _ANNOTATION_KEYS
+        ):
+            _refuse(EditRefusalReason.UNSELECTED_CONTENT_CHANGED)
+
+
+def _numbers(box: Object | None) -> list[float]:
+    return [] if box is None else [round(float(value), 3) for value in box]
+
+
+def _check_removed(
+    new: pikepdf.Pdf,
+    pages: Sequence[SessionPageCheck],
+    removed_contents: Sequence[Object],
+    check_cancelled: Callable[[], None],
+) -> None:
+    """Sayfa ağacı dışında sayfa nesnesi yok; çıkarılan sayfaların içeriği,
+    kalan sayfalarda da bulunmuyorsa, dosyanın hiçbir akışında yok."""
+    kept = {page.obj.objgen for page in new.pages}
+
+    for item in new.objects:
+        if (
+            isinstance(item, Dictionary)
+            and item.get("/Type") == Name.Page
+            and item.objgen not in kept
+        ):
+            _refuse(EditRefusalReason.DOCUMENT_CHANGED)
+
+    forbidden = _digests(
+        stream
+        for contents in removed_contents
+        for stream in _reachable_streams([contents], set())
+    )
+    seen: dict[object, set] = {}
+
+    for expected in pages:
+        if not forbidden:
+            return
+
+        check_cancelled()
+        forbidden -= _digests(
+            _reachable_streams(
+                [expected.page.obj.get(key) for key in _PAGE_DATA_KEYS],
+                seen.setdefault(expected.owner, set()),
+            )
+        )
+
+    for item in new.objects:
+        check_cancelled()
+
+        if isinstance(item, Stream) and _digests([item]) & forbidden:
+            _refuse(EditRefusalReason.DOCUMENT_CHANGED)
+
+
+def _reachable_streams(
+    values: Iterable[object], seen: set[tuple[int, int]]
+) -> Iterator[Stream]:
+    """Değerlerden ulaşılan akışlar; başka sayfalara geçilmez."""
+    pending = list(values)
+
+    while pending:
+        value = pending.pop()
+
+        if not isinstance(value, Object):
+            continue
+
+        if value.is_indirect:
+            if value.objgen in seen:
+                continue
+
+            seen.add(value.objgen)
+
+        if isinstance(value, Array):
+            pending.extend(value)
+            continue
+
+        if isinstance(value, Stream):
+            yield value
+        elif not isinstance(value, Dictionary) or (
+            value.get("/Type") == Name.Page
+        ):
+            continue
+
+        pending.extend(
+            item for key, item in value.items() if key != "/Parent"
+        )
+
+
+def _digests(streams: Iterable[Stream]) -> set[bytes]:
+    """Boş olmayan, görsel dışı akışların açık verilerinin özetleri."""
+    digests = set()
+
+    for stream in streams:
+        if stream.get("/Subtype") == Name.Image:
+            continue
+
+        try:
+            data = stream.read_bytes()
+        except pikepdf.PdfError:
+            # Çözülemeyen süzgeç: veri kayıtta da aynen taşınır.
+            data = stream.read_raw_bytes()
+
+        if data:
+            digests.add(sha256(data).digest())
+
+    return digests
+
+
+def _check_changed_appearance(
+    new: pikepdf.Pdf,
+    output: Path,
+    pages: Sequence[SessionPageCheck],
+    check_cancelled: Callable[[], None],
+) -> None:
+    """İçeriği değişen sayfalar, doğrulanan kopyayla aynı metni ve görüntüyü
+    veriyor."""
+    with open_document(output) as drawn:
+        for index, expected in enumerate(pages):
+            if expected.verified is None:
+                continue
+
+            check_cancelled()
+
+            with open_document(expected.verified.extract) as verified:
+                _check_appearance(
+                    verified, drawn, new.pages[index], index, check_cancelled
+                )

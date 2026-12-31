@@ -14,8 +14,11 @@ _FORM_KEYS = ("/NeedAppearances", "/DA", "/DR", "/Q")
 
 def extract_page(pdf: pikepdf.Pdf, index: int, target: Path) -> None:
     """`pdf` değişmez. Öbür sayfalara giden bağlantılar boşa düşer."""
-    page = pdf.pages[index].obj
+    extract_page_object(pdf, pdf.pages[index].obj, target)
 
+
+def extract_page_object(pdf: pikepdf.Pdf, page: Object, target: Path) -> None:
+    """`extract_page` gibi; sayfa ağacında olmayan sayfa da verilebilir."""
     with pikepdf.new() as output:
         # qpdf sayfa kopyalarken /Parent'a ve başka sayfalara geçmez.
         copy = output.copy_foreign(page)
@@ -25,7 +28,7 @@ def extract_page(pdf: pikepdf.Pdf, index: int, target: Path) -> None:
                 value = _inherited(page, key)
 
                 if value is not None:
-                    copy[key] = _imported(output, value)
+                    copy[key] = imported(output, value)
 
         output.pages.append(pikepdf.Page(copy))
         _copy_layers(pdf, output)
@@ -55,7 +58,7 @@ def _inherited(page: Object, key: str) -> Object | None:
     return None
 
 
-def _imported(output: pikepdf.Pdf, value: object) -> object:
+def imported(output: pikepdf.Pdf, value: object) -> object:
     """Başka belgedeki değerin `output` içindeki karşılığı. Özyineleme yalnızca
     doğrudan nesnelerdedir; derinliklerini qpdf sınırlar."""
     if not isinstance(value, Object):
@@ -66,11 +69,11 @@ def _imported(output: pikepdf.Pdf, value: object) -> object:
 
     if isinstance(value, Dictionary):
         return Dictionary(
-            {key: _imported(output, item) for key, item in value.items()}
+            {key: imported(output, item) for key, item in value.items()}
         )
 
     if isinstance(value, Array):
-        return Array([_imported(output, item) for item in value])
+        return Array([imported(output, item) for item in value])
 
     return value
 
@@ -80,7 +83,7 @@ def _copy_layers(pdf: pikepdf.Pdf, output: pikepdf.Pdf) -> None:
     layers = pdf.Root.get("/OCProperties")
 
     if layers is not None:
-        output.Root.OCProperties = _imported(output, layers)
+        output.Root.OCProperties = imported(output, layers)
 
 
 def _copy_form_settings(
@@ -95,7 +98,7 @@ def _copy_form_settings(
 
     for key in _FORM_KEYS:
         if key in form:
-            settings[key] = _imported(output, form[key])
+            settings[key] = imported(output, form[key])
 
     output.Root.AcroForm = settings
 

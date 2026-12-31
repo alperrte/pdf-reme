@@ -1,4 +1,4 @@
-"""UI Fix Pack 1: PDF Düzenle bağlam koruma, Dönüştür/Birleştir sürükle-bırak.
+"""UI Fix Pack 1: Dönüştür/Birleştir sürükle-bırak.
 
 Sunum katmanı gateway'i içe aktarılırken gerçek uygulama veri klasörünü ve
 veritabanını oluşturduğundan senaryolar, veri klasörü geçici dizine
@@ -375,115 +375,6 @@ assert len(reader.pages) == 10
 print("SCENARIO OK")
 """
 
-EDIT = r"""
-from pdf_reme.presentation.backend_gateway import EditOperation
-from pdf_reme.presentation.pages.edit_page import EditPage
-
-page = EditPage()
-page.resize(1300, 800)
-page.show()
-pump(200)
-
-source = make_pdf("ten.pdf", 10)
-page._open_source(source)
-pump(800)
-
-
-def strip():
-    return page._strip.verticalScrollBar().value()
-
-
-def view_page():
-    return page._view.current_page
-
-
-page._on_page_clicked(7)
-page._view.scroll_to(7)
-pump(300)
-bar = page._strip.verticalScrollBar()
-bar.setValue(bar.maximum())
-pump(200)
-
-start_strip = strip()
-assert start_strip > 0, start_strip
-assert page._page_count == 10
-assert view_page() >= 6, view_page()
-
-
-def step(action, count, tag):
-    action()
-    pump(1200)
-    assert page._page_count == count, (tag, page._page_count)
-    assert strip() > 0, f"{tag}: şerit başa atladı"
-    assert view_page() > 1, f"{tag}: büyük görünüm başa atladı ({view_page()})"
-
-
-# Döndür: bağlam tamamen aynı kalır.
-step(lambda: page._rotate(90), 10, "rotate")
-assert strip() == start_strip, (strip(), start_strip)
-assert page._selected == {7}, page._selected
-
-# Çoğalt: kopya seçilir ve görünür kalır.
-step(page._duplicate, 11, "duplicate")
-assert page._selected == {8}, page._selected
-
-# Boş sayfa ekle: yeni sayfa seçilir.
-step(page._insert_blank, 12, "blank")
-assert page._selected == {9}, page._selected
-
-# Sil: sonraki sayfa seçilir (silinen yerine gelen).
-step(page._delete, 11, "delete")
-assert page._selected == {9}, page._selected
-
-# Geri al: silinen sayfa geri gelir ve seçili olur.
-step(page._on_undo, 12, "undo")
-assert page._selected == {9}, page._selected
-
-# Yinele: tekrar silinir, komşu seçili.
-step(page._on_redo, 11, "redo")
-assert page._selected == {9}, page._selected
-
-# PDF'ten sayfa ekle (iletişim kutusu yerine doğrudan işlem).
-other = make_pdf("other.pdf", 3)
-page._start_step(
-    EditOperation(
-        "insert_pages",
-        {"insert_pdf_path": other, "source_page_numbers": [1, 2], "after_page": 8},
-    )
-)
-pump(1200)
-assert page._page_count == 13
-assert strip() > 0 and view_page() > 1
-assert page._selected == {9, 10}, page._selected
-
-# Sıralama: seçili sayfaları taşı.
-page._selected = {9, 10}
-page._move(1)
-pump(1200)
-assert page._page_count == 13
-assert strip() > 0 and view_page() > 1, (strip(), view_page())
-
-# Son sayfayı sil: seçim önceki sayfaya gider.
-page._on_page_clicked(13)
-pump(200)
-page._delete()
-pump(1200)
-assert page._page_count == 12
-assert page._selected == {12}, page._selected
-assert strip() > 0
-
-# Geri al → silinen son sayfa geri gelir.
-page._on_undo()
-pump(800)
-assert page._page_count == 13
-assert page._selected == {13}, page._selected
-assert strip() > 0 and view_page() > 1
-
-page.shutdown()
-print("SCENARIO OK")
-"""
-
-
 def _run(scenario: str, tmp_path: Path) -> None:
     src_dir = Path(__file__).resolve().parents[2] / "src"
 
@@ -516,7 +407,3 @@ def test_convert_drag_and_arrows_share_one_order(tmp_path):
 
 def test_merge_drag_and_arrows_share_one_order(tmp_path):
     _run(MERGE, tmp_path)
-
-
-def test_edit_operations_keep_scroll_and_selection_context(tmp_path):
-    _run(EDIT, tmp_path)

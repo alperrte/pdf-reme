@@ -5,8 +5,10 @@ klasörüyle çalıştırır.
 """
 
 import os
+import sqlite3
 import subprocess
 import sys
+from contextlib import closing
 from pathlib import Path
 
 SRC_DIR = Path(__file__).resolve().parents[2] / "src"
@@ -102,7 +104,17 @@ def _run_ok(scenario: str, home: Path) -> None:
     assert "SCENARIO OK" in result.stdout
 
 
+def _schema_version(database: Path) -> int:
+    with closing(sqlite3.connect(database)) as connection:
+        return connection.execute("PRAGMA user_version").fetchone()[0]
+
+
 def test_main_window_replaces_splash_and_builds_pages_on_demand(tmp_path):
+    # Ön sürüm, kararlı kurulumun verisine dokunmaz.
+    stable = tmp_path / "Documents" / "PDF-REME"
+    stable.mkdir(parents=True)
+    (stable / "belge.txt").write_text("kararlı", encoding="utf-8")
+
     _run_ok(
         r"""
 from pdf_reme.presentation.i18n import get_language_manager
@@ -114,7 +126,10 @@ def check(window):
 
     assert startup._splash_finished
     assert not startup._splash.isVisible()
-    assert (home / "Documents/PDF-REME").is_dir()
+    assert (home / "Documents/PDF-REME Preview").is_dir()
+    assert window.windowTitle() == "PDF-REME Preview"
+    settings_file = Path(QSettings().fileName())
+    assert settings_file.is_relative_to(home / "ini/PDF-REME Preview")
 
     # Arka plan işleri arayüzü varsayılandan (5 ms) kısa bekletir.
     assert sys.getswitchinterval() < 0.005
@@ -166,6 +181,43 @@ assert not failures, failures
 """,
         tmp_path,
     )
+
+    assert [path.name for path in stable.iterdir()] == ["belge.txt"]
+    assert (stable / "belge.txt").read_text(encoding="utf-8") == "kararlı"
+    preview = tmp_path / "Documents/PDF-REME Preview"
+    assert _schema_version(preview / "database/pdf_reme.db") == 1
+
+
+def test_newer_database_stops_with_a_message_and_stays_unchanged(tmp_path):
+    database = tmp_path / "newer.db"
+
+    with closing(sqlite3.connect(database)) as connection:
+        connection.execute("PRAGMA user_version = 99")
+
+    before = database.read_bytes()
+
+    _run_ok(
+        r"""
+from PySide6.QtWidgets import QMessageBox
+
+from pdf_reme.presentation.i18n import get_language_manager
+
+os.environ["PDF_REME_DATABASE_URL"] = f"sqlite:///{(home / 'newer.db').as_posix()}"
+messages = []
+QMessageBox.critical = lambda parent, title, body: messages.append(title)
+
+
+def before_start(self):
+    pass
+
+
+assert program.main() == 1
+assert messages == [get_language_manager().tr("app.newer_database_title")]
+""",
+        tmp_path,
+    )
+
+    assert database.read_bytes() == before
 
 
 def test_splash_words_keep_their_four_colors_and_fit_the_card(tmp_path):

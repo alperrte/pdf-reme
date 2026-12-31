@@ -13,16 +13,14 @@ if str(SRC_DIR) not in sys.path:
     )
 
 
-if sys.platform == "win32":
-    APP_ID = "PDF-REME.DesktopApp"
-
-    ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
-        APP_ID
-    )
-
-
 from pdf_reme.infrastructure.updates.swap import apply_update
 from pdf_reme.infrastructure.updates.workspace import APPLY_ARGUMENT
+from pdf_reme.shared.app_identity import IDENTITY
+
+if sys.platform == "win32":
+    ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+        IDENTITY.app_user_model_id
+    )
 
 if __name__ == "__main__":
     # Güncelleme yardımcısı uygulamayı ve Qt'yi yüklemez; yüklerse taşıyacağı

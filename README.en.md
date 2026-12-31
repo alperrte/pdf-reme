@@ -66,9 +66,22 @@ Turkish and English interface, light and dark theme, three text sizes.
 - Your source file never changes; every result is a new file.
 - Compression gains depend on the document. PDFs with photos and scans shrink a lot, text-heavy ones only a little.
 - Encrypted and digitally signed PDFs are not compressed.
-- Editing works on pages; changing the text inside a document is planned for V2.
+- In the stable version, editing works on pages; changing the text inside a document is part of the V2 preview.
 
 Measurements and limits: [V1.5](docs/benchmarks/v1.5.md) · [V1.4](docs/benchmarks/v1.4.md) · [Bates](docs/benchmarks/v1.3.md) · [Scan enhancement](docs/benchmarks/v1.2.md) · [Compression](docs/benchmarks/v1.1.md) (in Turkish)
+
+## V2 preview: the PDF editor
+
+![V2 edit screen: page panel, text added to the page and its format properties](docs/images/edit-v2-en.webp)
+
+V2.0.0-alpha.1 is being prepared and cannot be downloaded yet. It is for trying things out; use the stable version for everyday work.
+
+- **Change or delete text in place:** select text, type over it and see the result before you apply it.
+- **New text:** click the page and type; choose the font, size, color, bold and italic. Added text is real text that you can search and copy.
+- **Pages on the same screen:** reorder, rotate, delete, duplicate and add pages next to text editing, with one undo history for everything.
+- **Installs separately:** it is called “PDF-REME Preview” and leaves your stable version, library and settings alone.
+
+Limits: longer text does not wrap to the next line, and an edit that does not fit is not applied. Images cannot be edited yet. Deleting text is not secure redaction.
 
 ## Supported formats
 
@@ -118,7 +131,7 @@ Every tool works without the internet, and documents are not sent to any service
 | V1.5.2 | Complete | The four-color opening animation is back |
 | V1.5.3 | Complete | The new shortcut icon, also after an update |
 | V1.5.4 | Complete | Security updates and stronger document protection |
-| V2 | Planned | A real PDF editor and PDF to Office conversion |
+| V2 | In development | A real PDF editor and PDF to Office conversion |
 | V3 | Planned | Translation and digital signatures |
 | V4 | Planned | AI that works offline |
 

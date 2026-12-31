@@ -15,6 +15,7 @@ SRC = Path(__file__).resolve().parents[2] / "src"
 
 SETUP = r"""
 import hashlib
+from dataclasses import replace
 from datetime import datetime, timezone
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
@@ -369,6 +370,25 @@ for code, ready_date, amount in (
         assert not requested
         button(dialog, "update.open_folder").click()
         assert revealed[-1] == str(path) and not dialog.isVisible()
+
+    # Ayrı kimlikteki sürüm yalnızca indirilir; kurulum istenmez.
+    for version, notice in (
+        ("9.9.9", "update.side_by_side.stable"),
+        ("9.9.9-rc.1", "update.side_by_side.preview"),
+    ):
+        for chosen in (package(), package(PORTABLE_NAME)):
+            dialog, loader, requested = open_dialog(
+                replace(release(chosen), version=version, side_by_side=True)
+            )
+            assert language.tr(notice) in shown(dialog)
+            labelled = language.tr("app.prerelease") in shown(dialog)
+            assert labelled is ("-" in version)
+            button(dialog, "update.download").click()
+            assert loader.started[-1] == (chosen, data / "downloads", True)
+            loader.finish()
+            assert language.tr("update.saved.side_by_side") in shown(dialog)
+            assert not requested
+            dialog.done(0)
 
     dialog, _, _ = open_dialog(release(package()))
     button(dialog, "update.skip").click()
@@ -837,10 +857,40 @@ window.close()
 """
 
 
+CHANNEL = r"""
+from pdf_reme.presentation.pages import settings_page
+
+preview = settings_page.SettingsPage()
+preview.show()
+assert not preview._prerelease_check.isVisible()
+notice = language.tr("settings.preview_notice")
+assert preview._prerelease_hint.text() == notice
+assert language.tr("app.prerelease") in preview._version_label.text()
+
+# Kararlı uygulama: ön sürümler yalnızca seçilirse bildirilir.
+settings_page.APP_VERSION = "2.0.0"
+page = settings_page.SettingsPage()
+page.show()
+assert language.tr("app.prerelease") not in page._version_label.text()
+assert not app_settings.prerelease_updates()
+assert page._prerelease_check.isVisible()
+assert not page._prerelease_check.isChecked()
+page._check_button.click()
+spin()
+assert page._download_button.isVisible()
+
+# Seçim değişince önceki kanalın sonucu kaldırılır.
+page._prerelease_check.click()
+assert app_settings.prerelease_updates()
+assert not page._download_button.isVisible()
+assert not page._update_status.isVisible()
+"""
+
+
 @pytest.mark.parametrize(
     "scenario",
-    [POPUP, PORTABLE, STARTUP, INSTALL, MAIN_WINDOW],
-    ids=["popup", "portable", "startup", "install", "main_window"],
+    [POPUP, PORTABLE, STARTUP, INSTALL, MAIN_WINDOW, CHANNEL],
+    ids=["popup", "portable", "startup", "install", "main_window", "channel"],
 )
 def test_update_ui(tmp_path, scenario):
     environment = {

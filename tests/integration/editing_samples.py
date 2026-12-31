@@ -103,6 +103,16 @@ def open_session(path):
     return EditingSession(PdfDocumentEditor.open(path))
 
 
+def edit_pages(source, target, edit):
+    """edit(oturum, sayfa numaraları) sonucunu target olarak kaydeder."""
+    with open_session(source) as session:
+        edit(session, session.order)
+
+        session.save_as(target)
+
+    return target
+
+
 def find(session, text, *, page=0, occurrence=0):
     return session.page(page).layout.find(text)[occurrence]
 

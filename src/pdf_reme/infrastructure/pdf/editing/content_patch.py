@@ -5,10 +5,6 @@ from dataclasses import dataclass
 
 from pdf_reme.domain.document.source import ContentSpan
 
-# Akışlar yalnızca sözcük sınırında bölünür; birleştirilirken de iki sözcük
-# yapışmamalıdır (ISO 32000-1, 7.7.3.3).
-_SEPARATOR = b"\n"
-
 
 @dataclass(frozen=True, slots=True)
 class Patch:
@@ -20,44 +16,29 @@ class Patch:
 def patched_streams(
     streams: Sequence[bytes], patches: Iterable[Patch]
 ) -> list[bytes | None]:
-    """Değişmeyen akış için None verilir. Bir komut iki akışa bölünmüşse
-    bütün akışlar tek akışta birleşir."""
-    ordered = sorted(patches, key=lambda patch: patch.span.start, reverse=True)
-
-    if any(
-        patch.span.start.stream != patch.span.end.stream for patch in ordered
-    ):
-        return [_merged(streams, ordered)]
-
+    """Değişmeyen akış için None verilir. Akış sayısı değişmez: birkaç akışa
+    bölünmüş komutun yerine yazılan ilk akışa konur, komutun sonraki akışlardaki
+    parçaları silinir."""
     result: list[bytes | None] = [None] * len(streams)
 
-    for patch in ordered:
+    def current(index: int) -> bytes:
+        data = result[index]
+
+        return streams[index] if data is None else data
+
+    for patch in sorted(patches, key=lambda item: item.span.start, reverse=True):
         start, end = patch.span.start, patch.span.end
-        data = result[start.stream]
+        head = current(start.stream)[: start.offset] + patch.data
+        tail = current(end.stream)[end.offset :]
 
-        if data is None:
-            data = streams[start.stream]
+        if start.stream == end.stream:
+            result[start.stream] = head + tail
+            continue
 
-        result[start.stream] = (
-            data[: start.offset] + patch.data + data[end.offset :]
+        result[start.stream] = head
+        result[start.stream + 1 : end.stream] = [b""] * (
+            end.stream - start.stream - 1
         )
+        result[end.stream] = tail
 
     return result
-
-
-def _merged(streams: Sequence[bytes], ordered: Iterable[Patch]) -> bytes:
-    data = _SEPARATOR.join(streams)
-    starts = [0]
-
-    for stream in streams:
-        starts.append(starts[-1] + len(stream) + len(_SEPARATOR))
-
-    for patch in ordered:
-        start, end = patch.span.start, patch.span.end
-        data = (
-            data[: starts[start.stream] + start.offset]
-            + patch.data
-            + data[starts[end.stream] + end.offset :]
-        )
-
-    return data

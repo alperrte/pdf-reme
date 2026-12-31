@@ -23,8 +23,8 @@ const ICONS = {
 const icon = (name, className = '') =>
   `<svg class="icon ${className}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
 
-function screen({ site, text, base }, name, { sizes, theme = '', eager = false, alt }) {
-  const file = (width) => `${base}screens/${text.lang}/${name}${theme}-${width}.webp`;
+function screen({ site, text, base }, name, { sizes, theme = '', eager = false, alt, folder = text.lang }) {
+  const file = (width) => `${base}screens/${folder}/${name}${theme}-${width}.webp`;
   const [width, height] = site.screenSize;
   const loading = eager ? 'fetchpriority="high"' : 'loading="lazy"';
   return `<img src="${file(1600)}" srcset="${list(SCREEN_WIDTHS, (w) => `${file(w)} ${w}w, `).slice(0, -2)}" sizes="${sizes}" width="${width}" height="${height}" alt="${escape(alt ?? text.screens[name].name)}" decoding="async" draggable="false" ${loading}>`;
@@ -282,6 +282,19 @@ function history({ site, history: releases, text }) {
 </section>`;
 }
 
+function preview(context) {
+  const { preview: copy, lang } = context.text;
+  return `<section class="feature preview" id="preview">
+  <div class="copy">
+    <h2>${copy.title}</h2>
+    <div><p class="lead">${copy.text}</p><p class="note">${copy.status}</p></div>
+  </div>
+  <figure>${screen(context, 'edit', { folder: `preview/${lang}`, sizes: '(max-width: 1400px) 92vw, 1280px', alt: copy.alt })}</figure>
+  <ul class="points">${list(copy.points, (point) => `<li>${point}</li>`)}</ul>
+  <p class="note">${copy.limits}</p>
+</section>`;
+}
+
 function roadmap({ text }) {
   const { roadmap: copy } = text;
   return `<section class="roadmap" id="roadmap">
@@ -345,7 +358,7 @@ ${structuredData(context)}
 <body>
 ${navigation(context)}
 <main id="content">
-${[hero, compression, scan, pageTools, bates, convertAndLock, library, privacy, performance, history, roadmap, download].map((section) => section(context)).join('\n')}
+${[hero, compression, scan, pageTools, bates, convertAndLock, library, privacy, performance, history, preview, roadmap, download].map((section) => section(context)).join('\n')}
 </main>
 ${footer(context)}
 </body>
