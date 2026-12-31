@@ -12,7 +12,7 @@ from pdf_reme.infrastructure.pdf.fonts.embedded_glyphs import (
     simple_glyphs,
 )
 from pdf_reme.infrastructure.pdf.fonts.embedding import (
-    _FONT_DIRECTORY,
+    FONT_DIRECTORY,
     LIBERATION_SANS,
     FontStack,
 )
@@ -30,7 +30,7 @@ BUILT_IN = FontEncoding({}, is_built_in=True)
 def liberation():
     (font, *_) = FontStack(LIBERATION_SANS, False).fonts()
 
-    return (_FONT_DIRECTORY / f"{font.name}.ttf").read_bytes()
+    return (FONT_DIRECTORY / f"{font.name}.ttf").read_bytes()
 
 
 def glyphs_of(data, finder):
@@ -113,9 +113,94 @@ def test_encoding_name_selects_the_glyph():
     glyphs = glyphs_of(cff(GLYPHS), simple_glyphs(encoding, is_symbolic=False))
 
     assert glyphs.shows(200, "ğ", 0.55)
-    # Kodlama "B" der ama programda o harf yoktur.
+    # Kodlama "B" der ama programda o harf yoktur; "harf yok" kutusu çizilir.
     assert not glyphs.shows(66, "B", 0.6)
-    assert not glyphs.contradicts(66, "B")
+    assert glyphs.contradicts(66, "B")
+    assert not glyphs.contradicts(200, "ğ")
+
+
+@pytest.mark.parametrize("cid", [0, 9], ids=["notdef", "past the end"])
+@pytest.mark.parametrize("cids", [None, (1, 2, 3)], ids=["order", "cid"])
+def test_code_without_a_glyph_does_not_draw_its_letter(cid, cids):
+    glyphs = glyphs_of(cff(GLYPHS, cids=cids), composite_glyphs(None))
+
+    assert glyphs.contradicts(cid, "B")
+    # 1 numaralı harf vardır; CID fontunda adı bilinmese de çelişmez.
+    assert not glyphs.contradicts(1, "A")
+
+
+def test_cid_map_decides_whether_the_glyph_exists(liberation):
+    glyph = SfntProgram(liberation).unicode_cmap[ord("B")]
+    cid_map = b"".join(
+        gid.to_bytes(2) for gid in (0, glyph, 0, 0xFFFF)
+    )
+    glyphs = glyphs_of(liberation, composite_glyphs(cid_map))
+
+    assert not glyphs.contradicts(1, "B")
+    assert all(glyphs.contradicts(cid, "B") for cid in (0, 2, 3, 4))
+
+
+def test_missing_glyph_may_stand_for_a_space_unless_it_draws(liberation):
+    drawn = glyphs_of(cff(GLYPHS), composite_glyphs(None))
+    blank = glyphs_of(
+        cff({".notdef": (500, False), "A": (600, True)}), composite_glyphs(None)
+    )
+
+    assert drawn.contradicts(9, " ")
+    assert not blank.contradicts(9, " ")
+    assert blank.contradicts(9, "B")
+
+
+def test_unknown_way_to_the_glyph_is_not_a_missing_glyph():
+    encoding = FontEncoding({65: "A"})
+    unnamed = glyphs_of(
+        cff(GLYPHS, cids=(1, 2, 3)), simple_glyphs(encoding, is_symbolic=False)
+    )
+    unreadable = EmbeddedGlyphs(
+        lambda: None, simple_glyphs(encoding, is_symbolic=False)
+    )
+
+    for glyphs in (unnamed, unreadable):
+        assert not glyphs.contradicts(65, "A")
+        assert not glyphs.shows(65, "A", 0.6)
+
+
+def test_first_glyph_of_a_type1_program_is_a_letter():
+    glyphs = glyphs_of(type1(GLYPHS), simple_glyphs(BUILT_IN, is_symbolic=False))
+
+    assert Type1Program(type1(GLYPHS)).glyph_by_name("A") == 0
+    assert glyphs.text(65) == "A"
+    assert glyphs.shows(65, "A", 0.6)
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [("a.sc", "a"), ("one.oldstyle", "1"), ("twosuperior", "2")],
+)
+def test_another_form_of_a_letter_is_not_the_plain_letter(name, text):
+    encoding = FontEncoding({1: text}, {1: name})
+    data = cff({name: (500, True)})
+    glyphs = glyphs_of(data, simple_glyphs(encoding, is_symbolic=False))
+
+    assert not glyphs.shows(1, text, 0.5)
+    assert glyphs.contradicts(1, text)
+
+
+def test_raised_digit_that_is_read_as_raised_is_accepted():
+    encoding = FontEncoding({1: "²"}, {1: "twosuperior"})
+    data = cff({"twosuperior": (300, True)})
+    glyphs = glyphs_of(data, simple_glyphs(encoding, is_symbolic=False))
+
+    assert glyphs.shows(1, "²", 0.3)
+
+
+def test_old_dot_section_operator_does_not_hide_the_letter():
+    data = cff({"i": (600, True)}, before_drawing=b"\x0c\x00")
+    program = CffProgram(data)
+    glyph = program.glyph_by_name("i")
+
+    assert program.advance(glyph) == pytest.approx(0.6)
+    assert not program.is_blank(glyph)
 
 
 def test_blank_glyph_does_not_prove_a_letter():

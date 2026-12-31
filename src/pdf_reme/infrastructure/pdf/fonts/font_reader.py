@@ -7,7 +7,7 @@ bildirilir."""
 
 import math
 from bisect import bisect_right
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 
 from pikepdf import Array, Dictionary, Name, Object, Stream
@@ -144,27 +144,43 @@ class Font:
         )
 
     def encode(
-        self, text: str, seen: frozenset[bytes]
+        self,
+        text: str,
+        seen: Iterable[bytes],
+        selected: frozenset[bytes] = frozenset(),
     ) -> tuple[Character, ...] | None:
         """Metnin bu fonttaki kodları; bir harfin bile doğru çizileceği
         kanıtlanamıyorsa None. `seen`: sayfada bu fontla yazılmış ve okunmuş
-        kodlar."""
-        by_text: dict[str, Character] = {}
+        kodlar, yeğlenme sırasıyla. `selected`: onlardan değiştirilecek metinde
+        bulunanlar."""
+        drawn: dict[str, list[Character]] = {}
 
         # Sayfada zaten çizilmiş kod, yeni bir koda yeğlenir.
-        for code in sorted(seen):
+        for code in seen:
             character = self._character(code)
 
-            if self._is_usable(character) and not (
-                self._glyphs
-                and self._glyphs.contradicts(
-                    int.from_bytes(code), character.text
-                )
-            ):
-                by_text.setdefault(character.text, character)
+            if not self._is_usable(character):
+                continue
 
-        for wanted in set(text) - by_text.keys():
-            character = self._unseen(wanted)
+            if self._glyphs and self._glyphs.contradicts(
+                int.from_bytes(code), character.text
+            ):
+                # Harfin seçimdeki biçimi sessizce düz harfe çevrilmez.
+                if code in selected and character.text in text:
+                    return None
+
+                continue
+
+            drawn.setdefault(character.text, []).append(character)
+
+        by_text: dict[str, Character] = {}
+
+        for wanted in set(text):
+            character = (
+                self._preferred(drawn[wanted], selected)
+                if wanted in drawn
+                else self._unseen(wanted)
+            )
 
             if character is None:
                 return None
@@ -172,6 +188,35 @@ class Font:
             by_text[wanted] = character
 
         return tuple(by_text[wanted] for wanted in text)
+
+    def _preferred(
+        self, characters: list[Character], selected: frozenset[bytes]
+    ) -> Character | None:
+        """Aynı harfin sayfada çizilmiş kodlarından biri. Kodlar ayrı şekiller
+        çiziyorsa (küçük büyük harf gibi) seçimdeki, o da yoksa düz harf olduğu
+        kanıtlanan kod kullanılır."""
+        used = [item for item in characters if item.code in selected]
+        candidates = used or characters
+
+        if self._glyphs is None or len(candidates) == 1:
+            return candidates[0]
+
+        numbers = [int.from_bytes(item.code) for item in candidates]
+
+        if len({self._glyphs.drawing(number) for number in numbers}) == 1:
+            return candidates[0]
+
+        if used:
+            return None
+
+        return next(
+            (
+                item
+                for number, item in zip(numbers, candidates, strict=True)
+                if self._glyphs.shows(number, item.text, item.width)
+            ),
+            None,
+        )
 
     def _is_usable(self, character: Character) -> bool:
         return (

@@ -22,12 +22,17 @@ from pdf_reme.infrastructure.pdf.fonts.sfnt import (
     SYMBOL_CMAP,
     SfntProgram,
 )
+from pdf_reme.infrastructure.pdf.fonts.type1 import Type1Program
 
 _WIDTH_TOLERANCE = 0.02
 # Simgesel tabloların tek baytlık kodları yerleştirdiği alanlar.
 _SYMBOL_BASES = (0xF000, 0x0000, 0xF100, 0xF200)
 _CID_BYTES = 2
 _VARIANT_MARK = "."
+_RAISED_OR_LOWERED = ("<super>", "<sub>")
+_NOTDEF = ".notdef"
+# Program okunuyor ve kodun harfi olmadığını söylüyor. None ise bilinmiyor.
+_NO_GLYPH = -1
 
 _GlyphOf = Callable[[int], int | None]
 
@@ -54,13 +59,20 @@ class EmbeddedGlyphs:
     def text(self, code: int) -> str | None:
         glyph = self._glyph(code)
 
-        return None if glyph is None else _glyph_text(self._program, glyph)
+        if glyph is None or glyph == _NO_GLYPH:
+            return None
+
+        return _glyph_text(self._program, glyph)
 
     def shows(self, code: int, text: str, width: float) -> bool:
         """Kodun bu metni gerçekten çizdiği programdan kanıtlanıyor mu?"""
         glyph = self._glyph(code)
 
-        if glyph is None:
+        if (
+            glyph is None
+            or glyph == _NO_GLYPH
+            or _is_variant(self._program, glyph, text)
+        ):
             return False
 
         advance = self._program.advance(glyph)
@@ -75,9 +87,64 @@ class EmbeddedGlyphs:
         )
 
     def contradicts(self, code: int, text: str) -> bool:
-        own_text = self.text(code)
+        """Kodun bu metni çizmediği veya başka biçimde (üst simge, küçük
+        büyük harf) çizdiği programdan biliniyor mu?"""
+        glyph = self._glyph(code)
 
-        return own_text is not None and not same_text(own_text, text)
+        if glyph is None:
+            return False
+
+        if glyph == _NO_GLYPH:
+            # Harfsiz kod boşluk yerine kullanılabilir; "harf yok" kutusu
+            # çizilmiyorsa.
+            return not (text.isspace() and self._is_notdef_blank)
+
+        if _is_variant(self._program, glyph, text):
+            return True
+
+        own_text = _glyph_text(self._program, glyph)
+
+        if own_text is not None:
+            return not same_text(own_text, text)
+
+        return self._is_drawn_differently(glyph, text)
+
+    def drawing(self, code: int) -> object:
+        """Aynı şekli çizen kodlarda eşit olan değer. Çizimi bilinmeyen kod
+        yalnızca kendisine eşittir."""
+        glyph = self._glyph(code)
+
+        if glyph is None or glyph == _NO_GLYPH:
+            return code
+
+        if not self._program.is_blank(glyph):
+            return self._program.drawing(glyph)
+
+        # Dar ve olağan boşluk ayrı şekillerdir. Ölçüsü de okunamayan harfin
+        # boş olduğu bilinmiyor.
+        advance = self._program.advance(glyph)
+
+        return code if advance is None else advance
+
+    def _is_drawn_differently(self, glyph: int, text: str) -> bool:
+        """Program aynı karakter için başka bir şekil mi gösteriyor? Alt küme
+        fontunda içi boşaltılmış harf bir şey kanıtlamaz."""
+        program = self._program
+
+        if len(text) != 1:
+            return False
+
+        listed = (
+            program.unicode_cmap.get(ord(text))
+            if isinstance(program, SfntProgram)
+            else self._named_glyphs.get(text)
+        )
+
+        return (
+            listed is not None
+            and not program.is_blank(listed)
+            and program.drawing(listed) != program.drawing(glyph)
+        )
 
     @cached_property
     def _program(self) -> FontProgram | None:
@@ -87,12 +154,35 @@ class EmbeddedGlyphs:
     def _glyph_of(self) -> _GlyphOf | None:
         return self._program and self._finder(self._program)
 
+    @cached_property
+    def _named_glyphs(self) -> dict[str, int]:
+        return {text: glyph for glyph, text in _plain_names(self._program)}
+
+    @cached_property
+    def _is_notdef_blank(self) -> bool:
+        named = self._program.glyph_by_name(_NOTDEF)
+
+        return self._program.is_blank(named or 0)
+
     def _glyph(self, code: int) -> int | None:
         try:
-            # 0, "harf yok" işaretidir.
-            return (self._glyph_of and self._glyph_of(code)) or None
+            glyph = self._glyph_of and self._glyph_of(code)
         except PROGRAM_ERRORS:
             return None
+
+        if glyph is None:
+            return None
+
+        # Type 1 harflerinin sırası yoktur; ilk harf gerçek bir harf olabilir.
+        first = 0 if isinstance(self._program, Type1Program) else 1
+
+        if (
+            not first <= glyph < self._program.glyph_count
+            or self._program.glyph_name(glyph) == _NOTDEF
+        ):
+            return _NO_GLYPH
+
+        return glyph
 
 
 def _glyph_text(program: FontProgram, glyph: int) -> str | None:
@@ -118,6 +208,20 @@ def _glyph_text(program: FontProgram, glyph: int) -> str | None:
     return named if named in characters else None
 
 
+def _is_variant(program: FontProgram, glyph: int, text: str) -> bool:
+    """"a.sc", "one.oldstyle" ve "twosuperior" düz "a", "1" ve "2" değildir;
+    belgenin tablosu onları düz harf gibi yazabilir."""
+    name = program.glyph_name(glyph)
+
+    if not name or unicodedata.normalize("NFKC", text) != text:
+        return False
+
+    return _VARIANT_MARK in name or any(
+        unicodedata.decomposition(character).startswith(_RAISED_OR_LOWERED)
+        for character in glyph_name_text(name) or ""
+    )
+
+
 def simple_glyphs(
     encoding: FontEncoding, *, is_symbolic: bool
 ) -> Callable[[FontProgram], _GlyphOf]:
@@ -127,9 +231,14 @@ def simple_glyphs(
         if isinstance(program, SfntProgram):
             return _truetype_finder(program, encoding, is_symbolic)
 
+        if isinstance(program, CffProgram) and program.is_cid:
+            # Harflerin adı yoktur; kodun hangisini çizdiği bilinemez.
+            return lambda code: None
+
         by_text = {
             text: glyph for glyph, text in reversed(list(_plain_names(program)))
         }
+        spellings = {unicodedata.normalize("NFKC", text) for text in by_text}
 
         def find(code: int) -> int | None:
             name = encoding.names.get(code)
@@ -142,9 +251,22 @@ def simple_glyphs(
                 )
 
             if name is not None:
-                return program.glyph_by_name(name)
+                glyph = program.glyph_by_name(name)
 
-            return by_text.get(encoding.texts.get(code))
+                return _NO_GLYPH if glyph is None else glyph
+
+            text = encoding.texts.get(code)
+
+            if text is None:
+                return _NO_GLYPH if encoding.is_built_in else None
+
+            if text in by_text:
+                return by_text[text]
+
+            # Aynı harfin başka yazılışı varsa görüntüleyici onu çizebilir.
+            is_known = unicodedata.normalize("NFKC", text) in spellings
+
+            return None if is_known else _NO_GLYPH
 
         return find
 
@@ -183,13 +305,20 @@ def _truetype_finder(
                 program.unicode_cmap.get(ord(text))
                 or mac.get(mac_codes.get(text, -1))
                 or program.glyph_by_name(encoding.names.get(code, ""))
+                # Beklenen tablo yoksa görüntüleyiciler başka yollar dener.
+                or (_NO_GLYPH if program.unicode_cmap and not symbol else None)
             )
 
         for base in _SYMBOL_BASES:
             if glyph := symbol.get(base + code):
                 return glyph
 
-        return mac.get(code)
+        if glyph := mac.get(code):
+            return glyph
+
+        is_complete = (symbol or mac) and not program.unicode_cmap
+
+        return _NO_GLYPH if is_complete else None
 
     return find
 
@@ -202,7 +331,13 @@ def composite_glyphs(
 
     def finder(program: FontProgram) -> _GlyphOf:
         if isinstance(program, CffProgram):
-            return program.glyph_of_cid
+
+            def find(cid: int) -> int:
+                glyph = program.glyph_of_cid(cid)
+
+                return _NO_GLYPH if glyph is None else glyph
+
+            return find
 
         if cid_map is None:
             return lambda cid: cid

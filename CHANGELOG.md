@@ -13,7 +13,7 @@ V2.0 için iç hazırlık. Uygulamada kullanılabilen bir PDF içeriği düzenle
 - İleride geliştirilecek düzenleyicinin kullanacağı belge modeli ve sayfa içeriğini okuyan salt okunur bileşen
   eklendi; arayüzde bir karşılığı yoktur.
 - PDF'teki metni değiştiren ve silen, geri alma ve doğrulanmış kayıt yapan motor eklendi; henüz arayüze bağlı
-  değildir.
+  değildir. Seçilmeyen sütun, tutar ve değerler düzenlemede yerinde kalır.
 - Bates numaralandırmanın font kodu bu motorla ortaklaştırıldı; numaralandırma aynı kaldı.
 
 ### Düzeltildi

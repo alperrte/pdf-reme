@@ -17,6 +17,8 @@ class EditRefusalReason(str, Enum):
     # Yeni metin yazılamıyor.
     CONTROL_CHARACTER = "control_character"
     UNSUPPORTED_CHARACTER = "unsupported_character"
+    # Harfi taşıyan yedek font belgeye gömülmeye izin vermiyor.
+    FONT_NOT_EMBEDDABLE = "font_not_embeddable"
     # Özgün font yeni metni yazamıyor ve font değişikliğine izin verilmedi.
     FONT_CHANGE_REQUIRED = "font_change_required"
     # Yeni metin yerine sığmıyor.

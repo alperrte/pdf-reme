@@ -20,16 +20,20 @@ from editing_samples import (
 from pikepdf import Array, Dictionary
 from pypdf import PdfReader
 
+from pdf_reme.application.compression.errors import CompressionError
 from pdf_reme.application.editing.refusal import (
     EditRefusalReason,
     EditRefusedError,
 )
 from pdf_reme.application.editing.result import FontPolicy
+from pdf_reme.application.editing.session import SessionBusyError
 from pdf_reme.domain.document.editability import EditabilityReason
 from pdf_reme.domain.document.geometry import Point
 from pdf_reme.domain.document.refusal import DocumentRefusedError
 from pdf_reme.domain.document.selection import TextSelection
 from pdf_reme.domain.document.source import StaleReferenceError
+from pdf_reme.infrastructure.pdf.editing import pdf_document_editor
+from pdf_reme.infrastructure.pdf.editing.save_check import check_saved_output
 
 _SUBSTITUTE = FontPolicy.ALLOW_SUBSTITUTE
 
@@ -439,6 +443,48 @@ def test_cancelling_at_any_moment_changes_nothing(source, tmp_path):
         assert "Dolu" in _read(target)
 
 
+@pytest.mark.parametrize(
+    "start",
+    [
+        lambda session, _: session.undo(),
+        lambda session, _: session.redo(),
+        lambda session, _: session.page(1),
+        lambda session, _: session.discard_changes(),
+        lambda session, _: session.close(),
+        lambda session, target: session.save_as(target),
+    ],
+    ids=["undo", "redo", "page", "discard", "close", "save"],
+)
+def test_an_operation_cannot_start_inside_another(source, tmp_path, start):
+    refused = []
+
+    with open_session(source) as session:
+        session.replace(find(session, "Bu satır"), "Bu")
+        before = _state(session)
+        word = find(session, "değişmemelidir")
+
+        def check():
+            with pytest.raises(SessionBusyError):
+                start(session, tmp_path / "ara.pdf")
+
+            refused.append(True)
+
+        session.replace(word, "değişmelidir", check_cancelled=check)
+        assert refused
+        assert not (tmp_path / "ara.pdf").exists()
+        session.undo()
+        assert _state(session) == before
+
+
+def test_closing_forgets_the_history(source):
+    session = open_session(source)
+    session.replace(find(session, "Bu satır"), "Bu")
+    session.close()
+
+    assert not session.can_undo
+    assert not session.has_unsaved_changes
+
+
 def test_a_failed_write_leaves_no_file(source, tmp_path, monkeypatch):
     folder = tmp_path / "hedef"
     folder.mkdir()
@@ -459,6 +505,29 @@ def test_a_failed_write_leaves_no_file(source, tmp_path, monkeypatch):
         assert not any(folder.iterdir())
         assert session.has_unsaved_changes
         assert "Dolu" in _read(_save(session, folder / "b.pdf"))
+
+
+def test_a_file_changed_after_its_check_is_not_published(
+    source, tmp_path, monkeypatch
+):
+    target = tmp_path / "yeni.pdf"
+
+    def check_then_damage(original, candidate, *args, **options):
+        check_saved_output(original, candidate, *args, **options)
+        candidate.write_bytes(candidate.read_bytes() + b"\n% ek")
+
+    monkeypatch.setattr(
+        pdf_document_editor, "check_saved_output", check_then_damage
+    )
+
+    with open_session(source) as session:
+        session.replace(find(session, "Doğuş"), "Dolu")
+
+        with pytest.raises(CompressionError):
+            session.save_as(target)
+
+        assert not target.exists()
+        assert session.has_unsaved_changes
 
 
 def test_existing_files_are_never_overwritten(source, tmp_path):
@@ -545,7 +614,7 @@ def test_discarding_returns_to_the_source(source, tmp_path):
     [
         ("Doğuş", EditRefusalReason.NO_CHANGE),
         ("iki\nsatır", EditRefusalReason.CONTROL_CHARACTER),
-        ("漢字", EditRefusalReason.UNSUPPORTED_CHARACTER),
+        ("漢字", EditRefusalReason.FONT_NOT_EMBEDDABLE),
         ("Doğuş " * 40, EditRefusalReason.OUTSIDE_VISIBLE_AREA),
     ],
 )
@@ -582,6 +651,27 @@ def test_a_font_change_needs_permission(tmp_path):
 
     assert result.original_font == "Helvetica"
     assert result.substitute_fonts
+    assert not result.lost_italic
+
+
+def test_a_lost_slant_is_reported(tmp_path):
+    path = write_document(
+        tmp_path / "a.pdf",
+        lambda pdf: add_page(
+            pdf,
+            b"BT /F1 14 Tf 60 740 Td (Eski) Tj ET",
+            F1=core_font("Helvetica-Oblique"),
+        ),
+    )
+
+    with open_session(path) as session:
+        kept = session.replace(find(session, "Eski"), "Yeni")
+        changed = session.replace(
+            find(session, "Yeni"), "Şişli", policy=_SUBSTITUTE
+        )
+
+    assert not kept.lost_italic
+    assert changed.lost_italic
 
 
 def test_a_hidden_copy_under_the_text_is_refused(tmp_path):

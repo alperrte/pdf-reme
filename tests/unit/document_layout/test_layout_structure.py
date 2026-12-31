@@ -104,6 +104,68 @@ def test_narrow_gutter_over_several_rows_separates_columns():
     assert line_texts(page) == ["a" * 40] * 4 + ["b" * 40] * 4
 
 
+def test_drawn_space_at_the_end_of_a_column_does_not_join_the_next():
+    """Birçok program satır sonuna boşluk yazar; iki sütunun mürekkebi
+    arasında 1,7 em varken boşluk karakteri arayı 1,2 em gösterir."""
+    left = paragraph(50, 700, ["a" * 40 + " "] * 2)
+    right = paragraph(267, 700, ["b" * 40] * 2)
+
+    assert line_texts(layout(*left, *right)) == ["a" * 40] * 2 + ["b" * 40] * 2
+
+
+def test_short_line_beside_the_other_column_stands_alone():
+    """Paragrafın kısa son satırı veya yan başlık da kendi sütununda kalır:
+    komşu satırlar aynı yerde başlıyor."""
+    left = paragraph(50, 700, ["a" * 40, "a" * 40, "a" * 40])
+    aside = write("bbbb", 262, 688)
+    right = paragraph(262, 676, ["b" * 40, "b" * 40])
+    page = layout(*left, aside, *right)
+
+    assert "bbbb" in line_texts(page)
+    assert ("a" * 40 + " bbbb") not in line_texts(page)
+
+
+def test_columns_of_different_sizes_are_separate():
+    left = paragraph(50, 700, ["a" * 24] * 4)
+    # 12 birimlik ara, sağdaki 14 puntoluk metne göre 0,86 em'dir.
+    right = [
+        write("b" * 20, 182, 700 - 12 * row, size=14) for row in range(4)
+    ]
+
+    assert line_texts(layout(*left, *right)) == ["a" * 24] * 4 + ["b" * 20] * 4
+
+
+def test_list_marker_stays_with_its_text():
+    rows = [
+        run
+        for index in range(4)
+        for run in (
+            write("•", 50, 700 - 12 * index),
+            write("item text here", 65, 700 - 12 * index),
+        )
+    ]
+
+    assert line_texts(layout(*rows)) == ["• item text here"] * 4
+
+
+def test_loosely_justified_paragraph_stays_whole():
+    """Sözcük araları geniş ama her satırda başka yerdedir."""
+    rows = []
+
+    for index, lengths in enumerate(
+        [(9, 12, 8), (12, 7, 10), (7, 10, 12), (10, 12, 7), (8, 9, 12)]
+    ):
+        x = 50
+
+        for length in lengths:
+            rows.append(write("x" * length, x, 700 - 12 * index))
+            x += length * 5 + 9
+
+    page = layout(*rows)
+
+    assert len(page.lines) == 5
+
+
 def test_single_wide_word_gap_is_not_a_column():
     page = layout(write("a" * 20, 50, 700), write("b" * 20, 162, 700))
 

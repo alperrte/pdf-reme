@@ -19,11 +19,15 @@ _SPACE_GAP = 0.18
 _DRAWN_SPACE_GAP = 0.05
 _COLUMN_GAP = 1.5
 _BASELINE_DRIFT = 0.3
-# Sütun arası `_COLUMN_GAP` değerinden dar olabilir. O zaman boşluk, alt alta
-# birkaç satırda ve iki yanı uzun metinken sütun sayılır.
+# Sütun arası `_COLUMN_GAP` değerinden dar olabilir. O zaman komşu satırlarda da
+# aynı yerde iki uzun metnin arası boşsa veya komşu satırlar boşluğun bittiği
+# yerde başlıyorsa sütun sayılır. İki yana yaslı metinde komşular orayı kapatır.
 _GUTTER_GAP = 0.8
 _GUTTER_OVERLAP = 0.5
 _GUTTER_SIDE = 6.0
+# Daha kısa sol parça liste imi veya numara olabilir; metninden ayrılmaz.
+_COLUMN_SIDE = 2.0
+_COLUMN_EDGE_DRIFT = 0.15
 _GUTTER_ROWS = 3
 _GUTTER_SCAN = 8
 # Üst ve alt simge: küçük, kısa ve büyük satırın hemen yanında.
@@ -67,6 +71,9 @@ class _Row(NamedTuple):
     gaps: list[tuple[float, float]]
     # Satırı bölmeye aday olanlar.
     narrow: list[tuple[float, float]]
+    # Satırın ve geniş boşluktan sonraki parçaların başı. Seyrek yaslanmış
+    # metinde her kelime ayrı parçadır; onların başı sütun kenarı değildir.
+    edges: list[float]
 
 
 def build_segments(
@@ -141,22 +148,29 @@ def _measure(row: list[Item]) -> _Row:
             sizes.append(item.size)
 
     gaps, narrow = [], []
+    edges = [run[0] for run in runs[:1]]
 
-    for (left, right), size in zip(pairwise(runs), sizes[1:], strict=False):
-        wide = _GUTTER_SIDE * size
+    for (left, left_size), (right, size) in pairwise(
+        zip(runs, sizes, strict=True)
+    ):
+        gap = (left[1], right[0])
+        # Yan başlık ile manşet gibi iki yanın yazı boyutu farklı olabilir.
+        left_side = (left[1] - left[0]) / left_size
 
-        if left[1] - left[0] >= wide and right[1] - right[0] >= wide:
-            gap = (left[1], right[0])
+        if min(left_side, (right[1] - right[0]) / size) >= _GUTTER_SIDE:
             gaps.append(gap)
 
-            if gap[1] - gap[0] <= _COLUMN_GAP * size:
-                narrow.append(gap)
+        if gap[1] - gap[0] > _COLUMN_GAP * size:
+            edges.append(gap[1])
+        elif left_side >= _COLUMN_SIDE:
+            narrow.append(gap)
 
     return _Row(
         [run[0] for run in runs],
         [(start, end) for start, end in runs],
         gaps,
         narrow,
+        edges,
     )
 
 
@@ -168,10 +182,8 @@ def _gutters(rows: list[_Row]) -> list[list[float]]:
         found = []
 
         for low, high in row.narrow:
-            margin = (high - low) * _GUTTER_OVERLAP
             support = 1 + sum(
-                _support(rows, index, step, low + margin / 2, high - margin / 2)
-                for step in (-1, 1)
+                _support(rows, index, step, low, high) for step in (-1, 1)
             )
 
             if support >= _GUTTER_ROWS:
@@ -185,8 +197,12 @@ def _gutters(rows: list[_Row]) -> list[list[float]]:
 def _support(
     rows: list[_Row], index: int, step: int, low: float, high: float
 ) -> int:
-    """Bu yöndeki komşulardan kaçında aynı yerde boşluk var; boşluğu metnin
+    """Bu yöndeki komşulardan kaçı sütun arasını gösteriyor; boşluğu metnin
     kapattığı ilk satırda durulur."""
+    drift = (high - low) * _COLUMN_EDGE_DRIFT
+    margin = (high - low) * _GUTTER_OVERLAP / 2
+    edge = high
+    low, high = low + margin, high - margin
     count = 0
 
     for distance in range(1, _GUTTER_SCAN + 1):
@@ -201,8 +217,16 @@ def _support(
             count += 1
         elif _is_covered(row, low, high):
             break
+        elif _has_edge(row, edge, drift):
+            count += 1
 
     return count
+
+
+def _has_edge(row: _Row, edge: float, drift: float) -> bool:
+    at = bisect_left(row.edges, edge - drift)
+
+    return at < len(row.edges) and row.edges[at] <= edge + drift
 
 
 def _is_covered(row: _Row, low: float, high: float) -> bool:
@@ -212,15 +236,20 @@ def _is_covered(row: _Row, low: float, high: float) -> bool:
 
 
 def _split_row(row: list[Item], breaks: list[float]) -> Iterator[list[Item]]:
-    """Geniş boşluk ve bulunan sütun arası ayrı satır demektir."""
+    """Geniş boşluk ve bulunan sütun arası ayrı satır demektir. Çizilmiş boşluk
+    karakteri sütun arasını daraltmaz."""
     part: list[Item] = []
     end = -math.inf
     pending = list(reversed(breaks))
 
     for item in row:
+        if item.placed.is_space:
+            part.append(item)
+            continue
+
         at_gutter = False
 
-        while pending and item.u >= pending[-1] and not item.placed.is_space:
+        while pending and item.u >= pending[-1]:
             pending.pop()
             at_gutter = True
 

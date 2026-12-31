@@ -35,7 +35,7 @@ from pdf_reme.infrastructure.pdf.editing.working_document import (
     PageObjects,
     WorkingDocument,
 )
-from pdf_reme.infrastructure.pdf.staged_output import staged_output
+from pdf_reme.infrastructure.pdf.output_publisher import OutputPublisher
 
 _DIGEST = "sha256"
 
@@ -127,6 +127,7 @@ class PdfDocumentEditor:
                 after,
                 glyphs,
                 text,
+                policy,
                 check_cancelled=check_cancelled,
             )
             state = PdfPageState(
@@ -149,6 +150,7 @@ class PdfDocumentEditor:
                 page=self._document.commit(index),
                 original_font=written.original_font,
                 substitute_fonts=written.substitute_fonts,
+                lost_italic=written.lost_italic,
                 old_width=written.old_width,
                 new_width=written.new_width,
                 moved_following_text=written.moved_following_text,
@@ -170,9 +172,14 @@ class PdfDocumentEditor:
     def save(self, target: Path, check_cancelled: CancelCheck) -> None:
         self._document.ensure_source_unchanged()
 
-        with staged_output(target) as candidate:
+        publisher = OutputPublisher()
+        publisher.ensure_absent(target)
+        candidate = self._new_path()
+
+        try:
             self._document.pdf.save(candidate, fix_metadata_version=False)
             check_cancelled()
+            digest = _digest(candidate)
             check_saved_output(
                 self._source,
                 candidate,
@@ -187,6 +194,10 @@ class PdfDocumentEditor:
             )
             self._document.ensure_source_unchanged()
             check_cancelled()
+            # Denetlenen baytlardan başkası yayımlanmaz.
+            publisher.publish(candidate, target, sha256=digest)
+        finally:
+            _discard(candidate)
 
     def _current_extract(self, index: int, objects: PageObjects) -> _Extract:
         state = self._current.get(index)

@@ -7,6 +7,7 @@ from functools import cached_property
 import uharfbuzz as hb
 
 from pdf_reme.infrastructure.pdf.fonts.font_stream import FontProgramError
+from pdf_reme.infrastructure.pdf.fonts.outline import outline
 
 _VERSIONS = (b"\x00\x01\x00\x00", b"true", b"OTTO")
 _DIRECTORY_START = 12
@@ -100,6 +101,10 @@ class SfntProgram:
         extents = self._font.get_glyph_extents(gid)
 
         return extents is None or not (extents.width or extents.height)
+
+    def drawing(self, gid: int) -> object:
+        """Aynı görünen harflerde eşit olan değer."""
+        return outline(self._font, gid)
 
     @cached_property
     def _glyphs_by_name(self) -> dict[str, int]:

@@ -41,15 +41,15 @@ class PageDocument:
     page: Object
 
 
-def edited_operands(
+def is_rest_unchanged(
     old: PageDocument,
     new: PageDocument,
     path: FormPath,
     edited: Collection[int],
     check_cancelled: Callable[[], None],
-) -> dict[int, tuple[Operand, ...]] | None:
+) -> bool:
     """Tek sayfalık iki belgede `path` içeriğindeki `edited` komutlarından
-    başka bir şey değişmişse None; yoksa o komutların eski işlenenleri.
+    başka her şey aynı mı?
 
     Komutların yerine yalnızca yazı komutları gelebilir. Yeni kaynak eklenmiş
     olabilir; eskilerin hepsi aynıdır."""
@@ -65,24 +65,24 @@ def edited_operands(
             old.page, new.page, frozenset({_CONTENTS, _RESOURCES})
         )
     ):
-        return None
+        return False
 
     streams = [_page_streams(side.page) for side in (old, new)]
     resources = [side.page.get(_RESOURCES) for side in (old, new)]
 
     for call in path:
         if not comparison.keeps_resources(*resources):
-            return None
+            return False
 
         found = _replaced(*streams, {call}, budgets)
 
         if found is None:
-            return None
+            return False
 
         (instruction,), written = found
 
         if [item.operator for item in (instruction, *written)] != [_DRAW] * 2:
-            return None
+            return False
 
         forms = [
             _form(source, item.operands)
@@ -94,7 +94,7 @@ def edited_operands(
         if None in forms or not comparison.same_entries(
             *forms, _FORM_COPY_KEYS
         ):
-            return None
+            return False
 
         streams = [ContentStreams([decoded_stream(form)]) for form in forms]
         resources = [
@@ -105,19 +105,16 @@ def edited_operands(
     found = _replaced(*streams, edited, budgets)
 
     if found is None or not comparison.keeps_resources(*resources):
-        return None
+        return False
 
     instructions, written = found
     allowed: frozenset[str] = frozenset().union(
         *(_TEXT_OPERATORS.get(item.operator, ()) for item in instructions)
     )
 
-    if not {item.operator for item in written} <= allowed or any(
-        item.operator not in _TEXT_OPERATORS for item in instructions
-    ):
-        return None
-
-    return {item.index: item.operands for item in instructions}
+    return {item.operator for item in written} <= allowed and all(
+        item.operator in _TEXT_OPERATORS for item in instructions
+    )
 
 
 def _replaced(

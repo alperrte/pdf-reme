@@ -39,6 +39,8 @@ _STEMS = frozenset({1, 3, 18, 23})
 _MASKS = frozenset({19, 20})
 _DRAWING = frozenset({5, 6, 7, 8, 24, 25, 26, 27, 30, 31})
 _FLEX = frozenset({34, 35, 36, 37})
+# Artık etkisi olmayan eski işleç.
+_DOT_SECTION = 0
 _VMOVETO, _CALLSUBR, _RETURN, _ESCAPE, _ENDCHAR = 4, 10, 11, 12, 14
 _RMOVETO, _HMOVETO, _SHORT_INT, _CALLGSUBR = 21, 22, 28, 29
 _FIRST_NUMBER = 32
@@ -126,6 +128,13 @@ class CffProgram:
     def is_blank(self, gid: int) -> bool:
         """Çizdiği kanıtlanamayan harf boş sayılır."""
         return not self._run(gid)[1]
+
+    def drawing(self, gid: int) -> object:
+        """Aynı görünen harflerde eşit olan değer. Alt programlar harfin
+        sözlüğüne bağlıdır."""
+        dictionary = self._font_dictionaries[1][gid] if self.is_cid else 0
+
+        return dictionary, self._char_strings[gid]
 
     @cached_property
     def _glyphs_by_name(self) -> dict[str, int]:
@@ -476,6 +485,11 @@ def _trace(
             continue
 
         if operator == _ESCAPE:
+            if program[position] == _DOT_SECTION:
+                stack.clear()
+                frames.append((program, position + 1))
+                continue
+
             if program[position] not in _FLEX:
                 raise FontProgramError("Hesap işleci desteklenmiyor.")
 

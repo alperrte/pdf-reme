@@ -18,7 +18,7 @@ from pdf_reme.domain.text.characters import JOIN_CONTROLS
 LIBERATION_SANS = "LiberationSans"
 LIBERATION_SERIF = "LiberationSerif"
 LIBERATION_MONO = "LiberationMono"
-_FONT_DIRECTORY = Path(__file__).parents[3] / "resources" / "fonts"
+FONT_DIRECTORY = Path(__file__).parents[3] / "resources" / "fonts"
 # Seçilen yazı tipinde olmayan harfler sırayla bunlarda aranır.
 _SCRIPT_FALLBACKS = (
     "NotoSansArabic-Regular",
@@ -400,7 +400,7 @@ def glyph_texts(shaped: LaidText) -> dict[FontFile, dict[int, str]]:
 
 @cache
 def _load_file(name: str, bold: bool, subset_tag: str) -> FontFile:
-    path = _FONT_DIRECTORY / f"{name}.ttf"
+    path = FONT_DIRECTORY / f"{name}.ttf"
 
     return FontFile(path, bold=bold, subset_tag=subset_tag)
 

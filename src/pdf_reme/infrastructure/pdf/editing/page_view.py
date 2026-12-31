@@ -10,6 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Self
 
+import cv2
 import numpy as np
 from pikepdf import Array, Dictionary, Object, Pdf
 
@@ -43,6 +44,9 @@ _SCALE = 2.0
 _MAX_SIDE = 4000
 # Kenar yumuşatmadan büyük renk farkı.
 INK = 8
+# Bir pikselden az kayan harfin komşu tonları aşabileceği pay, karşıtlığın
+# üçte biridir. Yerinde kalan harflerde ölçülen en büyük pay 0,22'dir.
+_ROUNDED_PART = 3
 _WHITE = 255
 _INVISIBLE = TextRenderingMode.INVISIBLE
 
@@ -258,6 +262,11 @@ class PageView:
         page.Resources = Dictionary(Font=fonts)
         page.Contents = pdf.make_stream(b"BT " + b"\n".join(lines) + b" ET")
 
+    def font_object(self, glyph: Glyph) -> Object | None:
+        font = self._font(glyph)
+
+        return None if font is None else font[0]
+
     def _font(self, glyph: Glyph) -> tuple[Object, Font] | None:
         reference = glyph.style.font
 
@@ -294,14 +303,34 @@ class PageView:
 
 
 def user_quads(glyphs: Iterable[Glyph]) -> np.ndarray:
-    """Harf başına kullanıcı uzayında dört köşe."""
-    return np.array(
-        [
-            [(corner.x, corner.y) for corner in glyph.quad.corners]
+    """Harf başına kullanıcı uzayında dört köşe. Yüz binlerce harflik sayfada
+    ara listeler belleği katlar; sayılar doğrudan diziye yazılır."""
+    return np.fromiter(
+        (
+            value
             for glyph in glyphs
-        ],
+            for corner in glyph.quad.corners
+            for value in (corner.x, corner.y)
+        ),
         dtype=float,
     ).reshape(-1, 4, 2)
+
+
+def moved_ink(first: np.ndarray, second: np.ndarray) -> np.ndarray:
+    """İki çizimde harfin yuvarlanmış yerinden kaynaklanmayan farklar. Aynı
+    yerdeki harf komşu piksele veya bir pikselin kesri kadar yana
+    yuvarlanabilir; boş zeminde beliren veya kaybolan mürekkebe pay yoktur."""
+    low, high = (
+        change(first, np.ones((3, 3), np.uint8))
+        for change in (cv2.erode, cv2.dilate)
+    )
+    # Çıkarma sıfırın altına inmez; büyük sayfada geniş ara tür gerekmez.
+    excess = np.maximum(
+        cv2.subtract(low, second), cv2.subtract(second, high)
+    )
+    margin = INK + cv2.subtract(high, low) // _ROUNDED_PART
+
+    return (excess > margin).any(axis=2)
 
 
 def differs(first: np.ndarray, second: np.ndarray) -> np.ndarray:

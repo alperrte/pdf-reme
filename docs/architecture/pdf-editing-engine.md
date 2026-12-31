@@ -176,12 +176,15 @@ Sıra bellidir ve sonuç kullanıcıya bildirilir:
    görülmüştür ya da kodlama ve genişlik bilgisi onu doğrular. İki baytlı (Type0) fontlarda yalnızca sayfada görülen
    kodlar kanıt sayılır. Kodun harfini yalnızca ToUnicode söylüyorsa yedek fonta geçilir. Kullanıcı bunu izin
    vererek aşamaz. Seçimde aynı biçimde ikinci bir özgün font varsa (`₺` için sık görülür) o harf kendi fontunda kalır.
+   Aynı harf sayfada iki ayrı biçimle çizilmişse (süslü harf, küçük büyük harf) seçimin kendi biçimi kullanılır; o
+   da yoksa kodun olağan biçimi çizdiği font programından kanıtlanır. Kanıtlanamazsa yedek fonta geçilir. Fontta
+   bulunmayan veya boş çizilen harfin kodu hiç kullanılmaz.
 2. **Paketli yedek font** (serif, sans, eş aralıklı, kalın), tek bir harf bile kanıtlanamıyorsa. Değişen
    metnin **tamamı** yedekle yazılır; aynı kelimede iki font karışmaz. `₺` gibi yedekte de olmayan harf
    NotoSans'a düşer.
    Yedek font yalnızca `FontPolicy.ALLOW_SUBSTITUTE` ile kullanılır; varsayılan `KEEP_ORIGINAL` düzenlemeyi
    `font_change_required` nedeniyle reddeder. Paketli italik yüz yoktur: italik metin yedekte dik yazılır, eğim taklit
-   edilmez.
+   edilmez; sonuç bunu `lost_italic` ile bildirir. Gömme izni vermeyen font `font_not_embeddable` ile reddedilir.
 3. **Ret**, hiçbiri yazamıyorsa veya yazı sistemi karmaşıksa; harfler özgün fontta bulunsa da.
 
 Kurallar:
@@ -196,9 +199,8 @@ Kurallar:
 
 ## Düzenlemenin sayfaya etkisi
 
-- Aynı komutta, değişen yerden sonraki harfler yeni metinle birlikte kayar; sütun aralığı sayılan bir boşlukta
-  (1,5 yazı boyutu) kayma durur. Komuttan sonraki her şey `TJ` içinde telafi sayısıyla yerinde tutulur. Kayma olduysa
-  sonuç bunu `moved_following_text` ile bildirir.
+- Aynı komutta yalnızca cümlenin devamı kayar ([kural](#hangi-metin-kayar)). Kalan her şey `TJ` içinde telafi
+  sayısıyla yerinde tutulur. Kayma olduysa sonuç bunu `moved_following_text` ile bildirir.
 - Silinen kelimenin iki yanındaki boşluklar kalır; beyaz kutu çizilmez.
 - Seçim birden çok komuta yayılıyorsa yeni metin ilkine yazılır; diğerlerinde silinen harflerin yeri boşluk
   olarak kalır.
@@ -207,6 +209,27 @@ Kurallar:
   çevirme yapılmaz. Satır ve paragraf akışı V2.1 işidir.
 - Bu işlem **güvenli karartma (redaction) değildir**: eski metin sayfadan çıkar ama etiket ağacı, üstveri,
   ekler veya görsellerde kalabilir. Arayüz bunu söylemelidir.
+
+### Hangi metin kayar?
+
+Aynı PDF komutunda bulunmak, aynı metin akışında olmak demek değildir: tek komut bir fatura satırının tamamını veya
+yan yana iki sütunu yazabilir. Kayacak metin bu yüzden komuttan değil, harflerin konumundan ve kendisinden bulunur.
+
+| Değişen yerin ardındaki metin | Sonuç |
+|---|---|
+| Aynı kelimenin kalanı | Kayar |
+| Olağan kelime aralığıyla (en çok 0,5 yazı boyutu veya çizilen boşluk) süren cümle | Kayar |
+| Daha geniş aralık, geriye dönüş veya cümle sonu dışında iki ve daha çok boşluk | Orada durur. En çok dört harfli bir kelimenin noktası (`No.`) kısaltma olabilir, cümle sonu sayılmaz |
+| Nokta dizisi, alt çizgi dizisi gibi kılavuzlar | Yerinde kalır. Cümle içindeki üç nokta kayar |
+| Etiket ve değer satırı (`Tutar:`, `125,00 TL`, `12 kg`, `45 kWh`), metni bilinmeyen harfler | Yalnızca kelimenin kalanı kayar |
+
+- Kesin ayrılamayan yerde metin yerinde kalır; yeni metin ona değerse düzenleme reddedilir.
+- **Denetim yazanın kararını kullanmaz.** `movement_check.py` kayabilecek harfleri kaynak sayfadan, kendi eşikleriyle
+  bulur. Çıktıda kayan harflerin sayısı bu sınırlardan birine tam uymalı, hepsi aynı miktarda kaymalıdır. Kelimenin
+  veya cümlenin bir bölümünün kayması reddedilir.
+- Yerinde kalan harfler çizimde de karşılaştırılır. PDFium aynı yerdeki harfi bir pikselin kesri kadar yana
+  yuvarlayabildiği için yerel karşıtlığın üçte biri kadar pay vardır; boş zeminde beliren veya kaybolan mürekkebe yoktur.
+- Yazılan harflerin fontu da ayrıca denetlenir (`font_check.py`): seçimin fontu ya da izin verilmişse paketli yedek.
 
 ## Çevreyle çakışma
 
@@ -271,7 +294,8 @@ Ekranda yeni, kopyalanınca veya ekran okuyucuda eski metin çıkar; bu başarı
   reddedilir; yapılanlar kaydedilebilir. Sayfa önbelleği 16 sayfa ve 200.000 harfle sınırlıdır.
 - **Kimlik:** Seçim `SourceReference` kullanır, nesne numarası kullanmaz.
 - **Geçersiz kılma:** Yalnızca düzenlenen sayfanın analizi yenilenir. Sayfa, istendiğinde analiz edilir.
-- **İş parçacığı:** Oturum tek bir işçi iş parçacığına aittir. Dışarıya yalnızca domain nesneleri çıkar.
+- **İş parçacığı:** Oturum tek bir işçi iş parçacığına aittir. Dışarıya yalnızca domain nesneleri çıkar. Süren işlemin
+  iptal denetiminden ikinci bir işlem başlatılırsa `SessionBusyError` verilir.
 - **Sayfa kopyası:** Denetim ve çizim için düzenlenen sayfa tek sayfalık PDF olarak ayrılır; geçici dosyalar oturumun
   klasöründedir ve oturumla silinir.
 - **Taslak kurtarma yoktur** (V2.1): uygulama kapanırsa kaydedilmemiş düzenleme kaybolur.
@@ -287,7 +311,8 @@ QtPdf'in okuduğu metin. **Kayıtta** belgenin tamamı denetlenir:
 3. Nesne ağacının tamamı kaynakla karşılaştırılır. Düzenlenen sayfalar, düzenleme sırasında doğrulanmış kopyalarıyla
    piksel, metin ve içerik olarak aynı olmalıdır.
 4. Kaynağın değişmediği yeniden denetlenir.
-5. Dosya V1'in `OutputPublisher` sınıfıyla, var olanı ezmeden atomik yayınlanır. Hata veya iptalde yarım dosya kalmaz.
+5. Dosya V1'in `OutputPublisher` sınıfıyla, var olanı ezmeden atomik yayınlanır. Yayınlanan baytların özeti, doğrulanan
+   geçici dosyanınkiyle aynı olmalıdır. Hata veya iptalde yarım dosya kalmaz.
 
 Doğrulama düzenlemenin niyetini bilir ve çıktıyı baştan okur. Geçmeyen çıktı yayınlanmaz:
 
@@ -457,8 +482,8 @@ OCR de `Glyph` üretir, ancak kaynağı içerik akışı değil görseldir; bu a
   boyuna bakılmadan geçerlidir; boy, okumadan önce bilinmez.
 - Belgenin tamamını kapsayan doğrulama belge boyuyla büyür; bu yüzden her düzenlemede değil, kayıtta çalışır. 1.000
   sayfalık belgede kayıt ve doğrulama yaklaşık 0,28 saniye, tek düzenleme yaklaşık 0,35 saniyedir.
-- 200.000 harflik sayfada okuma ve düzen çıkarımı 4 saniye ve 827 MiB; her harf ayrı komutsa 11 saniye ve 1.477 MiB
-  tepe bellek ister. Derlemde böyle sayfa yoktur; iyileştirme V2-17'dedir.
+- 200.000 harflik sayfada okuma ve düzen 376 MiB, düzenleme ve denetimle tepe 822 MiB'dir; her harf ayrı komutsa 536 ve
+  1.311 MiB. Derlemde böyle sayfa yoktur; iyileştirme V2-17'dedir. Bellek işlem tekrarıyla büyümez.
 - `Glyph` harf başına kurulur; stil, kaynak referansı ve font referansı harfler arasında paylaşılır. 200.000 harflik
   sayfada model 93–105 MiB, sürecin bellek artışı 105–122 MiB, süre 2–3 saniyedir. Her harfin ayrı komutla
   yazıldığı en kötü durumda model 245 MiB, artış 284 MiB, süre makinenin yüküne göre 14–21 saniyedir. Derlemdeki en

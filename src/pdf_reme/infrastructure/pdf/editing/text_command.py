@@ -2,6 +2,7 @@
 
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
+from math import inf
 
 from pikepdf import Name
 
@@ -14,10 +15,13 @@ from pdf_reme.infrastructure.pdf.content.instructions import (
 )
 from pdf_reme.infrastructure.pdf.content.source_map import ContentStreams
 from pdf_reme.infrastructure.pdf.editing.content_patch import Patch
+from pdf_reme.infrastructure.pdf.editing.text_flow import (
+    NextLetter,
+    continuation,
+)
+from pdf_reme.infrastructure.pdf.fonts.font_reader import Character
 
-# Aynı komutta bundan büyük ara, sonraki metnin ayrı bir sütun olduğunu
-# gösterir (`TJ` birimi: yazı boyutunun binde biri).
-COLUMN_GAP = 1500
+# `TJ` birimi: yazı boyutunun binde biri.
 _ADJUSTMENT_UNIT = 1000
 
 _Element = bytes | float
@@ -51,19 +55,24 @@ class TextCommand:
         glyphs: Sequence[Glyph],
         source: Callable[[ContentSpan], tuple[bytes, ...]],
         budget: ContentBudget,
+        following: Sequence[tuple[Glyph, Character]] = (),
     ) -> None:
+        """`following`: seçimin komuttaki görünen son harfi, ondan sonra gelen
+        harfler ve fonttaki karşılıkları. Verilmezse hiçbiri kaymaz."""
         self.style = glyphs[0].style
         self._span = glyphs[0].source.span
         self._code_length = len(glyphs[0].code)
         self._selected = {(glyph.element, glyph.offset) for glyph in glyphs}
         self._first = min(self._selected)
-        self._last_element = max(self._selected)[0]
+        self._last = max(self._selected)
         instruction = _read(source(self._span), budget)
         self._operator = instruction.operator
         operand = instruction.operands[-1]
         self._elements: tuple[_Element, ...] = (
             operand if isinstance(operand, tuple) else (operand,)
         )
+        # Yeni metinle birlikte kayan son harfin yeri.
+        self._flow_end = self._find_flow_end(following)
 
     def width(self, advances: Iterable[float]) -> float:
         """Seçimin, içindeki harf araları dahil metin uzayındaki eni."""
@@ -76,9 +85,8 @@ class TextCommand:
         return sum(advances) - kerning * self._unit
 
     def replaced(self, parts: Sequence[TextPart], old_width: float) -> Patch:
-        """Seçimin yerine yeni metin. Aynı sütunda ondan sonra gelen harfler
-        yeni metni izler; kalem sütun arasında veya komutun sonunda eski
-        yerine döner ve sonrası kaymaz."""
+        """Seçimin yerine yeni metin. Onun devamı olan harfler yeni metni
+        izler; kalem ondan sonra eski yerine döner ve sonrası kaymaz."""
         before, after, fixed = self._remaining()
         change = sum(part.width for part in parts) - old_width
 
@@ -94,12 +102,9 @@ class TextCommand:
         )
 
     @property
-    def has_following_text(self) -> bool:
+    def has_continuation(self) -> bool:
         """Yeni metnin eni değişince kayacak harf var mı?"""
-        return any(
-            isinstance(element, bytes) and element
-            for element in self._remaining()[1]
-        )
+        return self._flow_end > self._last
 
     @property
     def _unit(self) -> float:
@@ -107,8 +112,48 @@ class TextCommand:
 
         return style.size * style.horizontal_scale / _ADJUSTMENT_UNIT
 
+    def _find_flow_end(
+        self, following: Sequence[tuple[Glyph, Character]]
+    ) -> tuple[int, int]:
+        if not following:
+            return self._last
+
+        (last, _), *rest = following
+        letters: list[NextLetter] = []
+        ends: list[tuple[int, int]] = []
+        element, gap, space, spaces = last.element, 0.0, 0.0, 0
+
+        for glyph, character in rest:
+            gap -= (
+                sum(
+                    item
+                    for item in self._elements[element + 1 : glyph.element]
+                    if isinstance(item, float)
+                )
+                / _ADJUSTMENT_UNIT
+            )
+            element = glyph.element
+
+            if isinstance(glyph.text, str) and glyph.text.isspace():
+                width = advance(
+                    glyph.style,
+                    character.width,
+                    is_word_space=character.is_word_space,
+                )
+                gap += width / self._unit / _ADJUSTMENT_UNIT
+                space = max(space, character.width)
+                spaces += 1
+            else:
+                letters.append(NextLetter(glyph.text, gap, space, spaces))
+                ends.append((glyph.element, glyph.offset))
+                gap, space, spaces = 0.0, 0.0, 0
+
+        count = continuation(last.text, letters)
+
+        return ends[count - 1] if count else self._last
+
     def _is_inside(self, index: int) -> bool:
-        return self._first[0] < index < self._last_element
+        return self._first[0] < index < self._last[0]
 
     def _remaining(
         self,
@@ -118,32 +163,38 @@ class TextCommand:
         before: list[_Element] = []
         after: list[_Element] = []
         fixed: list[_Element] = []
-        start, offset = self._first
-        target = before
 
         for index, element in enumerate(self._elements):
-            if isinstance(element, float):
-                if index > self._last_element and abs(element) >= COLUMN_GAP:
-                    target = fixed
-
-                if not self._is_inside(index):
-                    target.append(element)
-            elif index == start:
-                before.append(element[:offset])
-                after.append(self._unselected(element, index, offset))
-                target = after
-            else:
-                target.append(self._unselected(element, index))
+            if isinstance(element, bytes):
+                before.append(self._codes(element, index, end=self._first))
+                after.append(
+                    self._codes(element, index, self._first, self._flow_end)
+                )
+                fixed.append(self._codes(element, index, self._flow_end))
+            elif index < self._first[0]:
+                before.append(element)
+            elif index > self._flow_end[0]:
+                fixed.append(element)
+            elif not self._is_inside(index):
+                after.append(element)
 
         return before, after, fixed
 
-    def _unselected(self, data: bytes, index: int, start: int = 0) -> bytes:
+    def _codes(
+        self,
+        data: bytes,
+        index: int,
+        start: tuple[int, int] = (-1, 0),
+        end: tuple[float, int] = (inf, 0),
+    ) -> bytes:
+        """`start` harfinden sonra, `end` dahil ona kadar gelen seçilmemiş
+        kodlar."""
         size = self._code_length
 
         return b"".join(
             data[at : at + size]
-            for at in range(start, len(data), size)
-            if (index, at) not in self._selected
+            for at in range(0, len(data), size)
+            if start < (index, at) <= end and (index, at) not in self._selected
         )
 
     def _patch(

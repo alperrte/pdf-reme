@@ -21,6 +21,8 @@ class EditResult:
     original_font: str
     # Boşsa özgün font kullanıldı.
     substitute_fonts: tuple[str, ...]
+    # Özgün yazı eğikti; yedek fontla dik yazıldı.
+    lost_italic: bool
     # Yazı boyutuna oranla.
     old_width: float
     new_width: float

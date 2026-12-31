@@ -3,9 +3,10 @@
 Yalnızca seçilen komutların baytları değişir. Sonucun doğru göründüğünü bu
 modül bilemez; yazılan sayfa ayrıca denetlenir."""
 
-from collections.abc import Callable, Sequence
+from collections import Counter
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
-from itertools import groupby
+from itertools import chain, groupby
 
 from pikepdf import Object
 
@@ -16,6 +17,7 @@ from pdf_reme.application.editing.refusal import (
 from pdf_reme.application.editing.result import FontPolicy
 from pdf_reme.domain.document.editability import EditabilityReason
 from pdf_reme.domain.document.page_content import PageContent
+from pdf_reme.domain.document.selection import glyph_key
 from pdf_reme.domain.document.source import (
     ResourceCategory,
     ResourceReference,
@@ -44,6 +46,7 @@ from pdf_reme.infrastructure.pdf.fonts.substitution import (
     SubstitutionError,
     SubstitutionProblem,
     is_simple,
+    loses_italic,
     substitute,
 )
 
@@ -53,9 +56,7 @@ _SUBSTITUTION_REASONS = {
         EditRefusalReason.UNSUPPORTED_CHARACTER
     ),
     SubstitutionProblem.COMPLEX_SCRIPT: EditabilityReason.COMPLEX_SCRIPT,
-    SubstitutionProblem.NOT_EMBEDDABLE: (
-        EditRefusalReason.UNSUPPORTED_CHARACTER
-    ),
+    SubstitutionProblem.NOT_EMBEDDABLE: EditRefusalReason.FONT_NOT_EMBEDDABLE,
 }
 
 
@@ -63,6 +64,7 @@ _SUBSTITUTION_REASONS = {
 class WrittenText:
     original_font: str
     substitute_fonts: tuple[str, ...]
+    lost_italic: bool
     # Yazı boyutuna oranla.
     old_width: float
     new_width: float
@@ -119,7 +121,13 @@ class _TextWriter:
 
     def write(self, text: str, policy: FontPolicy) -> WrittenText:
         commands = [
-            TextCommand(group, self._scope.source_bytes, self._budget)
+            TextCommand(
+                group,
+                self._scope.source_bytes,
+                self._budget,
+                # Yeni metin yalnızca ilk komuta yazılır.
+                self._following(group) if group is self._groups[0] else (),
+            )
             for group in self._groups
         ]
         widths = [
@@ -141,23 +149,52 @@ class _TextWriter:
             {ResourceCategory.FONT: self._new_fonts},
         )
         scale = first.style.size * first.style.horizontal_scale
+        style = self._font(self._groups[0][0]).style
 
         return WrittenText(
-            self._font(self._groups[0][0]).style.name,
+            style.name,
             new.font_names,
+            bool(new.font_names) and loses_italic(style),
             sum(widths) / scale,
             new.width / scale,
-            first.has_following_text and new.width != widths[0],
+            first.has_continuation and new.width != widths[0],
         )
 
+    def _following(
+        self, group: Sequence[Glyph]
+    ) -> list[tuple[Glyph, Character]]:
+        """Seçimin görünen son harfi ve komutta ondan sonra gelenler. Yalnız
+        boşluk seçilmişse boş."""
+        visible = [
+            glyph_key(glyph)
+            for glyph in group
+            if not isinstance(glyph.text, str) or not glyph.text.isspace()
+        ]
+
+        if not visible:
+            return []
+
+        last = max(visible)
+
+        return [
+            (glyph, self._character(glyph))
+            for glyph in self._content.glyphs
+            if glyph.source == group[0].source and glyph_key(glyph) >= last
+        ]
+
     def _advance(self, glyph: Glyph) -> float:
-        (character,) = self._font(glyph).characters(glyph.code)
+        character = self._character(glyph)
 
         return advance(
             glyph.style,
             character.width,
             is_word_space=character.is_word_space,
         )
+
+    def _character(self, glyph: Glyph) -> Character:
+        (character,) = self._font(glyph).characters(glyph.code)
+
+        return character
 
     def _font(self, glyph: Glyph) -> Font:
         reference = glyph.style.font
@@ -199,8 +236,8 @@ class _TextWriter:
         """Metnin, seçimin kendi fontlarıyla yazılmış hali. İlk harfin
         fontunda bulunmayan harf, seçimde başka fontla yazılmışsa ("₺" gibi)
         o fontla kalır. Kanıtlanamayan harf varsa None."""
-        font, seen = self._font(first), self._seen_codes(first.style.font)
-        characters = font.encode(text, seen)
+        font, codes = self._font(first), self._seen_codes(first.style.font)
+        characters = font.encode(text, *codes)
 
         if characters is not None:
             return (_part(characters, first.style),)
@@ -211,14 +248,14 @@ class _TextWriter:
             for glyph in group
             if replace(glyph.style, font=first.style.font) == first.style
             and glyph.text in text
-            and font.encode(glyph.text, seen) is None
+            and font.encode(glyph.text, *codes) is None
         }
         parts = []
 
         for other, run in groupby(text, others.get):
             source = other or first
             characters = self._font(source).encode(
-                "".join(run), self._seen_codes(source.style.font)
+                "".join(run), *self._seen_codes(source.style.font)
             )
 
             if characters is None:
@@ -230,14 +267,21 @@ class _TextWriter:
 
         return tuple(parts)
 
-    def _seen_codes(self, reference: ResourceReference) -> frozenset[bytes]:
-        """Sayfada bu fontla yazılmış ve okunabilmiş kodlar."""
-        return frozenset(
-            glyph.code
-            for glyph in self._content.glyphs
-            if isinstance(glyph.text, str)
-            and not glyph.reasons
-            and _is_same_font(glyph.style.font, reference)
+    def _seen_codes(
+        self, reference: ResourceReference
+    ) -> tuple[list[bytes], frozenset[bytes]]:
+        """Sayfada bu fontla yazılmış ve okunabilmiş kodlar, seçimdekiler ve
+        sık geçenler önce; ardından yalnızca seçimdekiler."""
+        counts = Counter(_codes(self._content.glyphs, reference))
+        selected = frozenset(
+            _codes(chain.from_iterable(self._groups), reference)
+        )
+
+        return (
+            sorted(
+                counts, key=lambda code: (code not in selected, -counts[code])
+            ),
+            selected,
         )
 
     def _substituted(self, text: str, glyph: Glyph) -> _NewText:
@@ -296,6 +340,18 @@ def _part(
             for item in characters
         ),
         font_name,
+    )
+
+
+def _codes(
+    glyphs: Iterable[Glyph], reference: ResourceReference
+) -> Iterator[bytes]:
+    return (
+        glyph.code
+        for glyph in glyphs
+        if isinstance(glyph.text, str)
+        and not glyph.reasons
+        and _is_same_font(glyph.style.font, reference)
     )
 
 

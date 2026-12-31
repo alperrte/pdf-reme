@@ -33,7 +33,7 @@ def index(*items):
     )
 
 
-def cff(glyphs, *, encoding=None, cids=None):
+def cff(glyphs, *, encoding=None, cids=None, before_drawing=b""):
     """`glyphs`: ad → (genişlik, çiziyor mu). `cids` verilirse CID fontudur."""
     glyphs = {".notdef": (500, True), **glyphs}
     programs = index(
@@ -41,6 +41,7 @@ def cff(glyphs, *, encoding=None, cids=None):
             number(width)
             + number(0)
             + b"\x16"
+            + before_drawing
             + (number(100) + b"\x06" if draws else b"")
             + b"\x0e"
             for width, draws in glyphs.values()

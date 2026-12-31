@@ -50,7 +50,7 @@ class SubstituteRun:
 
 def substitute(text: str, style: FontStyle) -> tuple[SubstituteRun, ...]:
     """Metnin tamamı paketli fontlarla yazılır. Yazı tipinde olmayan harf
-    yedekten gelir. Eğik dosya paketlenmediği için eğik yazı dik yazılır."""
+    yedekten gelir."""
     family = LIBERATION_SANS
 
     if style.is_fixed_pitch:
@@ -71,6 +71,11 @@ def substitute(text: str, style: FontStyle) -> tuple[SubstituteRun, ...]:
         runs.append(SubstituteRun(font, glyphs, width))
 
     return tuple(runs)
+
+
+def loses_italic(style: FontStyle) -> bool:
+    """Eğik dosya paketlenmediği için eğik yazı dik yazılır."""
+    return style.is_italic
 
 
 def embed(

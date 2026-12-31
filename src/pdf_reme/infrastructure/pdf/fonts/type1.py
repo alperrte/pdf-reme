@@ -75,6 +75,12 @@ class Type1Program:
     def is_blank(self, gid: int) -> bool:
         return not self._run(gid)[1]
 
+    def drawing(self, gid: int) -> object:
+        """Aynı görünen harflerde eşit olan değer."""
+        _, programs, _, skip = self._glyphs
+
+        return _charstring(programs[gid], skip)
+
     @cached_property
     def _glyphs_by_name(self) -> dict[str, int]:
         return {name: gid for gid, name in enumerate(self._glyphs[0])}
