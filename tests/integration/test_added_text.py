@@ -193,6 +193,78 @@ def test_a_cropped_page_with_an_offset_and_user_unit(tmp_path):
         assert session.added_texts(0)[0].text.position == Point(120, 400)
 
 
+@pytest.mark.parametrize(
+    ("position", "is_whole"),
+    [
+        # Üstte ve altta harflerin bir bölümü, yanlarda tek harf dışarıda.
+        (Point(80, 700), True),
+        (Point(80, 712), False),
+        (Point(80, 745), False),
+        (Point(80, 130), True),
+        (Point(80, 88), False),
+        (Point(80, 75), False),
+        (Point(30, 400), False),
+        (Point(460, 400), False),
+    ],
+)
+def test_text_partly_off_the_visible_page_is_refused(
+    tmp_path, position, is_whole
+):
+    def build(pdf):
+        page = add_page(
+            pdf, b"BT /F1 12 Tf 1 0 0 1 150 500 Tm (Existing) Tj ET",
+            F1=core_font(),
+        )
+        page.CropBox = Array([40, 60, 500, 700])
+
+    source = write_document(tmp_path / "kirpik.pdf", build)
+    new = replace(_NEW, text="ÜÖŞ", size=40, position=position)
+
+    with open_session(source) as session:
+        if is_whole:
+            session.set_added_texts(0, [new])
+            assert new.text in page_text(session)
+        else:
+            assert _reasons(lambda: session.set_added_texts(0, [new])) == {
+                EditRefusalReason.OUTSIDE_VISIBLE_AREA
+            }
+            assert session.added_texts(0) == ()
+
+
+@pytest.mark.parametrize("page_rotation", [0, 90])
+@pytest.mark.parametrize(
+    ("text", "alignment", "edge", "inward"),
+    [("Teklif f", TextAlignment.RIGHT, 500, -12), ("jale", TextAlignment.LEFT, 40, 12)],
+)
+def test_slanted_ink_beyond_the_page_edge_is_refused(
+    tmp_path, text, alignment, edge, inward, page_rotation
+):
+    def build(pdf):
+        page = add_page(
+            pdf, b"BT /F1 12 Tf 1 0 0 1 150 600 Tm (Existing) Tj ET",
+            F1=core_font(),
+        )
+        page.CropBox = Array([40, 60, 500, 700])
+        page.Rotate = page_rotation
+
+    source = write_document(tmp_path / "egik.pdf", build)
+    # Harfin kutusu sayfaya tam sığar, eğik ucu yanından taşar.
+    flush = NewText(
+        text, Point(edge, 400), FontFamily.SERIF, 72, _BLUE,
+        is_italic=True, alignment=alignment,
+    )
+
+    with open_session(source) as session:
+        assert _reasons(lambda: session.set_added_texts(0, [flush])) == {
+            EditRefusalReason.OUTSIDE_VISIBLE_AREA
+        }
+        upright = replace(flush, is_italic=False, text="Hale")
+        session.set_added_texts(0, [upright])
+        inside = replace(flush, position=Point(edge + inward, 400))
+        session.set_added_texts(0, [inside])
+        assert text in page_text(session)
+
+
 def test_added_text_is_edited_moved_and_deleted_as_separate_steps(source):
     second = replace(_NEW, text="Alt not", position=Point(80, 200))
     moved = replace(_NEW, text="Taşınan metin", position=Point(200, 300))

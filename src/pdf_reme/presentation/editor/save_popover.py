@@ -45,6 +45,8 @@ class SavePopover(QFrame):
         self._library = QRadioButton()
         self._other = QRadioButton()
         self._error = value_label("editorNote", wraps=True)
+        self._warning = value_label("editorNote", wraps=True)
+        self._warning.hide()
 
         for button in (self._library, self._other):
             button.setObjectName("editorRadio")
@@ -64,6 +66,7 @@ class SavePopover(QFrame):
             (Caption("edit.save.place"), 6),
             (self._library, 6),
             (self._other, 12),
+            (self._warning, 8),
             (self._error, 8),
             (Caption("edit.save.promise", "editorSmall", wraps=True), 14),
         ):
@@ -88,10 +91,16 @@ class SavePopover(QFrame):
 
     def reopen(self) -> None:
         """Girilenleri koruyarak gösterir."""
-        self.place()
         self.show()
+        self.place()
         self.raise_()
         self.name.setFocus(Qt.FocusReason.PopupFocusReason)
+
+    def warn(self, message: str) -> None:
+        """Her kayıttan önce görünen uyarı; boşsa gizlenir."""
+        self._warning.setText(message)
+        self._warning.setVisible(bool(message))
+        self.place()
 
     def show_error(self, message: str) -> None:
         self._error.setText(message)
@@ -99,7 +108,8 @@ class SavePopover(QFrame):
         self.reopen()
 
     def place(self) -> None:
-        self.adjustSize()
+        # adjustSize, alt satıra geçen metnin yüksekliğini saymaz.
+        self.resize(_WIDTH, self.heightForWidth(_WIDTH))
         bar = self.parentWidget().toolbar
         self.move(
             self.parentWidget().width() - self.width() - _RIGHT_MARGIN,

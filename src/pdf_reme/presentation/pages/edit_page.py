@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from pdf_reme.domain.document.refusal import DocumentRefusalReason
 from pdf_reme.presentation import backend_gateway
 from pdf_reme.presentation.document_format import signature_note
 from pdf_reme.presentation.editor.controls import tr
@@ -59,6 +60,14 @@ def _local_pdf_from_mime(mime_data: QMimeData) -> str | None:
     return None
 
 
+def _inspect(path: str, resolved: str) -> backend_gateway.PdfInfo:
+    """Ayrık imza, şifresi çözülmüş kopyanın değil özgün dosyanın yanındadır."""
+    return replace(
+        call_in_background(backend_gateway.inspect_pdf, resolved),
+        detached_signature=backend_gateway.detached_signature_name(path),
+    )
+
+
 class EditPage(QWidget):
     document_open_requested = Signal(str)
     # Belge açıkken ana menü simgelere daralır; kullanıcı geri açabilir.
@@ -72,6 +81,8 @@ class EditPage(QWidget):
         self._resolvers: list[EncryptedPdfResolver] = []
         self._resolver: EncryptedPdfResolver | None = None
         self._opening: SessionWorker | None = None
+        # Açık belge ve içine sayfa eklenen PDF'ler.
+        self._sources: list[backend_gateway.PdfInfo] = []
         self._uses_compact_menu = True
 
         self.setAcceptDrops(True)
@@ -152,6 +163,7 @@ class EditPage(QWidget):
 
         if self._workspace is not None:
             self._workspace.refresh()
+            self._show_save_warning()
 
     def apply_theme(self) -> None:
         theme = get_theme_manager()
@@ -261,12 +273,7 @@ class EditPage(QWidget):
             if resolved is None:
                 return
 
-            info = replace(
-                call_in_background(backend_gateway.inspect_pdf, resolved),
-                detached_signature=backend_gateway.detached_signature_name(
-                    path
-                ),
-            )
+            info = _inspect(path, resolved)
         except backend_gateway.OperationError as error:
             resolver.clear()
             self._show_error(error)
@@ -284,9 +291,7 @@ class EditPage(QWidget):
         def opened(state: DocumentState) -> None:
             self._stop_opening()
             self._resolver = resolver
-            self._show_document(
-                worker, state, Path(path), signature_note(tr, [info])
-            )
+            self._show_document(worker, state, Path(path), info)
 
         def failed(error: Exception) -> None:
             self._stop_opening()
@@ -323,7 +328,7 @@ class EditPage(QWidget):
         worker: SessionWorker,
         state: DocumentState,
         path: Path,
-        note: str,
+        info: backend_gateway.PdfInfo,
     ) -> None:
         self._drop_workspace()
 
@@ -343,9 +348,32 @@ class EditPage(QWidget):
         self._stack.setCurrentWidget(workspace)
         self.compact_menu_changed.emit(self.wants_compact_menu)
 
-        # İmzanın kaybolacağı, belge düzenlenmeden önce söylenir.
+        self._sources = [info]
+        self._show_save_warning()
+        self._announce_limits(state, info)
+
+    def _announce_limits(
+        self, state: DocumentState, info: backend_gateway.PdfInfo
+    ) -> None:
+        """Belgede neyin yapılamayacağı ve imzanın kaybolacağı, düzenlemeden
+        önce söylenir."""
+        reason = state.text_restriction
+        lines = [tr(f"edit.restricted.{reason.value}")] if reason else []
+        # İmzalı belgenin kısıtlama metni imzadan zaten söz eder.
+        note = signature_note(
+            tr, [info], embedded=reason is not DocumentRefusalReason.SIGNED
+        )
+
         if note:
-            workspace.notice.show_text(note, is_warning=True)
+            lines.append(note)
+
+        if lines:
+            self._workspace.notice.show_text(
+                "\n".join(lines), is_warning=True
+            )
+
+    def _show_save_warning(self) -> None:
+        self._workspace.popover.warn(signature_note(tr, self._sources))
 
     def _close_document(self) -> None:
         self._drop_workspace()
@@ -384,7 +412,7 @@ class EditPage(QWidget):
             if resolved is None:
                 return
 
-            call_in_background(backend_gateway.read_pdf_page_count, resolved)
+            info = _inspect(path, resolved)
         except backend_gateway.OperationError as error:
             self._show_error(error)
             return
@@ -401,6 +429,13 @@ class EditPage(QWidget):
             workspace.insert_pages(
                 Path(resolved), [page - 1 for page in pages], after
             )
+
+            if info not in self._sources:
+                self._sources.append(info)
+                self._show_save_warning()
+
+            if note := signature_note(tr, [info]):
+                workspace.notice.show_text(note, is_warning=True)
 
     def _show_error(self, error: Exception) -> None:
         AppDialog.inform(

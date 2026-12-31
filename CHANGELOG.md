@@ -31,6 +31,8 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/) düzenini izler;
 - Sayfa listesi hasarlı bazı PDF'lerde genel bir hata yerine dosyanın hasarlı olduğu bildirilir.
 - Daha yeni bir sürümün kütüphanesi eski sürümle açılmaya çalışılırsa program anlaşılır bir ileti verip durur ve
   veritabanına dokunmaz.
+- İmzalı PDF düzenlenirken veya imzalı PDF'ten sayfa eklenirken imzanın yeni dosyada geçerli olmayacağı hem baştan
+  hem kaydetme kutusunda yazılır.
 
 ### Bilinen sınırlar
 

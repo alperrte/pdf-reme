@@ -8,7 +8,7 @@ import unicodedata
 from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
 from itertools import islice
-from math import cos, isclose, radians, sin
+from math import ceil, cos, isclose, radians, sin
 from pathlib import Path
 
 import numpy as np
@@ -39,14 +39,16 @@ from pdf_reme.infrastructure.pdf.editing.glyph_check import (
     compact,
     has_color,
     is_near,
-    is_on_page,
+    is_whole_on_page,
     joined,
 )
 from pdf_reme.infrastructure.pdf.editing.page_view import (
+    INK,
     PageView,
     differs,
     user_quads,
 )
+from pdf_reme.infrastructure.pdf.editing.pixel_area import PixelArea
 from pdf_reme.infrastructure.pdf.editing.qt_text import qt_page_text
 from pdf_reme.infrastructure.pdf.editing.scope_writer import decoded_stream
 from pdf_reme.infrastructure.pdf.editing.styled_fonts import line_metrics
@@ -61,6 +63,8 @@ _CLOSING = frozenset({"ET", "EX", "EMC", "Q"})
 _TEXT = frozenset({"q", "rg", "BT", "Tm", "Tf", "Tj", "ET", "Q"})
 # Yazı boyutuna oranla.
 _SIZE_TOLERANCE = 1e-3
+# QtPdf'in harfi yuvarlayabileceği piksel sayısı.
+_ROUNDED_PIXELS = 1
 
 
 def check_added_texts(
@@ -239,7 +243,10 @@ def _is_placed(new: NewText, lines: Sequence[Sequence[Glyph]]) -> bool:
 def _check_view(old: PageView, new: PageView, added: Sequence[Glyph]) -> None:
     shown = inked(added)
 
-    if not all(is_on_page(new, glyph) for glyph in shown):
+    if not (
+        all(is_whole_on_page(new, glyph) for glyph in shown)
+        and _is_ink_on_page(new, shown)
+    ):
         raise EditRefusedError(EditRefusalReason.OUTSIDE_VISIBLE_AREA)
 
     rest = new.without({glyph.source for glyph in added})
@@ -249,6 +256,25 @@ def _check_view(old: PageView, new: PageView, added: Sequence[Glyph]) -> None:
 
     if not EditSide(new, rest, shown).shows_all():
         raise EditRefusedError(EditRefusalReason.HIDDEN_RESULT)
+
+
+def _is_ink_on_page(view: PageView, glyphs: Sequence[Glyph]) -> bool:
+    """Eğik harfin mürekkebi, sayfaya sığan kutusunun yanından taşabilir."""
+    margin = ceil(max(map(view.em, glyphs)))
+    area = PixelArea.around(view.quads(glyphs), margin)
+    (darkness,) = view.ink(area, glyphs)
+    rows, columns = np.nonzero(darkness > INK)
+    width, height = view.size
+
+    return all(
+        (
+            (places >= -_ROUNDED_PIXELS) & (places < size + _ROUNDED_PIXELS)
+        ).all()
+        for places, size in (
+            (rows + area.top, height),
+            (columns + area.left, width),
+        )
+    )
 
 
 def _check_reading(before: Path, after: Path, texts: Sequence[NewText]) -> None:

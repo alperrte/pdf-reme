@@ -397,7 +397,7 @@
     "edit.refusal.unsupported_character": "Metindeki bir karakter hiçbir yazı tipinde yok. O karakteri silin veya başka bir karakter kullanın.",
     "edit.refusal.font_change_required": "Belgedeki yazı tipi bu metni yazamıyor. Panelden başka bir yazı tipi seçin.",
     "edit.refusal.unrestorable_color": "Bu metnin rengi değiştirilemiyor. Rengi değiştirmeden uygulayın.",
-    "edit.refusal.outside_visible_area": "Metin sayfanın dışına taşıyor. Daha kısa bir metin yazın.",
+    "edit.refusal.outside_visible_area": "Metin sayfanın dışına taşıyor. Metni kısaltın veya sayfanın içine taşıyın.",
     "edit.refusal.text_overlap": "Metin yanındaki yazının üstüne geliyor. Daha kısa bir metin yazın.",
     "edit.refusal.drawing_overlap": "Metin bir çizginin veya görselin üstüne geliyor. Daha kısa bir metin yazın veya yerini değiştirin.",
     "edit.refusal.under_annotation": "Metin bir notun veya form alanının altında kalıyor. Daha kısa bir metin yazın veya yerini değiştirin.",

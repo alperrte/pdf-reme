@@ -86,6 +86,20 @@ def is_on_page(view: PageView, glyph: Glyph) -> bool:
     )
 
 
+def is_whole_on_page(view: PageView, glyph: Glyph) -> bool:
+    """Harfin dört köşesi de görünen alanda mı?"""
+    (corners,) = user_quads([glyph])
+    box = view.content.geometry.visible_box
+
+    return all(
+        box.left - _POSITION_TOLERANCE <= x <= box.right + _POSITION_TOLERANCE
+        and box.bottom - _POSITION_TOLERANCE
+        <= y
+        <= box.top + _POSITION_TOLERANCE
+        for x, y in corners
+    )
+
+
 def are_same_letters(old: Sequence[Glyph], new: Sequence[Glyph]) -> bool:
     """Font, sayfadaki adıyla karşılaştırılır; adın gösterdiği kaynağın aynı
     olduğunu `is_rest_unchanged` kanıtlar."""

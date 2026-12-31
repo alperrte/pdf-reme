@@ -397,7 +397,7 @@
     "edit.refusal.unsupported_character": "One of the characters isn't available in any font. Remove it or use another character.",
     "edit.refusal.font_change_required": "The font in the document can't write this text. Choose another font in the panel.",
     "edit.refusal.unrestorable_color": "The colour of this text can't be changed. Apply the change without a new colour.",
-    "edit.refusal.outside_visible_area": "The text runs off the page. Write a shorter text.",
+    "edit.refusal.outside_visible_area": "The text runs off the page. Shorten it or move it onto the page.",
     "edit.refusal.text_overlap": "The text covers the words next to it. Write a shorter text.",
     "edit.refusal.drawing_overlap": "The text covers a line or an image. Write a shorter text or move it.",
     "edit.refusal.under_annotation": "The text ends up under a note or form field. Write a shorter text or move it.",

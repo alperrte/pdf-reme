@@ -259,6 +259,8 @@ class MainWindow(QMainWindow):
         if self.has_unsaved_changes() and not self._may_close:
             # Kaydedildikten veya vazgeçildikten sonra yeniden kapatılır.
             event.ignore()
+            # Kaydetme kutusu düzenleme ekranındadır.
+            self.show_page("edit")
             self._pages["edit"].leave_document(
                 lambda: QTimer.singleShot(0, self._close_now)
             )

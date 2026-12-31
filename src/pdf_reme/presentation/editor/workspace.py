@@ -163,10 +163,6 @@ class EditorWorkspace(QWidget):
 
         if state.text_restriction is not None:
             self.toolbar.allow_text(False)
-            self.notice.show_text(
-                tr(f"edit.restricted.{state.text_restriction.value}"),
-                is_warning=True,
-            )
 
     def _lay_out(self) -> None:
         body = QHBoxLayout()
@@ -730,7 +726,8 @@ class EditorWorkspace(QWidget):
             self._save_name = name
             then, self._after_save = self._after_save, None
 
-            if then is not None:
+            # Kayıt sürerken istenen değişiklik belgeyle birlikte kaybolmaz.
+            if then is not None and not self.is_busy:
                 then()
             else:
                 self._show_saved(saved)
