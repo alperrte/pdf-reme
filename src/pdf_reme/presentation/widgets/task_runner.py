@@ -67,6 +67,18 @@ class _TaskThread(QThread):
 _abandoned: list[QThread] = []
 
 
+def stop_thread(thread: QThread, timeout_ms: int) -> bool:
+    """Bitmesi istenen iş parçacığını en çok `timeout_ms` bekler. Süresinde
+    bitmeyen, uygulama çıkarken beklenir."""
+    if thread.wait(timeout_ms):
+        return True
+
+    thread.setParent(None)
+    _abandoned.append(thread)
+
+    return False
+
+
 def wait_for_abandoned_tasks() -> None:
     # Sırada bekleyen küçük resimler okunmaz, okunmakta olan biter.
     QThreadPool.globalInstance().clear()
@@ -213,12 +225,8 @@ class TaskRunner(QObject):
         self.cancel()
         thread = self._thread
 
-        if thread is None or thread.wait(timeout_ms):
-            return
-
-        thread.finished.disconnect(self._on_finished)
-        thread.setParent(None)
-        _abandoned.append(thread)
+        if thread is not None and not stop_thread(thread, timeout_ms):
+            thread.finished.disconnect(self._on_finished)
 
     def _on_succeeded(self, result: object) -> None:
         self._outcome = (True, result)

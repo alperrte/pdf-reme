@@ -33,6 +33,7 @@ _TEXT_OPERATORS = {
     "'": frozenset({"TJ", "Tf", "T*"}),
     '"': frozenset({"TJ", "Tf", "T*", "Tw", "Tc"}),
 }
+_FILL_OPERATORS = frozenset({"g", "rg", "k", "cs", "sc", "scn"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,12 +48,15 @@ def is_rest_unchanged(
     path: FormPath,
     edited: Collection[int],
     check_cancelled: Callable[[], None],
+    *,
+    may_change_color: bool = False,
 ) -> bool:
     """Tek sayfalık iki belgede `path` içeriğindeki `edited` komutlarından
     başka her şey aynı mı?
 
-    Komutların yerine yalnızca yazı komutları gelebilir. Yeni kaynak eklenmiş
-    olabilir; eskilerin hepsi aynıdır."""
+    Komutların yerine yalnızca yazı komutları, izin varsa dolgu rengi
+    komutları da gelebilir. Yeni kaynak eklenmiş olabilir; eskilerin hepsi
+    aynıdır."""
     comparison = GraphComparison(check_cancelled)
     budgets = [
         ContentBudget(ContentLimits(), check_cancelled) for _ in range(2)
@@ -111,6 +115,9 @@ def is_rest_unchanged(
     allowed: frozenset[str] = frozenset().union(
         *(_TEXT_OPERATORS.get(item.operator, ()) for item in instructions)
     )
+
+    if may_change_color:
+        allowed |= _FILL_OPERATORS
 
     return {item.operator for item in written} <= allowed and all(
         item.operator in _TEXT_OPERATORS for item in instructions

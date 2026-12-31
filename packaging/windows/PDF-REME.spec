@@ -51,6 +51,8 @@ QT_COMMERCIAL_LICENSE = ("LicenseRef-Qt-Commercial.txt",)
 # icinde ayrica tekrarlanmaz.
 sys.path.insert(0, str(SRC_DIR))
 from pdf_reme.presentation.app_info import APP_VERSION  # noqa: E402
+from pdf_reme.shared import semver  # noqa: E402
+from pdf_reme.shared.app_identity import IDENTITY  # noqa: E402
 
 # Yalnizca README/GitHub gorselleri; uygulama calisma zamaninda bunlara
 # hic erismez.
@@ -141,13 +143,6 @@ def _collect_resource_datas():
     return entries
 
 
-def _version_tuple(version: str) -> tuple:
-    parts = [int(part) for part in version.split(".")]
-    while len(parts) < 4:
-        parts.append(0)
-    return tuple(parts[:4])
-
-
 def _is_license_file(file) -> bool:
     """`.dist-info` altindaki lisans, telif ve yazar dosyalari."""
     folder, *rest = file.parts
@@ -215,7 +210,8 @@ def _collect_licenses(collected):
     return entries
 
 
-VERSION_TUPLE = _version_tuple(APP_VERSION)
+# Dosya surumu sayisaldir; on surum asamasi dorduncu alandadir (bkz. semver).
+VERSION_TUPLE = semver.require(APP_VERSION).windows_file_version
 BUILD_YEAR = datetime.now(timezone.utc).year
 
 # Uygulama, kaynaklarına `Path(__file__)` üzerinden `pdf_reme/resources`
@@ -246,15 +242,15 @@ VERSION_INFO = VSVersionInfo(
                     "040904B0",
                     [
                         StringStruct("CompanyName", "Alper Temiz"),
-                        StringStruct("FileDescription", "PDF-REME"),
+                        StringStruct("FileDescription", IDENTITY.name),
                         StringStruct("FileVersion", APP_VERSION),
-                        StringStruct("InternalName", "PDF-REME"),
+                        StringStruct("InternalName", IDENTITY.name),
                         StringStruct(
                             "LegalCopyright",
                             f"Copyright © {BUILD_YEAR} Alper Temiz",
                         ),
                         StringStruct("OriginalFilename", "PDF-REME.exe"),
-                        StringStruct("ProductName", "PDF-REME"),
+                        StringStruct("ProductName", IDENTITY.name),
                         StringStruct("ProductVersion", APP_VERSION),
                     ],
                 )

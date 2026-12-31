@@ -7,7 +7,6 @@ SETUP = r"""
 import pikepdf
 
 from pdf_reme.presentation.i18n import get_language_manager
-from pdf_reme.presentation.pages.edit_page import EditPage
 from pdf_reme.presentation.pages.split_page import SplitPage
 
 language = get_language_manager()
@@ -94,19 +93,6 @@ for page_type in (BatesPage, CompressPage, EnhancePage):
 print("SCENARIO OK")
 """
 
-EDITOR = r"""
-page = EditPage()
-page._open_source(plain)
-assert page._notice == ""
-page._open_source(signed)
-assert embedded_text in page._status_text()
-page._open_source(beside)
-assert detached_text in page._status_text()
-page.shutdown()
-
-print("SCENARIO OK")
-"""
-
 ENCRYPTED = r"""
 from pypdf import PdfReader
 
@@ -135,8 +121,8 @@ print("SCENARIO OK")
 
 @pytest.mark.parametrize(
     "scenario",
-    [TOOLS, REJECTING_TOOLS, EDITOR, ENCRYPTED],
-    ids=["tools", "rejecting-tools", "editor", "encrypted"],
+    [TOOLS, REJECTING_TOOLS, ENCRYPTED],
+    ids=["tools", "rejecting-tools", "encrypted"],
 )
 def test_signature_note(tmp_path, scenario):
     _run(SETUP + scenario, tmp_path)

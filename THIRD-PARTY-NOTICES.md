@@ -34,7 +34,7 @@ components below. Each one is covered by its own license.
 | [Microsoft Visual C++ Runtime](https://learn.microsoft.com/cpp/windows/redistributing-visual-cpp-files) | Microsoft Distributable Code |
 | [Font Awesome 5 Free](https://github.com/FortAwesome/Font-Awesome) (yazı tipi / fonts) | OFL-1.1 |
 | [Plus Jakarta Sans](https://github.com/tokotype/PlusJakartaSans) | OFL-1.1 |
-| [Liberation Fonts](https://github.com/liberationfonts/liberation-fonts) | OFL-1.1 |
+| [Liberation Fonts](https://github.com/liberationfonts/liberation-fonts) 2.1.5 | OFL-1.1 |
 | [Noto Sans](https://github.com/notofonts) | OFL-1.1 |
 | [Droid Sans Fallback](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/data/fonts/) | Apache-2.0 |
 | [Adobe Glyph List](https://github.com/adobe-type-tools/agl-aglfn) (harf adları tablosu / glyph name table) | BSD-3-Clause |
@@ -58,7 +58,7 @@ components below. Each one is covered by its own license.
   derlemenizle değiştirebilirsiniz. Kaynak kodu: [lxml](https://github.com/lxml/lxml),
   [libiconv](https://ftp.gnu.org/pub/gnu/libiconv/).
 - FFmpeg, Poppler ve Qt Virtual Keyboard pakette yoktur.
-- Yazı tipleri değiştirilmez. Numaralı PDF'lere yalnızca kullanılan harfler gömülür.
+- Yazı tipleri değiştirilmez. Çıktı PDF'lerine yalnızca kullanılan harfler gömülür.
 
 ---
 
@@ -81,4 +81,4 @@ components below. Each one is covered by its own license.
   your own compatible build. Source code: [lxml](https://github.com/lxml/lxml),
   [libiconv](https://ftp.gnu.org/pub/gnu/libiconv/).
 - FFmpeg, Poppler and Qt Virtual Keyboard are not in the package.
-- The fonts are not modified. Only the glyphs in use are embedded in numbered PDFs.
+- The fonts are not modified. Only the glyphs in use are embedded in output PDFs.

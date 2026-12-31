@@ -18,6 +18,7 @@ from pdf_reme.presentation.app_info import APP_VERSION, GITHUB_URL
 from pdf_reme.presentation.backend_gateway import OperationError
 from pdf_reme.presentation.document_format import format_file_size
 from pdf_reme.presentation.i18n import get_language_manager
+from pdf_reme.presentation.release_notes import version_text
 from pdf_reme.presentation.theme import get_theme_manager
 from pdf_reme.presentation.update_checker import (
     STATUS_NO_RELEASE,
@@ -31,6 +32,7 @@ from pdf_reme.presentation.widgets.app_dialog import AppDialog
 from pdf_reme.presentation.widgets.elided_label import ElidedLabel
 from pdf_reme.presentation.widgets.option_check_box import OptionCheckBox
 from pdf_reme.presentation.widgets.task_runner import call_in_background
+from pdf_reme.shared.app_identity import PREVIEW, identity_for
 
 logger = logging.getLogger(__name__)
 
@@ -365,6 +367,17 @@ class SettingsPage(QWidget):
         layout.addWidget(self._auto_update_check)
         layout.addWidget(self._auto_update_hint)
 
+        # Ön sürüm uygulaması zaten ön sürüm kanalındadır; seçim sunulmaz.
+        self._is_preview = identity_for(APP_VERSION) == PREVIEW
+        self._prerelease_check = OptionCheckBox()
+        self._prerelease_check.setVisible(not self._is_preview)
+        self._prerelease_check.clicked.connect(self._on_prerelease_clicked)
+
+        self._prerelease_hint = self._hint()
+
+        layout.addWidget(self._prerelease_check)
+        layout.addWidget(self._prerelease_hint)
+
         self._open_logs_button = self._button(self._on_open_logs)
         self._open_github_button = self._button(self._on_open_github)
 
@@ -414,6 +427,7 @@ class SettingsPage(QWidget):
 
     def _sync_auto_update(self) -> None:
         self._auto_update_check.setChecked(app_settings.auto_update_check())
+        self._prerelease_check.setChecked(app_settings.prerelease_updates())
 
     def refresh(self) -> None:
         """Sayfa her açıldığında görünüm segmentlerini ve depolama özetini
@@ -589,6 +603,13 @@ class SettingsPage(QWidget):
         self._check_button.setEnabled(True)
         self._show_update_result(result)
 
+    def _on_prerelease_clicked(self, enabled: bool) -> None:
+        app_settings.set_prerelease_updates(enabled)
+        # Gösterilen sonuç önceki kanala aittir.
+        self._last_update_result = None
+        self._download_button.hide()
+        self._update_status.hide()
+
     def _on_show_update(self) -> None:
         self.update_requested.emit(self._last_update_result)
 
@@ -670,12 +691,22 @@ class SettingsPage(QWidget):
 
         self._about_title.setText(tr("settings.section.about"))
         self._version_label.setText(
-            tr("settings.version").format(version=APP_VERSION)
+            tr("settings.version").format(
+                version=version_text(APP_VERSION, tr)
+            )
         )
         self._check_button.setText(tr("settings.check_updates"))
         self._download_button.setText(tr("settings.update_show"))
         self._auto_update_check.setText(tr("settings.auto_update"))
         self._auto_update_hint.setText(tr("settings.auto_update_hint"))
+        self._prerelease_check.setText(tr("settings.prerelease_updates"))
+        self._prerelease_hint.setText(
+            tr(
+                "settings.preview_notice"
+                if self._is_preview
+                else "settings.prerelease_hint"
+            )
+        )
         self._open_logs_button.setText(tr("settings.open_logs"))
         self._open_github_button.setText(tr("settings.open_github"))
 

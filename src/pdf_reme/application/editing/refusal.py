@@ -12,6 +12,8 @@ class EditRefusalReason(str, Enum):
     Buradakiler istenen değişikliğe veya sonucuna aittir."""
 
     NO_CHANGE = "no_change"
+    # Seçim, eklenen bir metne ait; o metin kendi biçimiyle düzenlenir.
+    ADDED_TEXT_SELECTED = "added_text_selected"
     # Oturumun bellek bütçesi doldu; kaydedilip yeniden açılmalıdır.
     SESSION_FULL = "session_full"
     # Yeni metin yazılamıyor.
@@ -21,6 +23,9 @@ class EditRefusalReason(str, Enum):
     FONT_NOT_EMBEDDABLE = "font_not_embeddable"
     # Özgün font yeni metni yazamıyor ve font değişikliğine izin verilmedi.
     FONT_CHANGE_REQUIRED = "font_change_required"
+    # Metnin rengi değiştirilirse eskisi geri kurulamaz (desen, özel renk
+    # uzayı).
+    UNRESTORABLE_COLOR = "unrestorable_color"
     # Yeni metin yerine sığmıyor.
     OUTSIDE_VISIBLE_AREA = "outside_visible_area"
     TEXT_OVERLAP = "text_overlap"

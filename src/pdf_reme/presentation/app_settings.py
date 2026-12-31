@@ -18,6 +18,7 @@ _KEY_SPLIT_KEEP_REST = "defaults/split_keep_rest"
 _KEY_AUTO_UPDATE_CHECK = "updates/auto_check"
 _KEY_SKIPPED_VERSION = "updates/skipped_version"
 _KEY_LAST_UPDATE_CHECK = "updates/last_check"
+_KEY_PRERELEASE_UPDATES = "updates/include_prereleases"
 _KEY_TRASH_RETENTION_START = "trash/retention_start"
 
 # Kalıcı başlangıç varsayılanları: mevcut anahtar adları (geriye uyumluluk
@@ -105,6 +106,15 @@ def auto_update_check() -> bool:
 
 def set_auto_update_check(enabled: bool) -> None:
     _settings().setValue(_KEY_AUTO_UPDATE_CHECK, bool(enabled))
+
+
+def prerelease_updates() -> bool:
+    """Kararlı uygulamada ön sürümler de bildirilsin mi (varsayılan: hayır)."""
+    return _as_bool(_settings().value(_KEY_PRERELEASE_UPDATES), False)
+
+
+def set_prerelease_updates(enabled: bool) -> None:
+    _settings().setValue(_KEY_PRERELEASE_UPDATES, bool(enabled))
 
 
 def skipped_update_version() -> str:

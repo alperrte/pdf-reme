@@ -5,8 +5,10 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject
 from PySide6.QtGui import QFont, QFontDatabase, QIcon
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
 
+from pdf_reme.infrastructure.database.errors import NewerDatabaseError
+from pdf_reme.presentation.i18n import get_language_manager
 from pdf_reme.presentation.icons import use_only_app_icon_fonts
 from pdf_reme.presentation.stylesheet import load_stylesheet
 from pdf_reme.presentation.theme import get_theme_manager
@@ -15,6 +17,7 @@ from pdf_reme.presentation.widgets.task_runner import (
     wait_for_abandoned_tasks,
 )
 from pdf_reme.presentation.windows.splash_screen import SplashScreen
+from pdf_reme.shared.app_identity import IDENTITY
 
 logger = logging.getLogger(__name__)
 
@@ -126,6 +129,8 @@ class Startup(QObject):
             from pdf_reme.presentation.windows.main_window import MainWindow
 
             self._window = MainWindow()
+            # Ön sürüm penceresi kararlı uygulamayla karışmasın.
+            self._window.setWindowTitle(IDENTITY.name)
 
         # Yuva sınırı: hata kaybolmasın, uygulama penceresiz asılı kalmasın.
         except Exception as error:  # noqa: BLE001
@@ -146,8 +151,20 @@ class Startup(QObject):
         self._splash.close()
 
     def _fail(self, error: Exception) -> None:
-        self.error = error
         self._splash.close()
+
+        # Beklenen durum: hata dökümü yerine açıklama gösterilir.
+        if isinstance(error, NewerDatabaseError):
+            tr = get_language_manager().tr
+            QMessageBox.critical(
+                None,
+                tr("app.newer_database_title"),
+                tr("app.newer_database_body").format(name=IDENTITY.name),
+            )
+
+        else:
+            self.error = error
+
         self._app.exit(1)
 
 
@@ -166,15 +183,15 @@ def main() -> int:
     )
 
     app.setApplicationName(
-        "PDF-REME"
+        IDENTITY.name
     )
 
     app.setOrganizationName(
-        "PDF-REME"
+        IDENTITY.name
     )
 
     app.setApplicationDisplayName(
-        "PDF-REME"
+        IDENTITY.name
     )
 
     use_only_app_icon_fonts()

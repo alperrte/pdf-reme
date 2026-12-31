@@ -2,7 +2,8 @@
 
     venv/Scripts/python.exe scripts/capture_screenshots.py [--only edit,bates]
 
-Arayüz değiştiğinde yeniden çalıştırmak yeterlidir. Uygulama geçici bir veri
+Arayüz değiştiğinde yeniden çalıştırmak yeterlidir. Ön sürümün görüntüleri ayrı
+klasöre yazılır; kararlı sürümü anlatan görüntülerin yerine geçmez. Uygulama geçici bir veri
 klasörüyle ve uydurma belgelerle açılır; kullanıcının kütüphanesine, ayarlarına
 ve veritabanına dokunulmaz.
 """
@@ -17,6 +18,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 OUTPUT = ROOT / "website" / "public" / "screens"
+PREVIEW_OUTPUT = OUTPUT / "preview"
 WINDOW_SIZE = (1440, 900)
 IMAGE_WIDTHS = (800, 1600, 2400)
 WEBP_QUALITY = 86
@@ -27,6 +29,11 @@ LANGUAGES = ("tr", "en")
 DARK_SCREENS = ("dashboard", "edit")
 # Ekranda yalnızca nokta olarak görünür.
 SAMPLE_PASSWORD = "ornek-parola"
+# Düzenleyicinin görüntüsünde 2. sayfaya yazılan not.
+EDITED_PAGE = 1
+NOTE = {"tr": "Kontrol edildi: Ayşe Yılmaz", "en": "Checked by: Alice Young"}
+NOTE_POSITION = (0.5, 0.68)
+EDITOR_TIMEOUT_SECONDS = 20
 
 
 def _pump(app, seconds: float) -> None:
@@ -90,6 +97,35 @@ def _open_screens(window, samples: dict[str, Path], wanted: set[str]) -> None:
         security._enc_confirm.setText(SAMPLE_PASSWORD)
 
 
+def _write_note(app, editor, text: str) -> None:
+    from PySide6.QtCore import QEvent, QPointF, Qt
+    from PySide6.QtGui import QKeyEvent
+    from PySide6.QtTest import QTest
+
+    from pdf_reme.presentation.editor.page_view import Tool
+
+    def finish_work() -> None:
+        end = time.monotonic() + EDITOR_TIMEOUT_SECONDS
+        while editor.has_running_work() and time.monotonic() < end:
+            _pump(app, 0.05)
+        _pump(app, SETTLE_SECONDS)
+
+    finish_work()
+    editor.workspace._show_position(EDITED_PAGE)
+    editor.workspace.choose_tool(Tool.ADD)
+    finish_work()
+    view = editor.workspace.view
+    page = view._page_rect(EDITED_PAGE)
+    x, y = NOTE_POSITION
+    place = QPointF(page.x() + page.width() * x, page.y() + page.height() * y)
+    QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=place.toPoint())
+    for letter in text:
+        app.sendEvent(view.input, QKeyEvent(
+            QEvent.Type.KeyPress, 0, Qt.KeyboardModifier.NoModifier, letter
+        ))
+    finish_work()
+
+
 def _capture(language: str, theme: str, wanted: set[str], home: Path) -> None:
     """Tek dil ve tema için ekranları çeker; ayrı bir süreçte çalışır."""
     from PIL import Image
@@ -98,6 +134,8 @@ def _capture(language: str, theme: str, wanted: set[str], home: Path) -> None:
     from PySide6.QtWidgets import QApplication
     from screenshot_samples import build_samples
 
+    from pdf_reme.presentation.app_info import APP_VERSION
+    from pdf_reme.shared import semver
     from pdf_reme.shared.paths import app_paths
 
     app_paths.get_app_data_dir = lambda: home / "data"
@@ -143,8 +181,12 @@ def _capture(language: str, theme: str, wanted: set[str], home: Path) -> None:
     _pump(app, SETTLE_SECONDS)
     _open_screens(window, samples, wanted)
     _pump(app, LONG_SETTLE_SECONDS)
+    if "edit" in wanted:
+        window.show_page("edit")
+        _write_note(app, window._page("edit"), NOTE[language])
 
-    target = OUTPUT / language
+    is_preview = semver.require(APP_VERSION).is_prerelease
+    target = (PREVIEW_OUTPUT if is_preview else OUTPUT) / language
     target.mkdir(parents=True, exist_ok=True)
     if "enhance" in wanted:
         _save_scan_pair(backend_gateway, samples["scan"], target)

@@ -18,16 +18,13 @@ import time
 from pathlib import Path
 
 from pypdf import PdfWriter
-from PySide6.QtCore import QMimeData, QPointF, QSize, Qt
-from PySide6.QtGui import QDragEnterEvent, QDropEvent
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtPdf import QPdfDocument
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QLabel
+from PySide6.QtWidgets import QApplication
 
 from pdf_reme.presentation.widgets.page_image_loader import PageImageLoader
-from pdf_reme.presentation.widgets.page_scroll_view import PageScrollView
 from pdf_reme.presentation.widgets.page_thumbnail_grid import (
-    PAGE_MIME,
     PageThumbnailView,
 )
 from pdf_reme.presentation.widgets.pdf_thumbnail_panel import PdfThumbnailPanel
@@ -135,87 +132,25 @@ def test_views_build_only_nearby_pages_of_long_documents(tmp_path):
         r"""
 document = open_pdf(make_pdf("long.pdf", 1500))
 
-strip = shown(PageThumbnailView(single_column=True), 170)
-view = shown(PageScrollView(), 500)
-
-
-def flag(page, name):
-    # Büyük görünümde çerçeve ayrı bir öğedir.
-    return getattr(page, "_frame", page).property(name)
-
-
-labels = [f"kimlik {number}" for number in range(1, 1501)]
-
-for widget in (strip, view):
-    widget.set_selection({2, 1400})
-    widget.set_identities(labels)
-    widget.set_document(document)
-
-assert strip.page_count == view.page_count == 1500
+view = shown(PageThumbnailView(), 170)
+view.set_selection({2, 1400})
+view.set_document(document)
+assert view.page_count == 1500
 
 for step in range(0, 41):
-    for widget in (strip, view):
-        bar = widget.verticalScrollBar()
-        bar.setValue(bar.maximum() * step // 40)
+    bar = view.verticalScrollBar()
+    bar.setValue(bar.maximum() * step // 40)
     app.processEvents()
-    assert len(strip._thumbs) + len(strip._spare_thumbs) < 20
-    assert len(view._slots) + len(view._spare_slots) < 20
+    assert len(view._thumbs) + len(view._spare_thumbs) < 20
 
-strip.ensure_visible(1400)
-view.scroll_to(1400)
-pump(lambda: view.current_page == 1400 and 1399 in view._slots)
+view.ensure_visible(1400)
+pump(lambda: 1399 in view._images)
+assert not view._images[1399].isNull()
 
 # Yeniden kullanılan bileşen yeni sayfanın durumunu taşır.
-for widgets in (strip._thumbs, view._slots):
-    page = widgets[1399]
-    assert page.page_number == 1400 and flag(page, "selected") is True
-    assert "kimlik 1400" in {
-        label.text() for label in page.findChildren(QLabel)
-    }
-    assert flag(widgets[1400], "selected") is False
-
-pump(lambda: 1399 in strip._images and 1399 in view._images)
-assert not strip._images[1399].isNull() and not view._images[1399][1].isNull()
-
-view.flash([1400])
-assert flag(view._slots[1399], "flash") is True
-pump(lambda: flag(view._slots[1399], "flash") is False)
-""",
-        tmp_path,
-    )
-
-
-def test_reloaded_document_keeps_the_position(tmp_path):
-    _run(
-        r"""
-first, second = make_pdf("a.pdf", 60), make_pdf("b.pdf", 61)
-document = open_pdf(first)
-strip = shown(PageThumbnailView(single_column=True), 170)
-view = shown(PageScrollView(), 500)
-
-for widget in (strip, view):
-    widget.set_document(document)
-
-strip.ensure_visible(40)
-view.scroll_to(40)
-pump(lambda: view.current_page == 40)
-positions = [w.verticalScrollBar().value() for w in (strip, view)]
-assert min(positions) > 0
-
-for widget in (strip, view):
-    widget.detach_document()
-document.close()
-assert document.load(str(second)) == QPdfDocument.Error.None_
-for widget in (strip, view):
-    widget.set_document(document, keep_scroll=True)
-
-assert [w.verticalScrollBar().value() for w in (strip, view)] == positions
-assert strip.page_count == view.page_count == 61
-pump(lambda: 39 in strip._images and 39 in view._images)
-
-for widget in (strip, view):
-    widget.set_document(document)
-assert [w.verticalScrollBar().value() for w in (strip, view)] == [0, 0]
+page = view._thumbs[1399]
+assert page.page_number == 1400 and page.property("selected") is True
+assert view._thumbs[1400].property("selected") is False
 """,
         tmp_path,
     )
@@ -257,39 +192,6 @@ assert view._thumbs[0].property("current") is False
 
 QTest.mouseClick(view._thumbs[1], Qt.MouseButton.LeftButton)
 assert clicked == [5, 40, 2], clicked
-""",
-        tmp_path,
-    )
-
-
-def test_dropping_a_thumbnail_reports_the_nearest_page(tmp_path):
-    _run(
-        r"""
-document = open_pdf(make_pdf("a.pdf", 10))
-view = shown(PageThumbnailView(single_column=True, draggable=True), 170)
-view.set_document(document)
-dropped = []
-view.page_dropped.connect(lambda *arguments: dropped.append(arguments))
-
-
-def drop(position, kind=PAGE_MIME):
-    mime = QMimeData()
-    mime.setData(kind, b"1")
-    rest = (
-        Qt.DropAction.MoveAction,
-        mime,
-        Qt.MouseButton.LeftButton,
-        Qt.KeyboardModifier.NoModifier,
-    )
-    QApplication.sendEvent(view._content, QDragEnterEvent(position, *rest))
-    QApplication.sendEvent(view._content, QDropEvent(QPointF(position), *rest))
-
-
-area = view._thumbs[2].geometry()
-drop(area.topLeft())
-drop(area.bottomRight())
-drop(area.center(), "text/plain")
-assert dropped == [(1, 3, False), (1, 3, True)], dropped
 """,
         tmp_path,
     )

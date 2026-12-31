@@ -35,7 +35,7 @@ from pdf_reme.presentation.document_format import (
     localize_number,
 )
 from pdf_reme.presentation.i18n import get_language_manager
-from pdf_reme.presentation.release_notes import short_notes
+from pdf_reme.presentation.release_notes import short_notes, version_text
 from pdf_reme.presentation.runtime_paths import (
     application_root,
     downloads_dir,
@@ -59,6 +59,7 @@ from pdf_reme.presentation.widgets.task_runner import (
     TaskRunner,
     call_in_background,
 )
+from pdf_reme.shared.app_identity import PREVIEW, identity_for
 
 logger = logging.getLogger(__name__)
 
@@ -268,7 +269,8 @@ class UpdateDialog(CardDialog):
     def _meta(self, current_version: str) -> str:
         lines = [
             self._tr("update.version_change").format(
-                current=current_version, latest=self._result.version
+                current=version_text(current_version, self._tr),
+                latest=version_text(self._result.version, self._tr),
             )
         ]
         details = []
@@ -353,6 +355,12 @@ class UpdateDialog(CardDialog):
             layout.addWidget(notes)
             layout.addSpacing(20)
 
+        if self._result.side_by_side:
+            layout.addWidget(
+                _label("appDialogBody", self._side_by_side_notice())
+            )
+            layout.addSpacing(16)
+
         later = _secondary_button(self._tr("update.later"), self.reject)
 
         if self._offers_choice:
@@ -373,8 +381,14 @@ class UpdateDialog(CardDialog):
             )
             layout.addSpacing(16)
         else:
+            # Ayrı kurulan sürüm yalnızca indirilir; kurulumu kullanıcı açar.
+            key = (
+                "update.download"
+                if self._result.side_by_side
+                else "update.start"
+            )
             self._available_button = _primary_button(
-                self._tr("update.start"), self._update
+                self._tr(key), self._update
             )
             buttons = (later, self._available_button)
 
@@ -394,6 +408,12 @@ class UpdateDialog(CardDialog):
         )
 
         return panel
+
+    def _side_by_side_notice(self) -> str:
+        target = identity_for(self._result.version)
+        edition = "preview" if target == PREVIEW else "stable"
+
+        return self._tr(f"update.side_by_side.{edition}")
 
     def _build_downloading(self) -> QWidget:
         panel, layout = self._panel()
@@ -590,6 +610,9 @@ class UpdateDialog(CardDialog):
 
         if self._offers_choice:
             self._saved_message = "update.saved.source"
+        # Sessiz kurulum ya da yerinde takas diğer kimliğin üzerine yazamaz.
+        elif self._result.side_by_side:
+            self._saved_message = "update.saved.side_by_side"
         elif not package.is_setup and not call_in_background(
             is_writable, self._app_root
         ):

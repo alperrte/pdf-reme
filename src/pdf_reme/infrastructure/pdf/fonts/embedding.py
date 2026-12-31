@@ -41,9 +41,11 @@ _SCRIPT_FALLBACKS = (
     "DroidSansFallback",
 )
 _GLYPH_SPACE = 1000
+# OpenType'ın 16.16 sabit noktalı sayılarında bir.
+_FIXED_ONE = 1 << 16
 _SUBSET_TAG_LENGTH = 6
 # PDF'teki yazı tipi bayrakları.
-_FIXED_PITCH, _SERIF, _NONSYMBOLIC = 1, 2, 32
+_FIXED_PITCH, _SERIF, _NONSYMBOLIC, _ITALIC = 1, 2, 32, 64
 _STEM_WIDTH = {False: 80, True: 140}
 # PDF'te harfler numarayla çağrılır; bu tablolar okunmaz.
 _UNUSED_TABLES = (
@@ -127,6 +129,18 @@ class FontFile:
         return glyph if self._owners.get(glyph) == character else None
 
     @cached_property
+    def italic_angle(self) -> float:
+        """`post` tablosundaki eğim; dik yazı tipinde sıfır."""
+        table = self._face.reference_table("post").data
+        angle = int.from_bytes(table[4:8], "big", signed=True) / _FIXED_ONE
+
+        return round(angle, 2) if angle else 0
+
+    @property
+    def is_italic(self) -> bool:
+        return self.italic_angle != 0
+
+    @cached_property
     def is_embeddable(self) -> bool:
         """`OS/2.fsType` sıfırsa kurulabilir gömmeye ve alt kümeye izin
         vardır. Kısıtlayan veya tanımsız her bit ve eksik tablo reddedilir."""
@@ -204,6 +218,9 @@ class FontFile:
         elif self.name.startswith(LIBERATION_MONO):
             flags |= _FIXED_PITCH
 
+        if self.is_italic:
+            flags |= _ITALIC
+
         head = self._face.reference_table("head").data
         box = [
             int.from_bytes(head[at : at + 2], "big", signed=True)
@@ -214,7 +231,7 @@ class FontFile:
             FontName=name,
             Flags=flags,
             FontBBox=Array([self._scaled(value) for value in box]),
-            ItalicAngle=0,
+            ItalicAngle=self.italic_angle,
             Ascent=round(self.ascent * _GLYPH_SPACE),
             Descent=round(-self.descent * _GLYPH_SPACE),
             CapHeight=self._scaled(
@@ -282,14 +299,17 @@ class FontStack:
         family: str,
         bold: bool,
         *,
+        italic: bool = False,
         subset_tag: str = "",
     ) -> None:
-        style = "Bold" if bold else "Regular"
+        # Yedeklerin eğik türü paketlenmez.
+        upright = "Bold" if bold else "Regular"
+        style = ("Bold" if bold else "") + ("Italic" if italic else "")
         self._bold = bold
         self._subset_tag = subset_tag
         self._names = (
-            f"{family}-{style}",
-            f"fallback/NotoSans-{style}",
+            f"{family}-{style or upright}",
+            f"fallback/NotoSans-{upright}",
             *(f"fallback/{name}" for name in _SCRIPT_FALLBACKS),
         )
 

@@ -113,6 +113,7 @@ class MainWindow(QMainWindow):
         self._language_overlay: LanguageTransitionOverlay | None = None
         self._shown_language = self._language_manager.current_language
         self._startup_tasks_scheduled = False
+        self._may_close = False
 
         self._setup_ui()
         self._update_flow = UpdateFlow(self)
@@ -237,6 +238,8 @@ class MainWindow(QMainWindow):
             page.open_library_requested.connect(
                 lambda: self.show_page("library")
             )
+        elif isinstance(page, EditPage):
+            page.compact_menu_changed.connect(self._fit_sidebar)
         elif isinstance(page, SettingsPage):
             page.defaults_changed.connect(self._apply_tool_defaults)
             page.update_requested.connect(self._update_flow.show_update)
@@ -253,6 +256,16 @@ class MainWindow(QMainWindow):
             page.files_requested.connect(self._open_files)
 
     def closeEvent(self, event) -> None:
+        if self.has_unsaved_changes() and not self._may_close:
+            # Kaydedildikten veya vazgeçildikten sonra yeniden kapatılır.
+            event.ignore()
+            # Kaydetme kutusu düzenleme ekranındadır.
+            self.show_page("edit")
+            self._pages["edit"].leave_document(
+                lambda: QTimer.singleShot(0, self._close_now)
+            )
+            return
+
         # Arka plan işi sürerken pencere kapanırsa iş parçacığı yarıda kalmasın;
         # düzenleme çalışma klasörü de temizlensin. Bu sırada donmuş bir pencere
         # görünmesin.
@@ -264,6 +277,10 @@ class MainWindow(QMainWindow):
                 page.shutdown()
 
         super().closeEvent(event)
+
+    def _close_now(self) -> None:
+        self._may_close = True
+        self.close()
 
     def _apply_tool_defaults(self) -> None:
         """Ayarlar'daki varsayılanlar değişince ilgili araç sayfalarını günceller."""
@@ -326,9 +343,17 @@ class MainWindow(QMainWindow):
         self.sidebar.set_active_page(
             page_key
         )
+        self._fit_sidebar()
 
         if page_key in REFRESHABLE_PAGE_KEYS:
             page.refresh()
+
+    def _fit_sidebar(self) -> None:
+        """Düzenlenen belgeye yer açmak için menü o ekranda daralır."""
+        page = self.page_stack.currentWidget()
+        self.sidebar.set_compact(
+            isinstance(page, EditPage) and page.wants_compact_menu
+        )
 
     def _open_document(
         self,

@@ -47,6 +47,8 @@ class OpenedDocument:
         self._pdf: pikepdf.Pdf | None = pdf
         self._fingerprint = fingerprint
         self._document_id = uuid4()
+        # Sayfaya numarasıyla ulaşılır; başta numara dosyadaki sıradır.
+        self._pages: dict[int, pikepdf.Page] = dict(enumerate(pdf.pages))
 
     @classmethod
     def open(
@@ -62,7 +64,26 @@ class OpenedDocument:
             allow_signed=allow_signed,
         )
 
+        return cls._checked(source, pdf, fingerprint)
+
+    @classmethod
+    def open_for_pages(cls, source: Path) -> Self:
+        """Yalnızca sayfaları düzenlenecek belge: imza, onarım uyarısı ve çözme
+        sınırı engel değildir. Parolalı belge bununla açılmaz; çağıran önce
+        `open` ile eler."""
+        check_source_file(source)
+        fingerprint = source_fingerprint(source)
+
+        return cls._checked(source, pikepdf.open(source), fingerprint)
+
+    @classmethod
+    def _checked(
+        cls, source: Path, pdf: pikepdf.Pdf, fingerprint: FileFingerprint
+    ) -> Self:
         try:
+            if not len(pdf.pages):
+                raise DocumentRefusedError(DocumentRefusalReason.CORRUPT)
+
             _ensure_complete_pages(source, pdf)
             document = cls(source, pdf, fingerprint)
             document.ensure_source_unchanged()
@@ -84,7 +105,12 @@ class OpenedDocument:
             self._pdf = None
 
     @property
+    def source(self) -> Path:
+        return self._source
+
+    @property
     def page_count(self) -> int:
+        """Dosyadaki sayfa sayısı."""
         return len(self._open_pdf().pages)
 
     @property
@@ -94,21 +120,32 @@ class OpenedDocument:
 
     def page_reference(self, index: int) -> PageReference:
         """Sayfanın güncel kimliği."""
-        if index >= self.page_count:
-            raise IndexError(f"Sayfa yok: {index}")
+        reference = PageReference(
+            self._document_id, index, self._revision(index)
+        )
+        self.page_object(index)
 
-        return PageReference(self._document_id, index, self._revision(index))
+        return reference
 
     def page(self, reference: PageReference) -> pikepdf.Page:
         """Başka belgeye veya eski sürüme ait referans için
         StaleReferenceError verir."""
-        pdf = self._open_pdf()
+        self._open_pdf()
         index = reference.index
         reference.ensure_current(
             PageReference(self._document_id, index, self._revision(index))
         )
 
-        return pdf.pages[index]
+        return self.page_object(index)
+
+    def page_object(self, index: int) -> pikepdf.Page:
+        """Sürümüne bakılmadan sayfa; yoksa IndexError."""
+        self._open_pdf()
+
+        if index not in self._pages:
+            raise IndexError(f"Sayfa yok: {index}")
+
+        return self._pages[index]
 
     def resource(self, reference: ResourceReference) -> pikepdf.Object:
         """Numarası olan kaynağın kendisi. Referans güncel değilse

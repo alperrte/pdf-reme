@@ -9,7 +9,7 @@ import time
 import traceback
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import AbstractContextManager, contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
 from uuid import uuid4
@@ -52,6 +52,7 @@ from pdf_reme.application.compression.progress import (
 from pdf_reme.application.compression.result import (
     CompressionForecast,
 )
+from pdf_reme.application.editing.session import EditingSession
 from pdf_reme.application.enhancement.errors import (
     EnhancementError,
     EnhancementErrorReason,
@@ -71,6 +72,7 @@ from pdf_reme.application.services.encryption_cleanup import (
     EncryptionCleanup,
 )
 from pdf_reme.application.services.generated_documents import (
+    GeneratedDocuments,
     adding_documents,
 )
 from pdf_reme.application.services.import_document_service import (
@@ -95,9 +97,6 @@ from pdf_reme.application.use_cases.convert_pdf_to_images import (
     ConvertPdfToImagesUseCase,
 )
 from pdf_reme.application.use_cases.decrypt_pdf import DecryptPdfUseCase
-from pdf_reme.application.use_cases.edit_pdf_pages import (
-    EditPdfPagesUseCase,
-)
 from pdf_reme.application.use_cases.encrypt_pdf import (
     EncryptedCopy,
     EncryptPdfUseCase,
@@ -149,9 +148,6 @@ from pdf_reme.infrastructure.pdf.pdf_compression_pipeline import (
 )
 from pdf_reme.infrastructure.pdf.pdf_image_usage import PDF_OBJECT_ERRORS
 from pdf_reme.infrastructure.pdf.pdf_merge_service import PdfMergeService
-from pdf_reme.infrastructure.pdf.pdf_page_edit_service import (
-    PdfPageEditService,
-)
 from pdf_reme.infrastructure.pdf.pdf_security_service import (
     PdfSecurityService,
 )
@@ -1176,79 +1172,69 @@ def reveal_in_folder(path: str) -> None:
         raise OperationError("reveal_failed", str(folder))
 
 
-# PDF düzenleme: her adım geçici bir çalışma klasöründe, kaynağı
-# değiştirmeden uygulanır; kalıcı çıktı yalnızca "Kaydet"te, son adımın
-# use-case ile çalıştırılmasıyla kütüphaneye tek belge olarak eklenir.
-_EDIT_OPERATIONS = (
-    "rotate_pages",
-    "delete_pages",
-    "duplicate_pages",
-    "reorder_pages",
-    "insert_pages",
-    "insert_blank_page",
-)
+# ----------------------------------------------------------------------
+# PDF düzenleme
+
+
+def open_editing_session(path: Path) -> EditingSession:
+    """Oturumu kullanacak iş parçacığında çağrılır."""
+    # Ağır görüntü kitaplıklarını yükler; açılışı geciktirmesin.
+    from pdf_reme.infrastructure.pdf.editing.pdf_document_editor import (
+        open_session,
+    )
+
+    return open_session(path)
 
 
 @dataclass(frozen=True)
-class EditOperation:
-    name: str
-    args: dict = field(default_factory=dict)
+class SavedEdit:
+    path: Path
+    # Kütüphane dışına kaydedildiyse None.
+    document_id: str | None
 
 
-def new_edit_workspace() -> Path:
-    workspace = AppPaths().temp_dir / f"edit_{uuid4().hex[:10]}"
-    workspace.mkdir(parents=True, exist_ok=True)
+def save_edited_pdf(
+    session: EditingSession,
+    name: str,
+    folder: Path | None,
+    *,
+    check_cancelled: Callable[[], None],
+) -> SavedEdit:
+    """Belgenin son halini yeni bir dosyaya yazar: kütüphaneye veya verilen
+    klasöre. Klasörde aynı adda dosya varsa FileExistsError verir."""
+    if folder is not None:
+        path = folder / _pdf_name(name)
+        session.save_as(path, check_cancelled=check_cancelled)
 
-    return workspace
+        return SavedEdit(path, None)
 
-
-def discard_edit_workspace(workspace: Path | None) -> None:
-    if workspace is not None:
-        shutil.rmtree(workspace, ignore_errors=True)
-
-
-def apply_edit_step(
-    input_path: str,
-    operation: EditOperation,
-    output_path: str,
-) -> Path:
-    if operation.name not in _EDIT_OPERATIONS:
-        raise OperationError("unknown", operation.name)
-
-    try:
-        return getattr(PdfPageEditService(), operation.name)(
-            input_path=input_path,
-            output_path=output_path,
-            **operation.args,
+    with _adding_documents() as repository:
+        documents = GeneratedDocuments(repository, AppPaths())
+        path = documents.pdf_path(name)
+        # Kayıt tamamlanamazsa dosya silinir; belge o zaman kaydedilmiş
+        # sayılmamalıdır.
+        session.save_as(
+            path, marks_saved=False, check_cancelled=check_cancelled
         )
+        document = documents.add_pdf(path, "pdf_edit", session.page_count)
 
-    except Exception as error:
-        raise _logged_failure("Düzenleme", error) from error
+    session.mark_saved()
+
+    return SavedEdit(path, document.id)
 
 
-def save_edit_result(
-    input_path: str,
-    operation: EditOperation,
-    display_name: str,
-) -> Document:
-    """Son düzenleme adımını kalıcı çıktı olarak kütüphaneye kaydeder."""
-    if operation.name not in _EDIT_OPERATIONS:
-        raise OperationError("unknown", operation.name)
+def _pdf_name(name: str) -> str:
+    checked = checked_file_name(name)
 
-    try:
-        with _adding_documents() as repository:
-            use_case = EditPdfPagesUseCase(
-                repository, PdfPageEditService(), AppPaths()
-            )
+    return checked if checked.lower().endswith(".pdf") else f"{checked}.pdf"
 
-            return getattr(use_case, operation.name)(
-                input_path=input_path,
-                display_name=display_name,
-                **operation.args,
-            )
 
-    except Exception as error:
-        raise _logged_failure("Düzenlemeyi kaydetme", error) from error
+def error_reason(error: Exception) -> str:
+    """Düzenleme hatasının kodu; teknik ayrıntı günlüğe yazılır."""
+    if isinstance(error, OperationError):
+        return error.reason
+
+    return _logged_failure("Düzenleme", error).reason
 
 
 # ----------------------------------------------------------------------

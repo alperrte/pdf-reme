@@ -13,13 +13,17 @@ from pdf_reme.domain.document.source import (
     ResourceCategory,
     ResourceReference,
 )
-from pdf_reme.infrastructure.pdf.content.budget import ContentLimits
+from pdf_reme.infrastructure.pdf.content.budget import (
+    ContentBudget,
+    ContentLimits,
+)
 from pdf_reme.infrastructure.pdf.content.source_map import ContentStreams
 from pdf_reme.infrastructure.pdf.content.stream_decoder import decode_stream
 from pdf_reme.infrastructure.pdf.editing.content_patch import (
     Patch,
     patched_streams,
 )
+from pdf_reme.infrastructure.pdf.editing.fill_color import fill_operators
 from pdf_reme.infrastructure.pdf.editing.working_document import (
     PageObjects,
     WorkingDocument,
@@ -71,7 +75,25 @@ class ContentScope:
         self, category: ResourceCategory, prefix: str
     ) -> Iterator[str]:
         """Sözlükte bulunmayan adlar, sırayla."""
-        return _free_names(self.resources, category, prefix)
+        return free_names(self.resources, category, prefix)
+
+    def fill_operators(
+        self, instruction: int, budget: ContentBudget
+    ) -> tuple[bytes, ...] | None:
+        """`instruction` komutunun yerindeki dolgu rengini yeniden kuran
+        komutlar; kurulamıyorsa None."""
+        levels = []
+
+        for depth in range(len(self._path)):
+            outer = ContentScope(
+                self._document, self._content, self._path[:depth]
+            )
+            drawn = self._forms[self._path[: depth + 1]].source.instruction
+            levels.append((ContentStreams(outer._streams), drawn))
+
+        levels.append((ContentStreams(self._streams), instruction))
+
+        return fill_operators(levels, budget)
 
     def write(self, patches: Sequence[Patch], additions: Additions) -> None:
         """İçteki form kopyalanır ve onu çizen `Do` kopyayı gösterir; bu,
@@ -85,7 +107,7 @@ class ContentScope:
             path = path[:-1]
             name = next(
                 iter(
-                    _free_names(
+                    free_names(
                         self._resources_of(path)[0],
                         ResourceCategory.XOBJECT,
                         "Fm",
@@ -99,7 +121,7 @@ class ContentScope:
             self._content.page.index,
             PageObjects(
                 self._page_contents(patches),
-                _extended(self._resources_of(())[0], additions),
+                extended(self._resources_of(())[0], additions),
             ),
         )
 
@@ -110,11 +132,11 @@ class ContentScope:
             form = self._form(path)
 
             if _RESOURCES in form:
-                return _dictionary(form.get(_RESOURCES)), path
+                return dictionary(form.get(_RESOURCES)), path
 
             path = path[:-1]
 
-        return _dictionary(self._objects.resources), ()
+        return dictionary(self._objects.resources), ()
 
     def _stream_objects(self) -> list[Object]:
         if self._path:
@@ -138,7 +160,7 @@ class ContentScope:
             if key not in _ENCODING_KEYS:
                 copy.stream_dict[key] = value
 
-        copy.stream_dict[_RESOURCES] = _extended(
+        copy.stream_dict[_RESOURCES] = extended(
             self._resources_of(path)[0], additions
         )
 
@@ -148,13 +170,8 @@ class ContentScope:
         contents = self._objects.contents
         old = list(contents) if isinstance(contents, Array) else [contents]
         parts = patched_streams([decoded_stream(stream) for stream in old], patches)
-        new_stream = self._document.new_stream
-
-        if len(parts) != len(old):
-            return new_stream(parts[0])
-
         streams = [
-            stream if data is None else new_stream(data)
+            stream if data is None else self._document.new_stream(data)
             for stream, data in zip(old, parts, strict=True)
         ]
 
@@ -169,11 +186,11 @@ def decoded_stream(stream: Object | None) -> bytes:
     return decode_stream(stream, _CONTENT_LIMIT).data
 
 
-def _dictionary(value: Object | None) -> Dictionary:
+def dictionary(value: Object | None) -> Dictionary:
     return value if isinstance(value, Dictionary) else Dictionary()
 
 
-def _extended(resources: Dictionary, additions: Additions) -> Dictionary:
+def extended(resources: Dictionary, additions: Additions) -> Dictionary:
     """Yalnızca yeni ad eklenmiş kopya; eski girdiler aynı nesnelerdir."""
     result = Dictionary(dict(resources.items()))
 
@@ -181,16 +198,16 @@ def _extended(resources: Dictionary, additions: Additions) -> Dictionary:
         if items:
             key = category.value
             result[key] = Dictionary(
-                {**dict(_dictionary(resources.get(key)).items()), **items}
+                {**dict(dictionary(resources.get(key)).items()), **items}
             )
 
     return result
 
 
-def _free_names(
+def free_names(
     resources: Dictionary, category: ResourceCategory, prefix: str
 ) -> Iterator[str]:
-    used = set(_dictionary(resources.get(category.value)).keys())
+    used = set(dictionary(resources.get(category.value)).keys())
     number = 0
 
     while True:

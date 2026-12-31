@@ -1,6 +1,7 @@
 """Güncelleyicinin izlenmesi; gerçek kurulum yerine zararsız bir araç."""
 
 import os
+import runpy
 import time
 from pathlib import Path
 
@@ -8,6 +9,7 @@ import pytest
 
 from pdf_reme.infrastructure.updates import system
 from pdf_reme.presentation import update_installer
+from pdf_reme.presentation.app_info import APP_VERSION
 
 ROOT = Path(__file__).resolve().parents[2]
 SETUP_SCRIPT = ROOT / "packaging" / "windows" / "PDF-REME.iss"
@@ -100,9 +102,14 @@ def test_missing_updater_raises(tmp_path):
 
 def test_setup_script_uses_the_same_names():
     script = SETUP_SCRIPT.read_text(encoding="utf-8-sig")
+    generator = SETUP_SCRIPT.with_name("write_iss_defines.py")
+    defines = runpy.run_path(str(generator))["iss_defines"](APP_VERSION)
 
-    assert f"'{system.INSTALLING_MUTEX}'" in script
-    assert f"'{system.WAITING_MUTEX}'" in script
+    # Adlar kurulum tanımına üretilen dosyadan geçer.
+    assert "InstallingMutex = '{#InstallingMutex}';" in script
+    assert "WaitingMutex = '{#WaitingMutex}';" in script
+    assert f'#define InstallingMutex "{system.INSTALLING_MUTEX}"' in defines
+    assert f'#define WaitingMutex "{system.WAITING_MUTEX}"' in defines
     assert "{param:APPUPDATE|0}" in script
 
 

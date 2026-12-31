@@ -123,35 +123,28 @@ assert row.accessibleDescription() == "2 sayfa"
 
 DEFAULT_NAMES = r"""
 from pdf_reme.presentation.pages.compress_page import CompressPage
-from pdf_reme.presentation.pages.edit_page import EditPage
 from pdf_reme.presentation.pages.merge_page import MergePage
 from pdf_reme.presentation.pages.security_page import SecurityPage
 from pdf_reme.presentation.widgets import task_runner
 
-merge, compress, security, edit = (
-    MergePage(), CompressPage(), SecurityPage(), EditPage()
-)
+merge, compress, security = MergePage(), CompressPage(), SecurityPage()
 source = make_pdf("rapor.pdf")
 
 for page in (compress, security):
     page._add_paths([source])
 
-edit._open_source(source)
-
-pages = (merge, compress, security, edit)
+pages = (merge, compress, security)
 fields = (
     merge._name_input,
     compress._name_input,
     security._enc_name,
     security._dec_name,
-    edit._name_input,
 )
 turkish = [
     "birlestirilmis",
     "rapor_sikistirilmis",
     "rapor_sifreli",
     "rapor_kilitsiz",
-    "rapor_düzenlendi",
 ]
 
 
@@ -168,7 +161,6 @@ assert switch("en") == [
     "rapor_compressed",
     "rapor_encrypted",
     "rapor_unlocked",
-    "rapor_edited",
 ]
 assert switch("tr") == turkish
 
@@ -257,6 +249,22 @@ for key in ("security", "dashboard", "bates"):
     button = sidebar._buttons[key]
     top = button.mapTo(viewport, button.rect().topLeft()).y()
     assert 0 <= top <= viewport.height() - button.height(), (key, top)
+
+from pdf_reme.presentation.stylesheet import load_stylesheet
+
+# Stil sayfası yeniden yüklenince öğelerin yüksekliği değişmez.
+sidebar.resize(250, 900)
+for is_compact, height in ((False, 44), (True, 36)):
+    sidebar.set_compact(is_compact)
+    load_stylesheet(app)
+    settle()
+    assert {b.height() for b in sidebar._buttons.values()} == {height}
+theme = sidebar.theme_button
+centers = {
+    b.mapTo(sidebar, b.rect().center()).x()
+    for b in (theme, sidebar._buttons["settings"])
+}
+assert max(centers) - min(centers) <= 1, centers
 
 # Uzun belge adı görüntüleyiciyi pencereden geniş yapmaz.
 viewer = ViewerPage()

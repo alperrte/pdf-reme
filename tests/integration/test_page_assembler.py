@@ -2,12 +2,10 @@
 
 import pikepdf
 import pytest
+from editing_samples import edit_pages
 from pikepdf import Array, Dictionary, Name, OutlineItem, Pdf, String
 
 from pdf_reme.infrastructure.pdf.pdf_merge_service import PdfMergeService
-from pdf_reme.infrastructure.pdf.pdf_page_edit_service import (
-    PdfPageEditService,
-)
 from pdf_reme.infrastructure.pdf.pdf_split_service import PdfSplitService
 
 WIDGET_RECT = (10, 10, 90, 30)
@@ -194,8 +192,10 @@ def test_extracted_pages_do_not_carry_the_other_pages(tmp_path):
 def test_reordered_document_keeps_everything(tmp_path):
     source = make_document(tmp_path / "bir.pdf", 3, "A", attachment=True)
 
-    target = PdfPageEditService().reorder_pages(
-        source, [3, 1, 2], tmp_path / "cikti.pdf"
+    target = edit_pages(
+        source,
+        tmp_path / "cikti.pdf",
+        lambda session, pages: session.move_pages(pages[2:], 0),
     )
 
     with pikepdf.open(target) as pdf:
@@ -213,8 +213,10 @@ def test_reordered_document_keeps_everything(tmp_path):
 def test_duplicated_page_gets_its_own_field(tmp_path):
     source = make_document(tmp_path / "bir.pdf", 2, "A")
 
-    target = PdfPageEditService().duplicate_pages(
-        source, [1], tmp_path / "cikti.pdf"
+    target = edit_pages(
+        source,
+        tmp_path / "cikti.pdf",
+        lambda session, pages: session.duplicate_pages(pages[:1]),
     )
 
     with pikepdf.open(target) as pdf:
@@ -262,8 +264,10 @@ def test_signature_of_a_changed_document_is_removed(tmp_path):
         pdf.Root.AcroForm.SigFlags = 3
         pdf.save(source)
 
-    target = PdfPageEditService().reorder_pages(
-        source, [2, 1], tmp_path / "cikti.pdf"
+    target = edit_pages(
+        source,
+        tmp_path / "cikti.pdf",
+        lambda session, pages: session.move_pages(pages[1:], 0),
     )
 
     with pikepdf.open(target) as pdf:
@@ -283,8 +287,10 @@ def test_blank_page_matches_the_visible_page(tmp_path):
         page.obj.Rotate = 90
         pdf.save(source)
 
-    target = PdfPageEditService().insert_blank_page(
-        source, 1, tmp_path / "cikti.pdf"
+    target = edit_pages(
+        source,
+        tmp_path / "cikti.pdf",
+        lambda session, pages: session.insert_blank_page(1),
     )
 
     with pikepdf.open(target) as pdf:
@@ -321,8 +327,10 @@ def test_cyclic_structures_do_not_hang(tmp_path):
         pdf.Root.Outlines.First.Next = pdf.Root.Outlines.First
         pdf.save(source)
 
-    target = PdfPageEditService().rotate_pages(
-        source, [1], 90, tmp_path / "cikti.pdf"
+    target = edit_pages(
+        source,
+        tmp_path / "cikti.pdf",
+        lambda session, pages: session.rotate_pages(pages[:1], 90),
     )
 
     with pikepdf.open(target) as pdf:

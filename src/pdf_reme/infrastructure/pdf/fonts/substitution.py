@@ -58,7 +58,7 @@ def substitute(text: str, style: FontStyle) -> tuple[SubstituteRun, ...]:
     elif style.is_serif:
         family = LIBERATION_SERIF
 
-    fonts = FontStack(family, style.is_bold)
+    fonts = FontStack(family, style.is_bold, italic=style.is_italic)
     letters = [
         (*_drawn(fonts, character), character)
         for character in unicodedata.normalize("NFC", text)
@@ -73,9 +73,12 @@ def substitute(text: str, style: FontStyle) -> tuple[SubstituteRun, ...]:
     return tuple(runs)
 
 
-def loses_italic(style: FontStyle) -> bool:
-    """Eğik dosya paketlenmediği için eğik yazı dik yazılır."""
-    return style.is_italic
+def loses_italic(text: str, style: FontStyle) -> bool:
+    """Eğik istendi ama harflerden en az biri dik dosyadan geliyor: yedek
+    yazı tiplerinin eğik türü paketlenmez."""
+    return style.is_italic and not all(
+        run.font.is_italic for run in substitute(text, style)
+    )
 
 
 def embed(

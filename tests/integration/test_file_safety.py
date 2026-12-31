@@ -83,6 +83,18 @@ locked = gw.encrypt_pdf(source, "hazır", "parola").document.stored_path
 number = BatesOptions()
 enhancement = ScanEnhancementOptions()
 
+
+def edit_pdf(name):
+    try:
+        with gw.open_editing_session(Path(source)) as session:
+            session.move_pages(session.order[2:], 0)
+            return gw.save_edited_pdf(
+                session, name, None, check_cancelled=lambda: None
+            )
+    except Exception as error:
+        raise gw.OperationError(gw.error_reason(error)) from error
+
+
 TOOLS = {
     "merge": lambda name: gw.merge_pdfs([source, other], name),
     "split_pages": lambda name: gw.split_pdf(
@@ -94,9 +106,7 @@ TOOLS = {
     "compress": lambda name: gw.compress_pdf(IMAGE_PDF, name, BALANCED),
     "encrypt": lambda name: gw.encrypt_pdf(source, name, "parola").document,
     "decrypt": lambda name: gw.decrypt_pdf(locked, name, "parola"),
-    "edit": lambda name: gw.save_edit_result(
-        source, gw.EditOperation("reorder_pages", {"page_order": [3, 1, 2]}), name
-    ),
+    "edit": edit_pdf,
     "images_to_pdf": lambda name: gw.convert_files(
         gw.ConvertRequest([PICTURE], name)
     ),

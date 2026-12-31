@@ -146,9 +146,22 @@
       "1.5.4": { "title": "Güvenlik ve belge koruması", "items": ["PDF ve şifreleme kütüphanelerinde güvenlik güncellemeleri", "Şifreli kopya, kaydedilmeden önce bütün içeriğiyle kaynakla karşılaştırılır", "Okunamayan sayfası olan PDF’te sayfalar sessizce atlanmaz; program sizi uyarır"] }
     }
   },
+  "preview": {
+    "title": "Sırada: belgenin metnini düzenlemek",
+    "text": "V2 ile PDF’teki metni yerinde değiştirebilecek, silebilecek ve sayfaya yeni metin ekleyebileceksiniz. Sayfa işlemleri de aynı ekranda.",
+    "status": "Ön sürüm hazırlanıyor, henüz indirilemiyor. Günlük işiniz için aşağıdaki kararlı sürümü kullanın.",
+    "alt": "V2 düzenleme ekranı: solda sayfalar, ortada düzenlenen sayfa, sağda metnin özellikleri",
+    "points": [
+      "Metni seçip üzerine yazın; sonucu uygulamadan önce görün.",
+      "Eklediğiniz metin gerçek metindir: aranır ve kopyalanır.",
+      "Metin ve sayfa değişiklikleri tek geçmişte geri alınır.",
+      "Ayrı kurulur; kararlı sürümünüze ve kütüphanenize dokunmaz."
+    ],
+    "limits": "Uzayan metin alt satıra geçmez ve görseller henüz düzenlenemez. Metin silmek güvenli karartma değildir."
+  },
   "roadmap": {
     "title": "Yol haritası",
-    "text": "V1 tamamlandı. Sonraki sürümler planlanıyor; bugün programda yoklar ve tarihleri henüz belli değil.",
+    "text": "V1 tamamlandı. V2 geliştiriliyor, sonraki sürümler planlanıyor. Bugün indirdiğiniz programda yoklar ve tarihleri henüz belli değil.",
     "done": "Tamamlandı",
     "planned": "Planlanıyor",
     "versions": [

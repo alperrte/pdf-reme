@@ -146,9 +146,22 @@
       "1.5.4": { "title": "Security and document protection", "items": ["Security updates for the PDF and encryption libraries", "An encrypted copy is compared with the source in full before it is saved", "Unreadable pages in a PDF are never skipped silently; the app tells you"] }
     }
   },
+  "preview": {
+    "title": "Next: editing the text in your PDF",
+    "text": "V2 lets you change or delete text where it stands and add new text to a page. Page tools are on the same screen.",
+    "status": "The preview is being prepared and cannot be downloaded yet. For everyday work, use the stable version below.",
+    "alt": "V2 edit screen: pages on the left, the page being edited in the middle, text properties on the right",
+    "points": [
+      "Select text, type over it and see the result before you apply it.",
+      "Text you add is real text: you can search and copy it.",
+      "Text and page changes share one undo history.",
+      "It installs separately and leaves your stable version and library alone."
+    ],
+    "limits": "Longer text does not wrap to the next line, and images cannot be edited yet. Deleting text is not secure redaction."
+  },
   "roadmap": {
     "title": "Roadmap",
-    "text": "V1 is complete. The next versions are planned; they are not in the app today and have no dates yet.",
+    "text": "V1 is complete. V2 is in development and later versions are planned. They are not in the app you download today and have no dates yet.",
     "done": "Complete",
     "planned": "Planned",
     "versions": [

@@ -65,6 +65,8 @@ class Handler(BaseHTTPRequestHandler):
         port = self.server.server_address[1]
         if self.path == "/latest":
             self.send(state["release"], state.get("status", 200))
+        elif self.path == "/list":
+            self.send(b"[" + state["release"] + b"]")
         elif self.path == "/away":
             # Aynı sunucu, farklı köken.
             self.send(
@@ -85,15 +87,22 @@ threading.Thread(target=server.serve_forever, daemon=True).start()
 BASE = f"http://127.0.0.1:{server.server_address[1]}"
 
 
-def check(api_url=BASE + "/latest", **values):
+def check(
+    api_url=BASE + "/latest",
+    current="1.0.0",
+    opted_in=False,
+    **values,
+):
     state.clear()
     state.update({"release": release(), **values})
     requests.clear()
     checker = UpdateChecker(
         api_url=api_url,
+        list_url=BASE + "/list",
+        opted_into_prereleases=lambda: opted_in,
         releases_url=BASE + "/releases",
         allows_url=lambda url: url.host() == "127.0.0.1",
-        current_version="1.0.0",
+        current_version=current,
         kind=InstallationKind.INSTALLED,
     )
     results = []
@@ -118,6 +127,15 @@ def hashes(result):
 result = check()
 assert hashes(result) == [DIGEST], result
 assert requests == ["/latest", SUMS_PATH, "/sums"]
+
+# Yayın listesini yalnızca ön sürüm kanalı okur.
+for values, side_by_side in (
+    ({"opted_in": True}, False),
+    ({"current": "2.0.0-alpha.1"}, True),
+):
+    result = check(**values)
+    assert requests == ["/list", SUMS_PATH, "/sums"], requests
+    assert hashes(result) == [DIGEST] and result.side_by_side is side_by_side
 
 # Güncelse özet dosyası istenmez.
 result = check(release=release("v1.0.0"))

@@ -4,6 +4,7 @@ import pikepdf
 import pytest
 from pikepdf import Array, Dictionary, Name
 
+from pdf_reme.application.editing.new_text import TextFormat
 from pdf_reme.application.editing.refusal import (
     EditRefusalReason as Reason,
 )
@@ -76,6 +77,7 @@ def refusal(
             selected,
             text,
             policy,
+            TextFormat(),
             check_cancelled=lambda: None,
         )
     except EditRefusedError as error:
@@ -332,6 +334,7 @@ def test_unreadable_output_is_refused(tmp_path):
             glyphs[6:12],
             "Result",
             FontPolicy.KEEP_ORIGINAL,
+            TextFormat(),
             check_cancelled=lambda: None,
         )
 

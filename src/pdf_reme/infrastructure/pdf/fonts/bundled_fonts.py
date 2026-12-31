@@ -9,7 +9,7 @@ import uharfbuzz as hb
 _DIRECTORY = Path(__file__).parents[3] / "resources" / "fonts"
 _GLYPH_SPACE = 1000
 # Genişlikleri standart fontlarla aynı olan karşılıklar. Times'ın eğik
-# türlerinin harfleri farklı genişliktedir; paketli karşılıkları yoktur.
+# türlerinin genişlik eşliği doğrulanmadığı için listede yoktur.
 _STANDARD_FONTS = {
     "/Helvetica": "LiberationSans-Regular",
     "/Helvetica-Oblique": "LiberationSans-Regular",

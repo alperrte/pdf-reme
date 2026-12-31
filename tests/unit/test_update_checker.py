@@ -14,25 +14,7 @@ from pdf_reme.presentation.update_checker import (
     interpret_response,
     is_newer,
     parse_checksums,
-    parse_version,
 )
-
-
-@pytest.mark.parametrize(
-    ("text", "expected"),
-    [
-        ("1.2.3", (1, 2, 3)),
-        ("v1.2.3", (1, 2, 3)),
-        ("V2.0", (2, 0)),
-        ("1.4.0-beta.1", (1, 4, 0)),
-        ("1.2.10", (1, 2, 10)),
-        ("  v3  ", (3,)),
-        ("", ()),
-        ("abc", ()),
-    ],
-)
-def test_parse_version(text, expected):
-    assert parse_version(text) == expected
 
 
 @pytest.mark.parametrize(

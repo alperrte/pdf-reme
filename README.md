@@ -66,9 +66,22 @@ Türkçe ve İngilizce arayüz, açık ve koyu tema, üç yazı boyutu.
 - Kaynak dosyanız hiçbir zaman değişmez; her sonuç yeni bir dosyadır.
 - Sıkıştırma kazancı belgeye bağlıdır. Fotoğraflı ve taranmış PDF’ler çok, metin ağırlıklı PDF’ler az küçülür.
 - Şifreli ve dijital imzalı PDF’ler sıkıştırılmaz.
-- Düzenleme sayfa tabanlıdır; belgedeki metni değiştirmek V2’nin konusudur.
+- Kararlı sürümde düzenleme sayfa tabanlıdır; belgedeki metni değiştirmek V2 ön sürümündedir.
 
 Ölçümler ve sınırlar: [V1.5](docs/benchmarks/v1.5.md) · [V1.4](docs/benchmarks/v1.4.md) · [Bates](docs/benchmarks/v1.3.md) · [Tarama iyileştirme](docs/benchmarks/v1.2.md) · [Sıkıştırma](docs/benchmarks/v1.1.md)
+
+## V2 ön sürümü: PDF editörü
+
+![V2 düzenleme ekranı: sayfa paneli, sayfaya eklenen metin ve biçim özellikleri](docs/images/edit-v2-tr.webp)
+
+V2.0.0-alpha.1 hazırlanıyor; henüz indirilemez. Denemek isteyenler içindir, günlük iş için kararlı sürümü kullanın.
+
+- **Metni yerinde değiştirme ve silme:** Metni seçip üzerine yazın; sonucu uygulamadan önce görün.
+- **Yeni metin:** Sayfaya tıklayıp yazın; yazı tipini, boyutunu, rengini, kalın ve italik biçimini seçin. Eklenen metin gerçek metindir, aranır ve kopyalanır.
+- **Sayfalar aynı ekranda:** Sıralama, döndürme, silme, çoğaltma ve sayfa ekleme metin düzenlemeyle aynı yerdedir. Hepsi tek geçmişte geri alınır.
+- **Ayrı kurulur:** Adı “PDF-REME Preview” olur; kararlı sürümünüze, kütüphanenize ve ayarlarınıza dokunmaz.
+
+Sınırları: Uzayan metin alt satıra geçmez, sığmazsa değişiklik yapılmaz. Görsel düzenleme henüz yoktur. Metin silmek güvenli karartma değildir.
 
 ## Desteklenen formatlar
 
@@ -118,7 +131,7 @@ Bütün araçlar internet olmadan çalışır ve belgeler hiçbir servise gönde
 | V1.5.2 | Tamamlandı | Dört renkli açılış animasyonu geri geldi |
 | V1.5.3 | Tamamlandı | Güncelleyenlerde de yeni kısayol simgesi |
 | V1.5.4 | Tamamlandı | Güvenlik güncellemeleri ve daha güçlü belge koruması |
-| V2 | Planlanıyor | Gerçek PDF editörü ve PDF’den Office’e dönüşüm |
+| V2 | Geliştiriliyor | Gerçek PDF editörü ve PDF’den Office’e dönüşüm |
 | V3 | Planlanıyor | Çeviri ve dijital imza |
 | V4 | Planlanıyor | İnternetsiz çalışan yapay zekâ |
 

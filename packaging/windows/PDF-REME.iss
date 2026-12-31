@@ -7,13 +7,16 @@
 ;   dist\PDF-REME-v<surum>-Portable  (PDF-REME.exe, _internal\, runtime\libreoffice\)
 ; Cikti: dist\installers\PDF-REME-v<surum>-Setup.exe
 ;
+; Kararli surum "PDF-REME", on surumler "PDF-REME Preview" kimligiyle yan yana
+; kurulur: AppId, klasor, kisayol ve mutex adlari ayridir.
+;
 ; Tum yollar bu dosyanin konumuna gore hesaplanir.
-; Kullanici verisi Documents\PDF-REME altindadir; kurulum/kaldirma bu klasore
+; Kullanici verisi Documents\<AppName> altindadir; kurulum/kaldirma bu klasore
 ; dokunmaz (yalnizca kurulumun kopyaladigi dosyalar kaldirilir).
 ;
-; AppVersion, build_portable.ps1'in src\pdf_reme\presentation\app_info.py::
-; APP_VERSION'dan uretip yazdigi AppVersion.generated.iss dosyasindan gelir;
-; boylece surum burada elle tekrarlanmaz. Once build_portable.ps1 calistirin.
+; Surum ve kimlik degerleri, build_portable.ps1'in APP_VERSION'dan uretip
+; yazdigi AppVersion.generated.iss dosyasindan gelir; burada elle tekrarlanmaz.
+; Once build_portable.ps1 calistirin.
 
 ; NOT: FileExists/DirExists (ISPP), #include'in aksine, ISCC'nin CALISTIRILDIGI
 ; dizine (cwd) gore degil -- burada SourcePath (bu .iss dosyasinin kendi
@@ -25,7 +28,6 @@
   #error "AppVersion.generated.iss bulunamadi. Once build_portable.ps1 calistirip Portable paketini uretin (surum APP_VERSION'dan otomatik alinir)."
 #endif
 
-#define AppName "PDF-REME"
 #define AppPublisher "Alper Temiz"
 #define AppExeName "PDF-REME.exe"
 ; Windows simgeyi dosya yoluna gore onbellekte tutar. Simge degisirse bu ad da
@@ -38,13 +40,16 @@
 #endif
 
 [Setup]
-; Sabit uygulama kimligi: guncelleme/kaldirma bu degere baglanir, degistirilmemeli.
-AppId={{6F0B7C52-3D1A-4E0F-9B6A-8C2E5A41D7F3}
+; Sabit uygulama kimligi (bkz. shared\app_identity.py): guncelleme/kaldirma
+; bu degere baglanir.
+AppId={{{#AppGuid}}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
 AppPublisher={#AppPublisher}
-VersionInfoVersion={#AppVersion}
+VersionInfoVersion={#NumericVersion}
+VersionInfoTextVersion={#AppVersion}
+VersionInfoProductTextVersion={#AppVersion}
 DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}
 ; Yeni kurulum: Hos Geldiniz > Konum > Kisayol > Hazir > Kurulum > Tamamlandi
@@ -84,28 +89,30 @@ Name: "turkish"; MessagesFile: "compiler:Languages\Turkish.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Messages]
-turkish.WelcomeLabel1=PDF-REME {#AppVersion}
-english.WelcomeLabel1=PDF-REME {#AppVersion}
+turkish.WelcomeLabel1={#AppName} {#AppVersion}
+english.WelcomeLabel1={#AppName} {#AppVersion}
 turkish.WelcomeLabel2=PDF belgelerinizi birleştirin, bölün, sıkıştırın, dönüştürün ve düzenleyin.%n%nBelgeleriniz bilgisayarınızda işlenir, hiçbir yere gönderilmez.
 english.WelcomeLabel2=Merge, split, compress, convert and edit your PDF documents.%n%nYour documents are processed on your computer and are not sent anywhere.
-turkish.FinishedHeadingLabel=PDF-REME hazır
-english.FinishedHeadingLabel=PDF-REME is ready
-turkish.FinishedLabel=PDF-REME {#AppVersion} bilgisayarınıza kuruldu.
-turkish.FinishedLabelNoIcons=PDF-REME {#AppVersion} bilgisayarınıza kuruldu.
-english.FinishedLabel=PDF-REME {#AppVersion} has been installed on your computer.
-english.FinishedLabelNoIcons=PDF-REME {#AppVersion} has been installed on your computer.
+turkish.FinishedHeadingLabel={#AppName} hazır
+english.FinishedHeadingLabel={#AppName} is ready
+turkish.FinishedLabel={#AppName} {#AppVersion} bilgisayarınıza kuruldu.
+turkish.FinishedLabelNoIcons={#AppName} {#AppVersion} bilgisayarınıza kuruldu.
+english.FinishedLabel={#AppName} {#AppVersion} has been installed on your computer.
+english.FinishedLabelNoIcons={#AppName} {#AppVersion} has been installed on your computer.
 turkish.ReadyLabel2a=Kurulumu başlatmak için Kur düğmesine, seçimlerinizi değiştirmek için Önceki düğmesine tıklayın.
 turkish.ReadyLabel2b=Kurulumu başlatmak için Kur düğmesine tıklayın.
 turkish.SelectDirBrowseLabel=Farklı bir klasör seçmek için Göz at düğmesini kullanın.
 english.SelectDirBrowseLabel=Use Browse to choose a different folder.
 
 [CustomMessages]
-turkish.UpdateWelcome=Bilgisayarınızda PDF-REME %1 kurulu. Bu kurulum onu {#AppVersion} sürümüne günceller.%n%nBelgeleriniz, kütüphaneniz ve ayarlarınız olduğu gibi kalır.
-english.UpdateWelcome=PDF-REME %1 is installed on your computer. This will update it to version {#AppVersion}.%n%nYour documents, library and settings stay as they are.
-turkish.RepairWelcome=PDF-REME {#AppVersion} bilgisayarınızda zaten kurulu. Devam ederseniz program dosyaları yenilenir.%n%nBelgeleriniz, kütüphaneniz ve ayarlarınız olduğu gibi kalır.
-english.RepairWelcome=PDF-REME {#AppVersion} is already installed on your computer. Continuing will refresh the program files.%n%nYour documents, library and settings stay as they are.
-turkish.FilesInUse=PDF-REME dosyaları kullanımda olduğu için güncelleme yapılamadı.%n%nAçık PDF-REME pencerelerini kapatıp yeniden deneyin. Hiçbir şey değiştirilmedi.
-english.FilesInUse=The update could not be installed because PDF-REME files are in use.%n%nClose all PDF-REME windows and try again. Nothing was changed.
+turkish.UpdateWelcome=Bilgisayarınızda {#AppName} %1 kurulu. Bu kurulum onu {#AppVersion} sürümüne günceller.%n%nBelgeleriniz, kütüphaneniz ve ayarlarınız olduğu gibi kalır.
+english.UpdateWelcome={#AppName} %1 is installed on your computer. This will update it to version {#AppVersion}.%n%nYour documents, library and settings stay as they are.
+turkish.RepairWelcome={#AppName} {#AppVersion} bilgisayarınızda zaten kurulu. Devam ederseniz program dosyaları yenilenir.%n%nBelgeleriniz, kütüphaneniz ve ayarlarınız olduğu gibi kalır.
+english.RepairWelcome={#AppName} {#AppVersion} is already installed on your computer. Continuing will refresh the program files.%n%nYour documents, library and settings stay as they are.
+turkish.FilesInUse={#AppName} dosyaları kullanımda olduğu için güncelleme yapılamadı.%n%nAçık {#AppName} pencerelerini kapatıp yeniden deneyin. Hiçbir şey değiştirilmedi.
+english.FilesInUse=The update could not be installed because {#AppName} files are in use.%n%nClose all {#AppName} windows and try again. Nothing was changed.
+turkish.OtherEditionFolder=Seçilen klasörde {#OtherAppName} kurulu. {#AppName} ayrı bir klasöre kurulmalıdır.
+english.OtherEditionFolder={#OtherAppName} is installed in the selected folder. {#AppName} must be installed in a separate folder.
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
@@ -144,12 +151,13 @@ Type: files; Name: "{app}\THIRD-PARTY-NOTICES.md.old"
 
 [Code]
 const
-  { Iki ad da infrastructure\updates\system.py ile aynidir. }
-  InstallingMutex = 'PDF-REME-Setup-Installing';
-  WaitingMutex = 'PDF-REME-Update-Waiting';
+  { Uygulamanin guncellemede kullandigi adlar (shared\app_identity.py). }
+  InstallingMutex = '{#InstallingMutex}';
+  WaitingMutex = '{#WaitingMutex}';
   AppCloseStepMs = 100;
   AppCloseSteps = 150;
-  UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{6F0B7C52-3D1A-4E0F-9B6A-8C2E5A41D7F3}_is1';
+  UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{{#AppGuid}}_is1';
+  OtherUninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{{#OtherAppGuid}}_is1';
   { Uygulama icinden guncellemede kenara alinan oge sayisi. }
   MovedCount = 5;
 
@@ -177,6 +185,15 @@ begin
   else if InstalledVersion <> '' then
     WizardForm.WelcomeLabel2.Caption :=
       FmtMessage(CustomMessage('UpdateWelcome'), [InstalledVersion]);
+end;
+
+{ Diger kimligin klasorune kurulum onu ezer. }
+function IsOtherEditionFolder: Boolean;
+var
+  Folder: String;
+begin
+  Result := RegQueryStringValue(HKA, OtherUninstallKey, 'InstallLocation', Folder)
+    and (CompareText(AddBackslash(Folder), AddBackslash(ExpandConstant('{app}'))) = 0);
 end;
 
 { Uygulama kurulumu /APPUPDATE=1 ve /SILENT ile baslatir. }
@@ -284,6 +301,13 @@ function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Step, Index: Integer;
 begin
+  { Mutex'ten once: kurulum baslamayacaksa uygulama kapanmasin. }
+  if IsOtherEditionFolder then
+  begin
+    Result := CustomMessage('OtherEditionFolder');
+    Exit;
+  end;
+
   CreateMutex(InstallingMutex);
   AppAskedToClose := StartedByApp;
   Result := '';

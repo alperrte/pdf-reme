@@ -6,11 +6,13 @@ import stat
 import subprocess
 from pathlib import Path
 
-# İki ad da packaging/windows/PDF-REME.iss ile aynıdır.
+from pdf_reme.shared.app_identity import IDENTITY
+
+# İki ad da kurulum programına (packaging/windows/PDF-REME.iss) aynen geçer.
 # Güncelleyici (kurulum ya da yardımcı), dosyalara dokunurken bunu oluşturur.
-INSTALLING_MUTEX = "PDF-REME-Setup-Installing"
+INSTALLING_MUTEX = IDENTITY.installing_mutex
 # Uygulama bunu kapanana kadar tutar; güncelleyici dosyalara ondan sonra dokunur.
-WAITING_MUTEX = "PDF-REME-Update-Waiting"
+WAITING_MUTEX = IDENTITY.waiting_mutex
 
 _SYNCHRONIZE = 0x00100000
 _QUERY_LIMITED_INFORMATION = 0x1000

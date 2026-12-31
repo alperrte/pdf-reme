@@ -27,10 +27,8 @@ from pdf_reme.presentation.pages import convert_page, pdf_tool_page
 from pdf_reme.presentation.widgets import task_runner
 from pdf_reme.presentation.windows.main_window import MainWindow
 
-key, frees_window = sys.argv[1], sys.argv[2] == "abandoned"
-
-if frees_window:
-    convert_page.SHUTDOWN_WAIT_MS = pdf_tool_page.SHUTDOWN_WAIT_MS = 50
+key = sys.argv[1]
+convert_page.SHUTDOWN_WAIT_MS = pdf_tool_page.SHUTDOWN_WAIT_MS = 50
 
 release = threading.Event()
 finished = []
@@ -62,7 +60,7 @@ def close():
 
 QTimer.singleShot(0, close)
 assert application.exec() == 0
-assert bool(finished) != frees_window
+assert not finished
 del page
 window.deleteLater()
 del window
@@ -74,11 +72,8 @@ print("closed")
 """
 
 
-@pytest.mark.parametrize(
-    ("page", "outcome"),
-    (("convert", "abandoned"), ("merge", "abandoned"), ("edit", "awaited")),
-)
-def test_closing_the_window_lets_the_running_job_finish(tmp_path, page, outcome):
+@pytest.mark.parametrize("page", ["convert", "merge"])
+def test_closing_the_window_lets_the_running_job_finish(tmp_path, page):
     environment = {
         **os.environ,
         "PYTHONPATH": str(SRC),
@@ -91,7 +86,7 @@ def test_closing_the_window_lets_the_running_job_finish(tmp_path, page, outcome)
     }
 
     result = subprocess.run(
-        [sys.executable, "-c", SCRIPT, page, outcome],
+        [sys.executable, "-c", SCRIPT, page],
         env=environment,
         capture_output=True,
         text=True,

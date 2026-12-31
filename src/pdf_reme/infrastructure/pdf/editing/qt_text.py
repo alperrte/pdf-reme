@@ -6,6 +6,7 @@ import numpy as np
 from PySide6.QtCore import QPointF, QRectF
 from PySide6.QtPdf import QPdfDocument, QPdfSelection
 
+from pdf_reme.infrastructure.pdf.editing.glyph_check import compact
 from pdf_reme.infrastructure.pdf.pdf_page_renderer import open_document
 
 _PAGE = 0
@@ -52,6 +53,51 @@ def qt_text_between(
         return document.getSelectionAtIndex(_PAGE, index, length).text()
 
 
+def qt_has_text_at(
+    path: Path,
+    text: str,
+    first: np.ndarray,
+    last: np.ndarray,
+    size: tuple[int, int],
+) -> bool:
+    """Metin sayfada kesintisiz okunuyor, ilk ve son harfi de verilen
+    dörtgenlerde duruyor mu? Baş aşağı duran satırda fareyle yapılan seçim
+    aradaki harfleri atlayabildiği için ona dayanmaz."""
+    wanted = compact(text)
+
+    with open_document(path) as document:
+        points = document.pagePointSize(_PAGE)
+        scale = np.array((points.width(), points.height())) / size
+        areas = [_bounds(quad * scale) for quad in (first, last)]
+        indexed = [
+            (letter, index)
+            for index, character in enumerate(
+                document.getAllText(_PAGE).text()
+            )
+            for letter in compact(character)
+        ]
+        read = "".join(letter for letter, _ in indexed)
+        start = read.find(wanted)
+
+        while start >= 0:
+            ends = (indexed[start], indexed[start + len(wanted) - 1])
+
+            if all(
+                area.contains(_letter_box(document, index).center())
+                for area, (_, index) in zip(areas, ends, strict=True)
+            ):
+                return True
+
+            start = read.find(wanted, start + 1)
+
+    return False
+
+
+def qt_page_text(path: Path) -> str:
+    with open_document(path) as document:
+        return document.getAllText(_PAGE).text()
+
+
 def _text_at(
     document: QPdfDocument, point: QPointF, start: int, length: int
 ) -> str:
@@ -74,6 +120,24 @@ def _text_at(
 
     return _text_at(document, point, start, half) + _text_at(
         document, point, start + half, length - half
+    )
+
+
+def _bounds(quad: np.ndarray) -> QRectF:
+    left, top = quad.min(axis=0)
+    right, bottom = quad.max(axis=0)
+
+    return QRectF(QPointF(left, top), QPointF(right, bottom)).adjusted(
+        -_ROUNDING, -_ROUNDING, _ROUNDING, _ROUNDING
+    )
+
+
+def _letter_box(document: QPdfDocument, index: int) -> QRectF:
+    # Döndürülmüş sayfada genişlik ve yükseklik eksi gelir.
+    return (
+        document.getSelectionAtIndex(_PAGE, index, 1)
+        .boundingRectangle()
+        .normalized()
     )
 
 

@@ -7,9 +7,11 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from itertools import chain, groupby
+from math import hypot
 
 from pikepdf import Object
 
+from pdf_reme.application.editing.new_text import SelectedStyle, TextFormat
 from pdf_reme.application.editing.refusal import (
     EditRefusalReason,
     EditRefusedError,
@@ -23,16 +25,28 @@ from pdf_reme.domain.document.source import (
     ResourceReference,
     SourceReference,
 )
-from pdf_reme.domain.document.text import Glyph, TextStyle
+from pdf_reme.domain.document.text import (
+    Glyph,
+    TextRenderingMode,
+    TextStyle,
+    Unresolved,
+)
 from pdf_reme.infrastructure.pdf.content.budget import (
     ContentBudget,
     ContentLimits,
 )
 from pdf_reme.infrastructure.pdf.editing.scope_writer import ContentScope
+from pdf_reme.infrastructure.pdf.editing.styled_fonts import (
+    family_of,
+    restyled,
+    substitute_styled,
+)
 from pdf_reme.infrastructure.pdf.editing.text_command import (
+    Appearance,
     TextCommand,
     TextPart,
     advance,
+    number,
 )
 from pdf_reme.infrastructure.pdf.editing.working_document import (
     WorkingDocument,
@@ -42,22 +56,23 @@ from pdf_reme.infrastructure.pdf.fonts.font_reader import (
     Font,
     read_font,
 )
+from pdf_reme.infrastructure.pdf.fonts.font_style import FontStyle
 from pdf_reme.infrastructure.pdf.fonts.substitution import (
-    SubstitutionError,
-    SubstitutionProblem,
+    SubstituteRun,
     is_simple,
     loses_italic,
-    substitute,
 )
 
 _FONT_PREFIX = "PR"
-_SUBSTITUTION_REASONS = {
-    SubstitutionProblem.UNSUPPORTED_CHARACTER: (
-        EditRefusalReason.UNSUPPORTED_CHARACTER
-    ),
-    SubstitutionProblem.COMPLEX_SCRIPT: EditabilityReason.COMPLEX_SCRIPT,
-    SubstitutionProblem.NOT_EMBEDDABLE: EditRefusalReason.FONT_NOT_EMBEDDABLE,
-}
+# Dolgu rengiyle boyanan yazı; öbürlerinde renk değişikliği görünmez.
+_FILLED_MODES = frozenset(
+    {
+        TextRenderingMode.FILL,
+        TextRenderingMode.FILL_STROKE,
+        TextRenderingMode.FILL_CLIP,
+        TextRenderingMode.FILL_STROKE_CLIP,
+    }
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,12 +103,24 @@ def write_text(
     text: str,
     policy: FontPolicy,
     check_cancelled: Callable[[], None],
+    format: TextFormat | None = None,
 ) -> WrittenText:
-    """Okuma sırasındaki `glyphs` yerine `text`; boşsa seçim silinir. Seçim
-    düzenlenebilir olmalıdır. Hata verirse sayfa değişmemiştir."""
+    """Okuma sırasındaki `glyphs` yerine `text`; boşsa seçim silinir. `format`
+    yeni metnin biçimidir; verilmeyen özellik seçimin ilk harfinden alınır.
+    Seçim düzenlenebilir olmalıdır. Hata verirse sayfa değişmemiştir."""
     return _TextWriter(
         document, content, glyphs, ContentBudget(ContentLimits(), check_cancelled)
-    ).write(text, policy)
+    ).write(text, policy, format or TextFormat())
+
+
+def describe_text(
+    document: WorkingDocument, content: PageContent, glyphs: Sequence[Glyph]
+) -> tuple[SelectedStyle, tuple[int, ...]]:
+    """Seçimin ilk harfinin görünüşü ve seçimin eni değişince kayacak
+    harflerin içerikteki yerleri."""
+    budget = ContentBudget(ContentLimits(), lambda: None)
+
+    return _TextWriter(document, content, glyphs, budget).describe()
 
 
 class _TextWriter:
@@ -119,26 +146,44 @@ class _TextWriter:
 
         self._groups = tuple(by_source.values())
 
-    def write(self, text: str, policy: FontPolicy) -> WrittenText:
-        commands = [
-            TextCommand(
-                group,
-                self._scope.source_bytes,
-                self._budget,
-                # Yeni metin yalnızca ilk komuta yazılır.
-                self._following(group) if group is self._groups[0] else (),
-            )
-            for group in self._groups
-        ]
+    def describe(self) -> tuple[SelectedStyle, tuple[int, ...]]:
+        glyph, first = self._groups[0][0], self._command(self._groups[0])
+        font, color = self._font(glyph), glyph.style.fill_color
+
+        return SelectedStyle(
+            font.style.name,
+            family_of(font.style),
+            _visible_size(glyph, font),
+            None if isinstance(color, Unresolved) else color,
+            font.style.is_bold,
+            font.style.is_italic,
+        ), tuple(
+            index
+            for index, other in enumerate(self._content.glyphs)
+            if other.source == glyph.source and first.moves(other)
+        )
+
+    def write(
+        self, text: str, policy: FontPolicy, format: TextFormat
+    ) -> WrittenText:
+        commands = [self._command(group) for group in self._groups]
         widths = [
             command.width(map(self._advance, group))
             for command, group in zip(commands, self._groups, strict=True)
         ]
         first = commands[0]
-        new = self._new_text(text, policy)
+        glyph = self._groups[0][0]
+        style = self._font(glyph).style
+        target, appearance = None, Appearance()
+
+        if text:
+            target = restyled(style, format)
+            appearance = self._appearance(glyph, format)
+
+        new = self._new_text(text, policy, target, appearance.size, format)
         self._scope.write(
             [
-                first.replaced(new.parts, widths[0]),
+                first.replaced(new.parts, widths[0], appearance),
                 *(
                     command.removed(width)
                     for command, width in zip(
@@ -149,15 +194,23 @@ class _TextWriter:
             {ResourceCategory.FONT: self._new_fonts},
         )
         scale = first.style.size * first.style.horizontal_scale
-        style = self._font(self._groups[0][0]).style
 
         return WrittenText(
             style.name,
             new.font_names,
-            bool(new.font_names) and loses_italic(style),
+            bool(new.font_names) and loses_italic(text, target or style),
             sum(widths) / scale,
             new.width / scale,
             first.has_continuation and new.width != widths[0],
+        )
+
+    def _command(self, group: Sequence[Glyph]) -> TextCommand:
+        return TextCommand(
+            group,
+            self._scope.source_bytes,
+            self._budget,
+            # Yeni metin yalnızca ilk komuta yazılır.
+            self._following(group) if group is self._groups[0] else (),
         )
 
     def _following(
@@ -210,28 +263,75 @@ class _TextWriter:
 
         return self._fonts[reference]
 
-    def _new_text(self, text: str, policy: FontPolicy) -> _NewText:
+    def _appearance(self, glyph: Glyph, format: TextFormat) -> Appearance:
+        size, color, restore = None, b"", b""
+
+        if format.size is not None:
+            # Yazı matrisi ölçekliyse `Tf` boyutu görünen boyut değildir.
+            size = (
+                glyph.style.size
+                * format.size
+                / _visible_size(glyph, self._font(glyph))
+            )
+
+        if format.color is not None:
+            if glyph.style.rendering_mode not in _FILLED_MODES:
+                raise EditRefusedError(EditabilityReason.UNSUPPORTED_TEXT_MODE)
+
+            operators = (
+                None
+                if isinstance(glyph.style.fill_color, Unresolved)
+                else self._scope.fill_operators(
+                    glyph.source.instruction, self._budget
+                )
+            )
+
+            if operators is None:
+                raise EditRefusedError(EditRefusalReason.UNRESTORABLE_COLOR)
+
+            color = b"%s rg" % b" ".join(map(number, format.color.components))
+            restore = b" ".join(operators)
+
+        return Appearance(size, color, restore)
+
+    def _new_text(
+        self,
+        text: str,
+        policy: FontPolicy,
+        target: FontStyle | None,
+        size: float | None,
+        format: TextFormat,
+    ) -> _NewText:
+        """`target`: yazı tipinin değişmesi isteniyorsa yenisinin görünüşü."""
         if not text:
             return _NewText()
 
         glyph = self._groups[0][0]
-        parts = self._original_parts(text, glyph)
 
-        if parts is not None:
-            if not all(map(is_simple, text)):
-                raise EditRefusedError(EditabilityReason.COMPLEX_SCRIPT)
+        if target is None:
+            parts = self._original_parts(text, glyph, size)
 
-            return _NewText(parts)
+            if parts is not None:
+                if not all(map(is_simple, text)):
+                    raise EditRefusedError(EditabilityReason.COMPLEX_SCRIPT)
+
+                return _NewText(parts)
 
         if policy is FontPolicy.KEEP_ORIGINAL:
             raise EditRefusedError(EditRefusalReason.FONT_CHANGE_REQUIRED)
 
         # Yarısı özgün, yarısı yedek fontla yazılmış kelime çirkin durur;
         # yeni metnin tamamı yedek fontla yazılır.
-        return self._substituted(text, glyph)
+        runs = substitute_styled(
+            text,
+            target or self._font(glyph).style,
+            requires_bold=format.is_bold is True,
+        )
+
+        return self._substituted(runs, _sized(glyph.style, size))
 
     def _original_parts(
-        self, text: str, first: Glyph
+        self, text: str, first: Glyph, size: float | None
     ) -> tuple[TextPart, ...] | None:
         """Metnin, seçimin kendi fontlarıyla yazılmış hali. İlk harfin
         fontunda bulunmayan harf, seçimde başka fontla yazılmışsa ("₺" gibi)
@@ -240,7 +340,7 @@ class _TextWriter:
         characters = font.encode(text, *codes)
 
         if characters is not None:
-            return (_part(characters, first.style),)
+            return (_part(characters, _sized(first.style, size)),)
 
         others = {
             glyph.text: glyph
@@ -261,9 +361,8 @@ class _TextWriter:
             if characters is None:
                 return None
 
-            parts.append(
-                _part(characters, source.style, source.style.font.name)
-            )
+            style = _sized(source.style, size)
+            parts.append(_part(characters, style, source.style.font.name))
 
         return tuple(parts)
 
@@ -284,14 +383,9 @@ class _TextWriter:
             selected,
         )
 
-    def _substituted(self, text: str, glyph: Glyph) -> _NewText:
-        try:
-            runs = substitute(text, self._font(glyph).style)
-        except SubstitutionError as error:
-            raise EditRefusedError(
-                _SUBSTITUTION_REASONS[error.reason]
-            ) from error
-
+    def _substituted(
+        self, runs: Sequence[SubstituteRun], style: TextStyle
+    ) -> _NewText:
         characters: dict[object, dict[int, str]] = {}
 
         for run in runs:
@@ -315,17 +409,38 @@ class _TextWriter:
                     b"".join(
                         index.to_bytes(2, "big") for index, _ in run.glyphs
                     ),
-                    advance(glyph.style, run.width, is_word_space=False)
+                    advance(style, run.width, is_word_space=False)
                     # `advance` aralığı bir kez ekler; dizide harf başınadır.
                     + (len(run.glyphs) - 1)
-                    * glyph.style.character_spacing
-                    * glyph.style.horizontal_scale,
+                    * style.character_spacing
+                    * style.horizontal_scale,
                     names[run.font],
                 )
                 for run in runs
             ),
             tuple(used.name for used in characters),
         )
+
+
+def _sized(style: TextStyle, size: float | None) -> TextStyle:
+    return style if size is None else replace(style, size=size)
+
+
+def _visible_size(glyph: Glyph, font: Font) -> float:
+    """Harf kutusunun yazı yönüne dik yüksekliğinden bulunur."""
+    quad = glyph.quad
+    along_x = quad.bottom_right.x - quad.bottom_left.x
+    along_y = quad.bottom_right.y - quad.bottom_left.y
+    up_x = quad.top_left.x - quad.bottom_left.x
+    up_y = quad.top_left.y - quad.bottom_left.y
+    width = hypot(along_x, along_y)
+    height = font.ascent - font.descent
+    area = abs(along_x * up_y - along_y * up_x)
+
+    if not (area and height):
+        raise EditRefusedError(EditRefusalReason.TOO_SMALL_TO_VERIFY)
+
+    return area / width / height
 
 
 def _part(

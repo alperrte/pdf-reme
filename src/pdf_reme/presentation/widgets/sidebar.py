@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 
 from pdf_reme.presentation.app_info import APP_VERSION
 from pdf_reme.presentation.i18n import get_language_manager
+from pdf_reme.presentation.release_notes import version_text
 from pdf_reme.presentation.stylesheet import scaled_text
 from pdf_reme.presentation.theme import get_theme_manager
 from pdf_reme.presentation.widgets.icon_button import describe_button
@@ -27,6 +28,16 @@ FLAGS_DIR = (
 
 _WIDTH = 296
 _NAV_BUTTON_HEIGHT = 44
+_MARGINS = 14, 8, 14, 16
+_NAV_SPACING = 2
+# Yalnızca simgelerin göründüğü dar menü.
+_COMPACT_WIDTH = 68
+_COMPACT_MARGINS = 8, 8, 8, 16
+_COMPACT_NAV_SPACING = 1
+# Alçak pencerede bütün simgeler kaydırmadan sığar.
+_COMPACT_BUTTON_HEIGHT = 36
+_COMPACT_LOW_BUTTON_HEIGHT = 31
+_LOW_WINDOW_HEIGHT = 800
 _NAV_ICON_SIZE = QSize(28, 20)
 _FLAG_BUTTON_SIZE = QSize(44, 34)
 _FLAG_ICON_SIZE = QSize(24, 18)
@@ -80,6 +91,7 @@ class Sidebar(QFrame):
         # QButtonGroup kullanılmaz: grup Tab'ı yalnızca seçili öğede durdurur,
         # ok tuşları da odağı kaydırmadan görünmeyen öğeye taşır.
         self._active_button: QPushButton | None = None
+        self._is_compact = False
 
         self._setup_ui()
         self.retranslate_ui()
@@ -88,7 +100,7 @@ class Sidebar(QFrame):
 
     def _setup_ui(self) -> None:
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(14, 8, 14, 16)
+        layout.setContentsMargins(*_MARGINS)
         layout.setSpacing(0)
 
         self._scroll_area = self._build_navigation()
@@ -111,6 +123,7 @@ class Sidebar(QFrame):
 
         self._footer = QLabel()
         self._footer.setObjectName("sidebarFooter")
+        self._footer.setWordWrap(True)
         layout.addWidget(self._footer)
 
     def _build_navigation(self) -> QScrollArea:
@@ -127,7 +140,8 @@ class Sidebar(QFrame):
 
         layout = QVBoxLayout(navigation)
         layout.setContentsMargins(0, 0, 0, 2)
-        layout.setSpacing(2)
+        layout.setSpacing(_NAV_SPACING)
+        self._navigation_layout = layout
 
         for title_key, pages in _SECTIONS.items():
             label = QLabel()
@@ -171,7 +185,7 @@ class Sidebar(QFrame):
             self._flag_buttons[language] = button
             row.addWidget(button)
 
-        row.addStretch()
+        row.addStretch(1)
 
         self._theme_button = QPushButton()
         self._theme_button.setObjectName("sidebarThemeButton")
@@ -180,6 +194,8 @@ class Sidebar(QFrame):
         self._theme_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self._theme_button.clicked.connect(self._theme_manager.toggle_theme)
         row.addWidget(self._theme_button)
+        row.addStretch(0)
+        self._controls = row
 
         return row
 
@@ -193,7 +209,7 @@ class Sidebar(QFrame):
         button.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
         )
-        button.setMinimumHeight(_NAV_BUTTON_HEIGHT)
+        button.setFixedHeight(_NAV_BUTTON_HEIGHT)
         button.setIconSize(_NAV_ICON_SIZE)
         button.clicked.connect(
             lambda _checked=False, page=key: self._handle_page_click(page)
@@ -220,6 +236,53 @@ class Sidebar(QFrame):
         button.setChecked(True)
         self._reveal_active_button()
 
+    @property
+    def is_compact(self) -> bool:
+        return self._is_compact
+
+    def set_compact(self, is_compact: bool) -> None:
+        """Dar menüde aynı öğeler yalnızca simgeleriyle durur."""
+        if is_compact == self._is_compact:
+            return
+
+        self._is_compact = is_compact
+        self.layout().setContentsMargins(
+            *(_COMPACT_MARGINS if is_compact else _MARGINS)
+        )
+        self._navigation_layout.setSpacing(
+            _COMPACT_NAV_SPACING if is_compact else _NAV_SPACING
+        )
+
+        for label, _ in self._section_labels:
+            label.setVisible(not is_compact)
+
+        for button in self._buttons.values():
+            button.setProperty("compact", is_compact)
+            button.style().polish(button)
+
+        for button in self._flag_buttons.values():
+            button.setVisible(not is_compact)
+
+        # Dar menüde tek kalan tema düğmesi simgelerle aynı hizada durur.
+        self._controls.setStretch(
+            self._controls.count() - 1, 1 if is_compact else 0
+        )
+        self._footer.setVisible(not is_compact)
+        self._fit_button_heights()
+        self.retranslate_ui()
+        self.apply_theme()
+
+    def _fit_button_heights(self) -> None:
+        if not self._is_compact:
+            height = _NAV_BUTTON_HEIGHT
+        elif self.height() < _LOW_WINDOW_HEIGHT:
+            height = _COMPACT_LOW_BUTTON_HEIGHT
+        else:
+            height = _COMPACT_BUTTON_HEIGHT
+
+        for button in self._buttons.values():
+            button.setFixedHeight(height)
+
     def _reveal_active_button(self) -> None:
         if self._active_button is not None:
             self._scroll_area.ensureWidgetVisible(self._active_button)
@@ -230,6 +293,7 @@ class Sidebar(QFrame):
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
+        self._fit_button_heights()
         self._reveal_active_button()
 
     def retranslate_ui(self) -> None:
@@ -239,7 +303,10 @@ class Sidebar(QFrame):
             label.setText(tr(title_key))
 
         for key, button in self._buttons.items():
-            button.setText(tr(f"sidebar.nav.{key}"))
+            name = tr(f"sidebar.nav.{key}")
+            button.setText("" if self._is_compact else name)
+            button.setToolTip(name if self._is_compact else "")
+            button.setAccessibleName(name)
 
         self._scroll_area.setAccessibleName(tr("sidebar.accessible"))
 
@@ -249,12 +316,16 @@ class Sidebar(QFrame):
         ].setChecked(True)
 
         self._footer.setText(
-            tr("sidebar.footer").format(version=APP_VERSION)
+            tr("sidebar.footer").format(
+                version=version_text(APP_VERSION, tr)
+            )
         )
         describe_button(self._theme_button, tr("topbar.theme_tooltip"))
 
     def apply_theme(self) -> None:
-        self.setFixedWidth(scaled_text(_WIDTH))
+        self.setFixedWidth(
+            _COMPACT_WIDTH if self._is_compact else scaled_text(_WIDTH)
+        )
 
         for key, button in self._buttons.items():
             button.setIcon(
