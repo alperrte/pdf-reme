@@ -30,4 +30,12 @@ class EditabilityReason(str, Enum):
     ALTERNATE_TEXT = "alternate_text"
     # Gölge veya sahte kalın için üst üste yazılmış metin.
     DUPLICATED_TEXT = "duplicated_text"
+    # Kapalı olan veya görünürlüğü belirlenemeyen katman (OCG).
+    HIDDEN_LAYER = "hidden_layer"
+    # Seçimi etkiler.
+    EMPTY_SELECTION = "empty_selection"
     AMBIGUOUS_SELECTION = "ambiguous_selection"
+    # Arada seçilmemiş harf kalıyor veya harfler ters sırada çizilmiş.
+    SCATTERED_SELECTION = "scattered_selection"
+    # Seçim birden çok forma dağılıyor.
+    SEVERAL_FORMS = "several_forms"

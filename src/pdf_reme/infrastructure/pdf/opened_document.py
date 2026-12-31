@@ -87,22 +87,28 @@ class OpenedDocument:
     def page_count(self) -> int:
         return len(self._open_pdf().pages)
 
+    @property
+    def catalog(self) -> pikepdf.Object:
+        """Belge kataloğu: katman ayarları ve etiket ağacı oradadır."""
+        return self._open_pdf().Root
+
     def page_reference(self, index: int) -> PageReference:
-        """Sayfanın güncel kimliği. Belge salt okunur olduğu için sürüm hep
-        0'dır; sürümü artırmak düzenleme oturumunun (V2-07) işidir."""
+        """Sayfanın güncel kimliği."""
         if index >= self.page_count:
             raise IndexError(f"Sayfa yok: {index}")
 
-        return PageReference(self._document_id, index)
+        return PageReference(self._document_id, index, self._revision(index))
 
     def page(self, reference: PageReference) -> pikepdf.Page:
         """Başka belgeye veya eski sürüme ait referans için
         StaleReferenceError verir."""
         pdf = self._open_pdf()
-        current = PageReference(self._document_id, reference.index)
-        reference.ensure_current(current)
+        index = reference.index
+        reference.ensure_current(
+            PageReference(self._document_id, index, self._revision(index))
+        )
 
-        return pdf.pages[reference.index]
+        return pdf.pages[index]
 
     def resource(self, reference: ResourceReference) -> pikepdf.Object:
         """Numarası olan kaynağın kendisi. Referans güncel değilse
@@ -117,6 +123,10 @@ class OpenedDocument:
     def ensure_source_unchanged(self) -> None:
         if not is_source_unchanged(self._source, self._fingerprint):
             raise DocumentRefusedError(DocumentRefusalReason.CHANGED)
+
+    def _revision(self, index: int) -> int:
+        """Salt okunur belgede sayfanın tek sürümü vardır."""
+        return 0
 
     def _open_pdf(self) -> pikepdf.Pdf:
         if self._pdf is None:

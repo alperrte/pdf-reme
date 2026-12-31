@@ -1,0 +1,226 @@
+"""Sayfanın iki halinin bayt ve kaynak düzeyinde karşılaştırılması."""
+
+from collections.abc import Callable, Collection, Iterator, Sequence
+from dataclasses import dataclass
+
+from pikepdf import Array, Dictionary, Object, Stream
+
+from pdf_reme.domain.document.source import FormPath
+from pdf_reme.infrastructure.pdf.content.budget import (
+    ContentBudget,
+    ContentLimits,
+)
+from pdf_reme.infrastructure.pdf.content.instructions import (
+    Instruction,
+    Operand,
+    read_instructions,
+)
+from pdf_reme.infrastructure.pdf.content.source_map import ContentStreams
+from pdf_reme.infrastructure.pdf.editing.document_comparison import (
+    GraphComparison,
+)
+from pdf_reme.infrastructure.pdf.editing.scope_writer import decoded_stream
+
+_CONTENTS, _RESOURCES = "/Contents", "/Resources"
+_FORM_COPY_KEYS = frozenset(
+    {_RESOURCES, "/Length", "/Filter", "/DecodeParms", "/DL"}
+)
+_DRAW = "Do"
+_WHITE_SPACE = b"\0\t\n\f\r "
+_TEXT_OPERATORS = {
+    "Tj": frozenset({"TJ", "Tf"}),
+    "TJ": frozenset({"TJ", "Tf"}),
+    "'": frozenset({"TJ", "Tf", "T*"}),
+    '"': frozenset({"TJ", "Tf", "T*", "Tw", "Tc"}),
+}
+
+
+@dataclass(frozen=True, slots=True)
+class PageDocument:
+    root: Object
+    page: Object
+
+
+def is_rest_unchanged(
+    old: PageDocument,
+    new: PageDocument,
+    path: FormPath,
+    edited: Collection[int],
+    check_cancelled: Callable[[], None],
+) -> bool:
+    """Tek sayfalık iki belgede `path` içeriğindeki `edited` komutlarından
+    başka her şey aynı mı?
+
+    Komutların yerine yalnızca yazı komutları gelebilir. Yeni kaynak eklenmiş
+    olabilir; eskilerin hepsi aynıdır."""
+    comparison = GraphComparison(check_cancelled)
+    budgets = [
+        ContentBudget(ContentLimits(), check_cancelled) for _ in range(2)
+    ]
+
+    if (
+        not comparison.pair(old.page, new.page)
+        or not comparison.same(old.root, new.root)
+        or not comparison.same_entries(
+            old.page, new.page, frozenset({_CONTENTS, _RESOURCES})
+        )
+    ):
+        return False
+
+    streams = [_page_streams(side.page) for side in (old, new)]
+    resources = [side.page.get(_RESOURCES) for side in (old, new)]
+
+    for call in path:
+        if not comparison.keeps_resources(*resources):
+            return False
+
+        found = _replaced(*streams, {call}, budgets)
+
+        if found is None:
+            return False
+
+        (instruction,), written = found
+
+        if [item.operator for item in (instruction, *written)] != [_DRAW] * 2:
+            return False
+
+        forms = [
+            _form(source, item.operands)
+            for source, item in zip(
+                resources, (instruction, *written), strict=True
+            )
+        ]
+
+        if None in forms or not comparison.same_entries(
+            *forms, _FORM_COPY_KEYS
+        ):
+            return False
+
+        streams = [ContentStreams([decoded_stream(form)]) for form in forms]
+        resources = [
+            form.get(_RESOURCES, inherited)
+            for form, inherited in zip(forms, resources, strict=True)
+        ]
+
+    found = _replaced(*streams, edited, budgets)
+
+    if found is None or not comparison.keeps_resources(*resources):
+        return False
+
+    instructions, written = found
+    allowed: frozenset[str] = frozenset().union(
+        *(_TEXT_OPERATORS.get(item.operator, ()) for item in instructions)
+    )
+
+    return {item.operator for item in written} <= allowed and all(
+        item.operator in _TEXT_OPERATORS for item in instructions
+    )
+
+
+def _replaced(
+    old: ContentStreams,
+    new: ContentStreams,
+    edited: Collection[int],
+    budgets: Sequence[ContentBudget],
+) -> tuple[list[Instruction], list[Instruction]] | None:
+    """Değişen komutlar ve yerlerine yazılanlar. Aralarındaki her bayt aynı
+    kalmamışsa veya yazılanlar okunamıyorsa None."""
+    changed: list[Instruction] = []
+
+    def keep(instruction: Instruction) -> None:
+        if instruction.index in edited:
+            changed.append(instruction)
+
+    read_instructions(old, keep, budgets[0])
+
+    if len(changed) != len(edited) or any(
+        item.operands is None for item in changed
+    ):
+        return None
+
+    written: list[Instruction] = []
+
+    for part in _gaps(old.data, new.data, changed):
+        if part is None or not read_instructions(
+            ContentStreams([part]), written.append, budgets[1]
+        ):
+            return None
+
+    if any(item.operands is None for item in written):
+        return None
+
+    return changed, written
+
+
+def _gaps(
+    old: bytes, new: bytes, changed: Sequence[Instruction]
+) -> Iterator[bytes | None]:
+    """Yeni içerikte komutların yerini alan baytlar; eski içeriğin kalanı
+    sırasıyla ve eksiksiz bulunamazsa None. Aralarında yalnızca boşluk olan
+    komutlar tek komut sayılır: o boşluk yazılanların içinde de geçer."""
+    edges = [0]
+
+    for item in changed:
+        if len(edges) > 1 and not old[edges[-1] : item.start].strip(
+            _WHITE_SPACE
+        ):
+            edges.pop()
+        else:
+            edges.append(item.start)
+
+        edges.append(item.end)
+
+    edges.append(len(old))
+    first, *middle, last = (
+        old[start:end]
+        for start, end in zip(edges[::2], edges[1::2], strict=True)
+    )
+    end = len(new) - len(last)
+
+    if (
+        len(first) > end
+        or not new.startswith(first)
+        or not new.endswith(last)
+    ):
+        yield None
+        return
+
+    at = len(first)
+
+    for kept in middle:
+        found = new.find(kept, at, end)
+
+        if found < 0:
+            yield None
+            return
+
+        yield new[at:found]
+        at = found + len(kept)
+
+    yield new[at:end]
+
+
+def _page_streams(page: Object) -> ContentStreams:
+    contents = page.get(_CONTENTS)
+
+    return ContentStreams(
+        [
+            decoded_stream(item)
+            for item in (contents if isinstance(contents, Array) else [contents])
+        ]
+    )
+
+
+def _form(
+    resources: Object | None, operands: tuple[Operand, ...]
+) -> Stream | None:
+    objects = (
+        resources.get("/XObject") if isinstance(resources, Dictionary) else None
+    )
+
+    if not isinstance(objects, Dictionary) or not isinstance(operands[0], str):
+        return None
+
+    form = objects.get(operands[0])
+
+    return form if isinstance(form, Stream) else None

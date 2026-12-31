@@ -35,6 +35,9 @@ class ContentLimits:
     # Font tablolarındaki girdiler ve açılmış tek bir ToUnicode akışı.
     font_entries: int = 500_000
     font_map_bytes: int = 4 * 1024 * 1024
+    # Açılmış gömülü font programlarının toplamı. Aşılınca sayfa değil,
+    # yalnızca programa dayanan bilgi okunamaz.
+    font_program_bytes: int = 32 * 1024 * 1024
 
 
 class ContentBudget:
@@ -81,4 +84,5 @@ _COUNTED = (
     "objects",
     "forms",
     "font_entries",
+    "font_program_bytes",
 )

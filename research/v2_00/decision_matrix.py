@@ -277,7 +277,7 @@ def decide(case: Case) -> str:
     return ""
 
 
-def main() -> None:
+def main(decide: Callable[[Case], str] = decide) -> None:
     tried = cases()
 
     with ProcessPoolExecutor(_WORKERS) as pool:

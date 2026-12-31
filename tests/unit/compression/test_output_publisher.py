@@ -8,6 +8,7 @@ import subprocess
 import sys
 import threading
 import time
+from hashlib import sha256
 from pathlib import Path
 
 import pikepdf
@@ -769,3 +770,20 @@ def test_temp_left_after_link_is_removed_by_next_publish(
 
     assert _names(target) == ["first.pdf", "second.pdf"]
     assert (target / "first.pdf").read_bytes() == CONTENT
+
+
+def test_only_the_expected_content_is_published(candidate, target):
+    output = target / "output.pdf"
+    expected = sha256(CONTENT).digest()
+    candidate.write_bytes(CONTENT[::-1])
+
+    with pytest.raises(CompressionError) as failure:
+        OutputPublisher().publish(candidate, output, sha256=expected)
+
+    assert failure.value.reason is CompressionErrorReason.OUTPUT_WRITE_FAILED
+    assert _names(target) == []
+
+    candidate.write_bytes(CONTENT)
+    OutputPublisher().publish(candidate, output, sha256=expected)
+
+    assert output.read_bytes() == CONTENT

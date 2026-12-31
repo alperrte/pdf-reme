@@ -66,8 +66,9 @@ def read_page_content(
     geometry = read_page_geometry(page)
 
     try:
+        budget = ContentBudget(limits, check_cancelled)
         content = _read(
-            page, PageCollector(reference, ContentBudget(limits, check_cancelled))
+            page, PageCollector(reference, budget, document.catalog)
         ).content(geometry)
     except ContentLimitError:
         content = PageContent(
@@ -136,6 +137,7 @@ def _read(page: pikepdf.Page, collector: PageCollector) -> PageCollector:
         collector,
         scope,
         GraphicsState(fill=black, stroke=black),
+        page.obj,
         is_doubtful=is_damaged,
     ).run(ContentStreams(streams))
 

@@ -6,6 +6,7 @@ import secrets
 import shutil
 import time
 from collections.abc import Callable
+from hashlib import file_digest
 from pathlib import Path
 from typing import ClassVar, TypeVar
 
@@ -17,6 +18,7 @@ from pdf_reme.application.compression.errors import (
 logger = logging.getLogger(__name__)
 
 _Result = TypeVar("_Result")
+_DIGEST = "sha256"
 
 
 class OutputPublisher:
@@ -103,7 +105,11 @@ class OutputPublisher:
         self,
         candidate: Path,
         output: Path,
+        *,
+        sha256: bytes | None = None,
     ) -> None:
+        """`sha256` verilirse yalnızca özeti ona eşit olan içerik
+        yayımlanır."""
         self.ensure_absent(output)
 
         directory = output.parent.absolute()
@@ -116,6 +122,13 @@ class OutputPublisher:
             )
 
             try:
+                if sha256 is not None and sha256 != self._retry(
+                    lambda: _sha256(temp)
+                ):
+                    raise self._failure(
+                        CompressionErrorReason.OUTPUT_WRITE_FAILED
+                    )
+
                 self._retry(lambda: self._move(temp, output))
             finally:
                 self._remove_temp(temp)
@@ -295,3 +308,8 @@ class OutputPublisher:
         output: Path,
     ) -> FileExistsError:
         return FileExistsError(f"Çıktı dosyası zaten var: {output}")
+
+
+def _sha256(path: Path) -> bytes:
+    with path.open("rb") as stream:
+        return file_digest(stream, _DIGEST).digest()
