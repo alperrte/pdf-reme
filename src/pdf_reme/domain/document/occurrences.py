@@ -6,6 +6,7 @@ paylaşılıp paylaşılmadığını ve kopyalanması gerekip gerekmediğini sö
 
 from dataclasses import dataclass
 
+from pdf_reme.domain.document.editability import EditabilityReason
 from pdf_reme.domain.document.geometry import Box, Matrix, Quad
 from pdf_reme.domain.document.source import (
     FormPath,
@@ -13,6 +14,7 @@ from pdf_reme.domain.document.source import (
     ResourceReference,
     SourceReference,
 )
+from pdf_reme.domain.document.text import Color, Unresolved
 from pdf_reme.domain.document.values import require_type
 
 _UNIT_SQUARE = Box(0, 0, 1, 1)
@@ -30,6 +32,14 @@ class ImageOccurrence:
     # Önceki içerik anlaşılamadı: yeri yanlış olabilir, hatta komut başka bir
     # verinin parçası olabilir.
     is_doubtful: bool = False
+    # Kapalı katman gibi, görselin sayfada görünmesini engelleyenler.
+    reasons: frozenset[EditabilityReason] = frozenset()
+    # Yumuşak maskeyle, saydam veya başka bir karıştırma kipiyle çiziliyor.
+    is_blended: bool = False
+    # Maskenin yeri görselinkinden ayrıdır: görsel taşınınca yerinde kalır.
+    has_soft_mask_state: bool = False
+    # Şablon görselin (`ImageMask`) boyandığı renk.
+    color: Color | Unresolved = Unresolved.UNKNOWN
 
     def __post_init__(self) -> None:
         require_type(self.source, SourceReference)
@@ -37,6 +47,9 @@ class ImageOccurrence:
         require_type(self.matrix, Matrix)
         require_type(self.is_clipped, bool)
         require_type(self.is_doubtful, bool)
+        require_type(self.is_blended, bool)
+        require_type(self.has_soft_mask_state, bool)
+        require_type(self.color, Color | Unresolved)
 
         if self.resource is not None:
             self.resource.ensure_usable_from(

@@ -8,13 +8,16 @@ from pikepdf import Array, Name
 
 from pdf_reme.infrastructure.pdf.content.budget import ContentBudget
 
-_FULL_NAMES = {
+FULL_NAMES = {
     "/W": "/Width",
     "/H": "/Height",
     "/BPC": "/BitsPerComponent",
     "/CS": "/ColorSpace",
     "/IM": "/ImageMask",
+    "/D": "/Decode",
+    "/DP": "/DecodeParms",
     "/F": "/Filter",
+    "/I": "/Interpolate",
     "/L": "/Length",
 }
 _COMPONENTS = {
@@ -92,7 +95,7 @@ def _parameters(entries: list[object]) -> dict[str, object]:
 
     for key, value in batched(entries, 2, strict=True):
         name = _name(key)
-        name = _FULL_NAMES.get(name, name)
+        name = FULL_NAMES.get(name, name)
 
         if name in parameters:
             raise ValueError("Yinelenen görsel anahtarı.")

@@ -141,6 +141,7 @@ from pdf_reme.infrastructure.filesystem.trash_file_manager import (
     TrashIOError,
 )
 from pdf_reme.infrastructure.pdf.copy_integrity import IncompleteCopyError
+from pdf_reme.infrastructure.pdf.drawable_images import is_drawable
 from pdf_reme.infrastructure.pdf.output_publisher import OutputPublisher
 from pdf_reme.infrastructure.pdf.page_count import read_page_count
 from pdf_reme.infrastructure.pdf.pdf_compression_pipeline import (
@@ -1174,6 +1175,12 @@ def reveal_in_folder(path: str) -> None:
 
 # ----------------------------------------------------------------------
 # PDF düzenleme
+
+
+def can_draw(path: Path) -> bool:
+    """Dosya görüntüleyiciye verilebilir mi? Bazı bozuk görseller hata
+    vermez, uygulamayı kapatır."""
+    return is_drawable(path)
 
 
 def open_editing_session(path: Path) -> EditingSession:

@@ -6,6 +6,7 @@ from PySide6.QtCore import QSize
 from PySide6.QtPdf import QPdfDocument
 
 from pdf_reme.application.compression.errors import CompressionErrorReason
+from pdf_reme.infrastructure.pdf.drawable_images import is_drawable
 from pdf_reme.infrastructure.pdf.page_count import read_page_count
 from pdf_reme.infrastructure.pdf.page_drawing import draw_page
 from pdf_reme.infrastructure.pdf.pdf_source import source_rejected
@@ -62,6 +63,9 @@ class PdfToImageService:
             page_numbers=page_numbers,
             total_pages=total_pages,
         )
+
+        if not is_drawable(source_path):
+            raise ValueError(f"PDF görüntülenemedi: {source_path.name}")
 
         document = QPdfDocument()
 

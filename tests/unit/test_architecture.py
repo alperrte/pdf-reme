@@ -18,9 +18,11 @@ _SHARED_DOCUMENT_MODULES = [
     for name in (
         "content.page_content_reader",
         "document_source",
+        "drawable_images",
         "fonts.embedding",
         "fonts.font_reader",
         "fonts.substitution",
+        "jpx_header",
         "opened_document",
         "page_geometry_reader",
         "page_tree",

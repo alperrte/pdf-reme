@@ -1,10 +1,21 @@
 """Düzenleme oturumunun belgeyi değiştiren tarafa bakan arayüzü."""
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
+from pdf_reme.application.editing.images import (
+    ExportLoss,
+    ExportMode,
+    ImageChange,
+    ImageDescription,
+    ImagePlacement,
+    NewImage,
+    PageImage,
+    Picture,
+)
 from pdf_reme.application.editing.new_text import (
     NewText,
     PlacedText,
@@ -93,6 +104,60 @@ class DocumentEditor(Protocol):
     ) -> PreparedEdit:
         """Sayfaya eklenmiş metinlerin yerine `texts`; `prepare_text` gibi."""
 
+    def images(
+        self, content: PageContent, check_cancelled: CancelCheck
+    ) -> tuple[PageImage, ...]:
+        """`content.images` sırasıyla."""
+
+    def describe_image(
+        self, content: PageContent, index: int, check_cancelled: CancelCheck
+    ) -> ImageDescription:
+        """`index`, `content.images` içindeki yerdir."""
+
+    def load_image(self, source: Path | bytes | Picture) -> NewImage:
+        """Okunamayan veya çok büyük görsel EditRefusedError verir."""
+
+    def copy_image(
+        self, content: PageContent, index: int, check_cancelled: CancelCheck
+    ) -> NewImage:
+        """Sayfa sonradan değişse de kullanılabilen kopya."""
+
+    def visible_image(
+        self, content: PageContent, index: int, check_cancelled: CancelCheck
+    ) -> Picture:
+        """Görselin sayfada göründüğü gibi kırpılmış ve döndürülmüş hali."""
+
+    def export_image(
+        self,
+        content: PageContent,
+        index: int,
+        mode: ExportMode,
+        target: Path,
+        check_cancelled: CancelCheck,
+    ) -> frozenset[ExportLoss]:
+        """Biçimi hedefin uzantısı belirler; yazılamayan uzantı ValueError,
+        var olan hedef FileExistsError verir."""
+
+    def prepare_image(
+        self,
+        content: PageContent,
+        index: int,
+        change: ImageChange | None,
+        allows_covering: bool,
+        check_cancelled: CancelCheck,
+    ) -> PreparedEdit:
+        """`change` yoksa görsel silinir; `prepare_text` gibi."""
+
+    def prepare_new_image(
+        self,
+        page: PageId,
+        image: NewImage,
+        placement: ImagePlacement,
+        allows_covering: bool,
+        check_cancelled: CancelCheck,
+    ) -> PreparedEdit:
+        """Sayfanın var olan içeriğinin üstüne; sayfadaki son görsel olur."""
+
     def commit(self, edit: PreparedEdit) -> PageReference:
         """Son hazırlanan değişikliği uygular; sayfanın yeni sürümünü verir."""
 
@@ -124,6 +189,18 @@ class DocumentEditor(Protocol):
 
     def restore(self, states: Mapping[PageId, PageState]) -> None:
         """Doğrulanmış eski veya yeni hallere döner; sürümler yine artar."""
+
+    def release_unused(
+        self, changes: Iterable[PageChange], pages: Collection[PageId]
+    ) -> None:
+        """Ne geçmişte kalan `changes` hallerinin ne de `pages` sayfalarının
+        kullandığı verileri bellekten ve oturumun sınırından düşer."""
+
+    def sparing_unused(
+        self, changes: Iterable[PageChange], pages: Collection[PageId]
+    ) -> AbstractContextManager[None]:
+        """`release_unused` ile düşecek veriler bu sırada sınıra sayılmaz;
+        hiçbiri atılmaz."""
 
     def restore_all(self) -> None:
         """Kaynak sayfalar ilk hallerine döner, eklenenler atılır."""

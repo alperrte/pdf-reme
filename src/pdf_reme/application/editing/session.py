@@ -2,7 +2,7 @@
 
 import unicodedata
 from collections import OrderedDict
-from collections.abc import Hashable, Iterable, Iterator
+from collections.abc import Callable, Hashable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -25,6 +25,17 @@ from pdf_reme.application.editing.editability import (
     selection_decision,
 )
 from pdf_reme.application.editing.history import EditHistory
+from pdf_reme.application.editing.images import (
+    ExportLoss,
+    ExportMode,
+    ImageChange,
+    ImageDescription,
+    ImagePlacement,
+    ImageSelection,
+    NewImage,
+    PageImage,
+    Picture,
+)
 from pdf_reme.application.editing.new_text import (
     NewText,
     PlacedText,
@@ -86,6 +97,8 @@ class SessionBusyError(Exception):
 class AnalyzedPage:
     content: PageContent
     layout: PageLayout
+    # `content.images` sırasıyla.
+    images: tuple[PageImage, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -332,6 +345,140 @@ class EditingSession:
                     self._addition(editor, page_id, texts, check_cancelled),
                 )
 
+    def describe_image(
+        self,
+        image: ImageSelection,
+        *,
+        check_cancelled: CancelCheck = _never_cancelled,
+    ) -> ImageDescription:
+        """Eski seçim StaleReferenceError verir; öbür görsel işlemleri de."""
+        with self._operation() as editor:
+            content = self._image_page(editor, image, check_cancelled)
+
+            return editor.describe_image(content, image.index, check_cancelled)
+
+    def load_image(self, source: Path | bytes | Picture) -> NewImage:
+        with self._operation() as editor:
+            return editor.load_image(source)
+
+    def copy_image(
+        self,
+        image: ImageSelection,
+        *,
+        check_cancelled: CancelCheck = _never_cancelled,
+    ) -> NewImage:
+        with self._operation() as editor:
+            content = self._image_page(editor, image, check_cancelled)
+
+            return editor.copy_image(content, image.index, check_cancelled)
+
+    def visible_image(
+        self,
+        image: ImageSelection,
+        *,
+        check_cancelled: CancelCheck = _never_cancelled,
+    ) -> Picture:
+        """Görselin sayfada göründüğü gibi kırpılmış ve döndürülmüş hali."""
+        with self._operation() as editor:
+            content = self._image_page(editor, image, check_cancelled)
+
+            return editor.visible_image(content, image.index, check_cancelled)
+
+    def export_image(
+        self,
+        image: ImageSelection,
+        mode: ExportMode,
+        target: Path,
+        *,
+        check_cancelled: CancelCheck = _never_cancelled,
+    ) -> frozenset[ExportLoss]:
+        """Var olan hedef FileExistsError verir; hatada dosya kalmaz."""
+        with self._operation() as editor:
+            content = self._image_page(editor, image, check_cancelled)
+
+            return editor.export_image(
+                content, image.index, mode, target, check_cancelled
+            )
+
+    def preview_image(
+        self,
+        image: ImageSelection,
+        change: ImageChange | None,
+        *,
+        allows_covering: bool = False,
+        check_cancelled: CancelCheck = _never_cancelled,
+    ) -> EditPreview:
+        """`change_image` ile aynı denetimler; belge değişmez."""
+        with self._operation() as editor:
+            edit = self._image_change(
+                editor, image, change, allows_covering, check_cancelled
+            )
+
+            return EditPreview(edit.source, None)
+
+    def change_image(
+        self,
+        image: ImageSelection,
+        change: ImageChange | None,
+        *,
+        allows_covering: bool = False,
+        check_cancelled: CancelCheck = _never_cancelled,
+    ) -> None:
+        """Yalnızca seçilen kullanımı değiştirir, `change` yoksa siler; tek
+        geçmiş adımıdır. `allows_covering`, kullanıcının `CONFIRMABLE_REASONS`
+        sonuçlarını kabul ettiğini söyler."""
+        with self._operation() as editor:
+            self._commit(
+                editor,
+                self._image_change(
+                    editor, image, change, allows_covering, check_cancelled
+                ),
+            )
+
+    def preview_new_image(
+        self,
+        page_id: PageId,
+        image: NewImage,
+        placement: ImagePlacement,
+        *,
+        allows_covering: bool = False,
+        check_cancelled: CancelCheck = _never_cancelled,
+    ) -> EditPreview:
+        with self._operation() as editor:
+            edit = self._new_image(
+                editor,
+                page_id,
+                image,
+                placement,
+                allows_covering,
+                check_cancelled,
+            )
+
+            return EditPreview(edit.source, None)
+
+    def insert_image(
+        self,
+        page_id: PageId,
+        image: NewImage,
+        placement: ImagePlacement,
+        *,
+        allows_covering: bool = False,
+        check_cancelled: CancelCheck = _never_cancelled,
+    ) -> None:
+        """Sayfanın var olan içeriğinin üstüne; sayfadaki son görsel olur."""
+        with self._operation() as editor:
+            self._commit(
+                editor,
+                self._new_image(
+                    editor,
+                    page_id,
+                    image,
+                    placement,
+                    allows_covering,
+                    check_cancelled,
+                ),
+            )
+
     def move_pages(self, page_ids: Iterable[PageId], position: int) -> None:
         """Seçilen sayfalar kendi aralarındaki sırayla, kalan sayfaların
         arasındaki `position` yerine taşınır."""
@@ -449,6 +596,7 @@ class EditingSession:
             editor.restore_all()
             self._order = editor.source_order
             self._forget_changes()
+            self._release_unused(editor)
 
     def save_as(
         self,
@@ -543,12 +691,68 @@ class EditingSession:
             raise EditRefusedError(*decision.reasons)
 
         self._prepared = None
-        edit = editor.prepare_text(
-            content, selected, text, format, policy, check_cancelled
+        edit = self._within_budget(
+            editor,
+            lambda: editor.prepare_text(
+                content, selected, text, format, policy, check_cancelled
+            ),
         )
         self._prepared = key, edit
 
         return edit
+
+    def _image_page(
+        self,
+        editor: DocumentEditor,
+        image: ImageSelection,
+        check_cancelled: CancelCheck,
+    ) -> PageContent:
+        index = image.page.index
+
+        if index not in self._order:
+            raise StaleReferenceError("Seçilen sayfa belgede yok.")
+
+        image.page.ensure_current(editor.page_reference(index))
+
+        return self._analyzed_page(editor, index, check_cancelled).content
+
+    def _image_change(
+        self,
+        editor: DocumentEditor,
+        image: ImageSelection,
+        change: ImageChange | None,
+        allows_covering: bool,
+        check_cancelled: CancelCheck,
+    ) -> PreparedEdit:
+        content = self._image_page(editor, image, check_cancelled)
+
+        return self._prepare(
+            editor,
+            (image, change, allows_covering),
+            lambda: editor.prepare_image(
+                content, image.index, change, allows_covering, check_cancelled
+            ),
+        )
+
+    def _new_image(
+        self,
+        editor: DocumentEditor,
+        page_id: PageId,
+        image: NewImage,
+        placement: ImagePlacement,
+        allows_covering: bool,
+        check_cancelled: CancelCheck,
+    ) -> PreparedEdit:
+        self._require_page(page_id)
+        page = editor.page_reference(page_id)
+
+        return self._prepare(
+            editor,
+            (page, image, placement, allows_covering),
+            lambda: editor.prepare_new_image(
+                page_id, image, placement, allows_covering, check_cancelled
+            ),
+        )
 
     def _addition(
         self,
@@ -558,16 +762,14 @@ class EditingSession:
         check_cancelled: CancelCheck,
     ) -> PreparedEdit:
         self._require_page(page_id)
-        key = (editor.page_reference(page_id), texts)
 
-        if (edit := self._already_prepared(key)) is not None:
-            return edit
-
-        self._prepared = None
-        edit = editor.prepare_added_texts(page_id, texts, check_cancelled)
-        self._prepared = key, edit
-
-        return edit
+        return self._prepare(
+            editor,
+            (editor.page_reference(page_id), texts),
+            lambda: editor.prepare_added_texts(
+                page_id, texts, check_cancelled
+            ),
+        )
 
     def _added(
         self, editor: DocumentEditor, page_id: PageId
@@ -575,6 +777,39 @@ class EditingSession:
         self._require_page(page_id)
 
         return tuple(placed.text for placed in editor.added_texts(page_id))
+
+    def _prepare(
+        self,
+        editor: DocumentEditor,
+        key: Hashable,
+        prepare: Callable[[], PreparedEdit],
+    ) -> PreparedEdit:
+        """Önizlenen değişiklik uygulanırken yeniden hazırlanmaz."""
+        if (edit := self._already_prepared(key)) is not None:
+            return edit
+
+        self._prepared = None
+        edit = self._within_budget(editor, prepare)
+        self._prepared = key, edit
+
+        return edit
+
+    def _within_budget(
+        self, editor: DocumentEditor, prepare: Callable[[], PreparedEdit]
+    ) -> PreparedEdit:
+        try:
+            return prepare()
+        except EditRefusedError as error:
+            if (
+                EditRefusalReason.SESSION_FULL not in error.reasons
+                or not self._history.undone
+            ):
+                raise
+
+        # Değişiklik uygulanınca yinelenecek adımlar silinecek; verileri o
+        # zamana kadar durur ama yeni değişikliğe engel olmaz.
+        with editor.sparing_unused(*self._reachable(self._history.done)):
+            return prepare()
 
     def _already_prepared(self, key: Hashable) -> PreparedEdit | None:
         if self._prepared is None or self._prepared[0] != key:
@@ -621,9 +856,31 @@ class EditingSession:
         order: tuple[PageId, ...],
         changes: tuple[PageChange, ...] = (),
     ) -> None:
-        self._history.add(_Step(pages, changes, self._order, order))
+        is_forgotten = self._history.add(
+            _Step(pages, changes, self._order, order)
+        )
         self._order = order
         self._forget_pages(change.page for change in changes)
+
+        if is_forgotten:
+            self._release_unused(self._usable_editor())
+
+    def _release_unused(self, editor: DocumentEditor) -> None:
+        history = self._history
+        editor.release_unused(
+            *self._reachable((*history.done, *history.undone))
+        )
+
+    def _reachable(
+        self, steps: tuple[_Step, ...]
+    ) -> tuple[list[PageChange], set[PageId]]:
+        """Adımların değişiklikleri ve gösterebileceği sayfalar."""
+        pages = set(self._order)
+
+        for step in steps:
+            pages.update(step.order_before, step.order_after)
+
+        return [change for step in steps for change in step.changes], pages
 
     def _restore(
         self,
@@ -649,8 +906,9 @@ class EditingSession:
         if index not in self._pages:
             content = editor.read_page(reference, check_cancelled)
             layout = analyze_layout(content, check_cancelled)
+            images = editor.images(content, check_cancelled)
             check_cancelled()
-            self._pages[index] = AnalyzedPage(content, layout)
+            self._pages[index] = AnalyzedPage(content, layout, images)
 
         self._pages.move_to_end(index)
         self._evict_pages()

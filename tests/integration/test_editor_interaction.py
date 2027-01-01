@@ -4,7 +4,7 @@ from editing_samples import text_page, write_document
 from editor_app import CTRL, run_in_app
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QDropEvent
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QAbstractButton, QWidget
 
 SCROLL_LIMIT_PAGES = 12
 
@@ -305,3 +305,42 @@ def use_shortcuts(app):
             ), widget
 
     app.answer_leaving("discard")
+
+
+def test_toolbar_fits_the_window_without_clipped_text(tmp_path):
+    run_in_app(resize_window, tmp_path)
+
+
+def resize_window(app):
+    from pdf_reme.presentation import app_settings
+    from pdf_reme.presentation.i18n import get_language_manager
+
+    _open(app, text_page("Toplam gider tutar"))
+    bar = app.workspace.toolbar
+    bar.show_document("Cok uzun adli bir yillik faaliyet raporu.pdf")
+
+    for language, size in (("tr", "normal"), ("en", "normal"), ("tr", "xlarge")):
+        get_language_manager().set_language(language)
+        app_settings.set_text_size(size)
+        app.window._apply_text_size()
+
+        for width in (1920, 1440, 1366, 1280, 1100):
+            app.window.resize(width, 720)
+            app.pause()
+            where = f"{language} {size} {app.window.width()}"
+            shown = [
+                child
+                for child in bar.findChildren(QAbstractButton)
+                if child.isVisible() and child.text()
+            ]
+            clipped = [
+                child.accessibleName() or child.text()
+                for child in shown
+                if child.minimumWidth() < child.maximumWidth()
+                and child.width() < child.sizeHint().width()
+            ]
+            assert not clipped, f"{where}: {clipped}"
+            assert bar.save.geometry().right() < bar.width(), where
+
+        # Dar pencerede gizlenen araçlar "diğer" menüsündedir.
+        assert bar._more.isVisible() != bar._fit_page.isVisible()

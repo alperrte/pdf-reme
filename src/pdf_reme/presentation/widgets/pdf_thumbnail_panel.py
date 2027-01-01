@@ -1,6 +1,9 @@
+from pathlib import Path
+
 import shiboken6
 from PySide6.QtPdf import QPdfDocument
 
+from pdf_reme.presentation.backend_gateway import can_draw
 from pdf_reme.presentation.widgets.page_thumbnail_grid import (
     PageThumbnailView,
 )
@@ -14,7 +17,10 @@ class PdfThumbnailPanel(PageThumbnailView):
         self.clear()
 
         document = QPdfDocument(self)
-        document.load(path)
+
+        if can_draw(Path(path)):
+            document.load(path)
+
         self.set_document(document)
 
         return self.page_count

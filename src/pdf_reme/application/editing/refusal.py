@@ -33,6 +33,14 @@ class EditRefusalReason(str, Enum):
     WORD_SPLIT = "word_split"
     DRAWING_OVERLAP = "drawing_overlap"
     UNDER_ANNOTATION = "under_annotation"
+    # Görsel işlemleri.
+    IMAGE_UNREADABLE = "image_unreadable"
+    IMAGE_TOO_LARGE = "image_too_large"
+    IMAGE_TOO_SMALL = "image_too_small"
+    # Kullanıcının önizlemeyi görüp onaylayabileceği sonuçlar.
+    COVERS_TEXT = "covers_text"
+    COVERS_IMAGE = "covers_image"
+    PARTLY_HIDDEN = "partly_hidden"
     # Sonuç doğru görünmüyor veya doğru göründüğü kanıtlanamıyor.
     HIDDEN_RESULT = "hidden_result"
     OLD_TEXT_TRACE = "old_text_trace"
@@ -40,17 +48,26 @@ class EditRefusalReason(str, Enum):
     # Çıktı, istenen değişiklikten başka bir şey içeriyor veya eksik.
     TEXT_MISMATCH = "text_mismatch"
     UNSELECTED_TEXT_CHANGED = "unselected_text_changed"
+    IMAGE_MISMATCH = "image_mismatch"
     UNSELECTED_CONTENT_CHANGED = "unselected_content_changed"
     DOCUMENT_CHANGED = "document_changed"
     INVALID_OUTPUT = "invalid_output"
 
 
 RefusalReason = EditabilityReason | EditRefusalReason
+# Belgeyi bozmayan ama yanlışlıkla yapılmış olabilecek görsel yerleşimleri.
+CONFIRMABLE_REASONS = frozenset(
+    {
+        EditRefusalReason.COVERS_TEXT,
+        EditRefusalReason.COVERS_IMAGE,
+        EditRefusalReason.PARTLY_HIDDEN,
+    }
+)
 
 
 class EditRefusedError(Exception):
     """Değişiklik güvenle yapılamıyor; belge önceki halindedir. Kullanıcı
-    onayı bu kararı değiştirmez."""
+    onayı yalnızca `CONFIRMABLE_REASONS` kararını değiştirir."""
 
     def __init__(self, *reasons: RefusalReason) -> None:
         super().__init__(", ".join(reason.value for reason in reasons))

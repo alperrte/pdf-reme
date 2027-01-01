@@ -276,6 +276,29 @@ assert page._document.pageCount() == 4, page._document.pageCount()
 print("SCENARIO OK")
 """
 
+# Senaryo 8: Uygulamayi kapatacak belge yuklenmez, kullaniciya soylenir.
+VIEWER_REFUSES_UNDRAWABLE = r"""
+from pdf_reme.presentation.pages import viewer_page
+
+path = make_encrypted_pdf("view.pdf", pages=2, password="goruntule")
+EncryptedPdfPasswordDialog.prompt = staticmethod(
+    lambda parent, *, path, file_name: "goruntule"
+)
+shown = []
+viewer_page.AppDialog.inform = staticmethod(
+    lambda *_, **options: shown.append(options["body"])
+)
+viewer_page.can_draw = lambda _: False
+page = viewer_page.ViewerPage()
+page.load_document(path, "view.pdf")
+
+assert len(shown) == 1
+assert page._stack.currentIndex() == 0
+assert page._document.pageCount() == 0
+
+print("SCENARIO OK")
+"""
+
 
 def _run(scenario: str, tmp_path: Path) -> None:
     src_dir = Path(__file__).resolve().parents[2] / "src"
@@ -321,3 +344,7 @@ def test_convert_encrypted_file_cancel_skips_silently(tmp_path):
 
 def test_viewer_loads_encrypted_document_with_correct_password(tmp_path):
     _run(VIEWER_LOAD_ENCRYPTED_SUCCESS, tmp_path)
+
+
+def test_viewer_does_not_load_a_document_that_cannot_be_drawn(tmp_path):
+    _run(VIEWER_REFUSES_UNDRAWABLE, tmp_path)

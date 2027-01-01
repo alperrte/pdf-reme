@@ -39,7 +39,7 @@ def run_in_app(scenario, folder):
         "PDF_REME_DATABASE_URL": (
             f"sqlite:///{(folder / 'editor_test.db').as_posix()}"
         ),
-        "PYTHONPATH": str(SRC),
+        "PYTHONPATH": os.pathsep.join((str(SRC), str(SRC.parent))),
         "PYTHONUTF8": "1",
         "QT_QPA_PLATFORM": "offscreen",
     }
@@ -121,9 +121,18 @@ class EditorApp:
         self.pause()
 
     def _is_working(self):
-        # Önizleme bekleyen taslak, yanıt gelince uygulanır.
+        workspace = self.workspace
+
+        # Önizleme bekleyen taslak, yanıt gelince uygulanır; yeri değişen
+        # görsel, kullanıcı durunca.
         return self.page.has_running_work() or bool(
-            self.workspace and self.workspace.text._pending
+            workspace
+            and (
+                workspace.text._pending
+                or workspace.images._is_pending
+                or workspace.images.is_choosing
+                or workspace.images._timer.isActive()
+            )
         )
 
     # Belge
@@ -304,6 +313,9 @@ def _main(module, name, folder):
 
         if app.window.isVisible():
             app.close()
+
+        # "offscreen" eklentisi dolu panoyla kapanınca çöker; Windows çökmez.
+        QApplication.clipboard().clear()
 
     if not failures:
         print(_DONE)

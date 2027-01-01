@@ -2,8 +2,7 @@
 
 V2'nin içerik düzenleme motorunun yapısı. **Kodda belge modeli ve belge açma (V2-01), içerik okuyucu (V2-02), font
 motoru, düzenlenebilirlik kararı, metin düzeni, güvenli kayıt, oturum ile metin değiştirme ve silme (V2-03 → V2-08),
-yeni metin, biçim, sayfa işlemleri ve düzenleme ekranı (T3) vardır.** Görsel düzenleme henüz yoktur; onunla ilgili
-bölümler [research/v2_00](../../research/v2_00/README.md) prototipinde denenen davranışa dayanır. Fizibilite ölçümleri
+yeni metin, biçim, sayfa işlemleri ve düzenleme ekranı (T3), görsel düzenleme (T4) vardır.** Fizibilite ölçümleri
 [v2-00-feasibility.md](../research/v2-00-feasibility.md), üretim ölçümleri ve fazlar
 [v2.0.md](../roadmap/v2.0.md#t2-sonucu) dosyasındadır.
 
@@ -293,11 +292,13 @@ bir sayfa motoru ve ikinci bir geçmiş yoktur.
 | Okuma | `page`, `order`, `describe`, `render_source` |
 | Var olan metin | `describe_selection`, `preview`, `replace`, `delete` |
 | Eklenen metin | `added_texts`, `preview_added_texts`, `set_added_texts` |
+| Var olan görsel | `describe_image`, `preview_image`, `change_image` (taşıma, kırpma, değiştirme, silme), `copy_image`, `export_image` |
+| Yeni görsel | `load_image`, `preview_new_image`, `insert_image` |
 | Sayfa | `move_pages`, `rotate_pages`, `delete_pages`, `duplicate_pages`, `insert_blank_page`, `insert_pages` |
 | Geçmiş ve kayıt | `undo`, `redo`, `discard_changes`, `save_as`, `mark_saved` |
 
 - **Tek geçmiş:** Her adım, değişen sayfaların önceki ve sonraki hâlini ve gerekiyorsa sayfa sırasını taşır. Geri alma
-  metin ve sayfa işlemlerini yapıldıkları sıranın tersiyle geri alır.
+  metin, görsel ve sayfa işlemlerini yapıldıkları sıranın tersiyle geri alır.
 - **Hazırla, sonra uygula:** `preview` düzenlemeyi yazar ve denetler ama sayfayı değiştirmez. Ardından gelen aynı istek
   bu denetlenmiş sonucu kullanır; kullanıcının gördüğü ile uygulanan aynı baytlardır.
 - **Eklenen metin** sayfanın içerik akışına gerçek metin olarak yazılır; not veya görüntü değildir. Oturum açıkken
@@ -310,8 +311,10 @@ bir sayfa motoru ve ikinci bir geçmiş yoktur.
   nesneleri geri konur ve geçmiş değişmez.
 - **Geri alma:** Düzenleme eski akışları değiştirmez, yenilerini ekler; geri alma sayfayı eski nesnelere bağlar. Tam geri
   almada içerik ve kaynaklar bayt bayt ilk hâlidir. V1'in her adımda tam dosya yazan geçmişi kullanılmaz.
-- **Sınırlar:** Geçmiş 200 adımdır. Bir oturumun eklediği nesneler 256 MiB'yi aşarsa yeni düzenleme `session_full` ile
-  reddedilir; yapılanlar kaydedilebilir. Sayfa önbelleği 16 sayfa ve 200.000 harfle sınırlıdır.
+- **Sınırlar:** Geçmiş 200 adımdır. Geri alınabilecek ve yinelenebilecek adımların, bekleyen önizlemenin ve panodaki
+  görselin eklediği veriler 256 MiB'yi aşarsa yeni düzenleme `session_full` ile reddedilir; yapılanlar kaydedilebilir.
+  Ulaşılamaz hâle gelen adımın verisi bırakılır ve yeri geri verilir. Yeni düzenleme uygulanınca silinecek yinelenebilir
+  adımlar sınıra sayılmaz ama düzenleme uygulanana kadar durur; reddedilirse yinelenebilirler. Sayfa önbelleği 16 sayfa ve 200.000 harfle sınırlıdır.
 - **Kimlik:** Seçim `SourceReference` kullanır, nesne numarası kullanmaz.
 - **Geçersiz kılma:** Yalnızca düzenlenen sayfanın analizi yenilenir. Sayfa, istendiğinde analiz edilir.
 - **İş parçacığı:** Oturum tek bir işçi iş parçacığına aittir. Dışarıya yalnızca domain nesneleri çıkar. Süren işlemin
@@ -319,6 +322,53 @@ bir sayfa motoru ve ikinci bir geçmiş yoktur.
 - **Sayfa kopyası:** Denetim ve çizim için düzenlenen sayfa tek sayfalık PDF olarak ayrılır; geçici dosyalar oturumun
   klasöründedir ve oturumla silinir.
 - **Taslak kurtarma yoktur** (V2.1): uygulama kapanırsa kaydedilmemiş düzenleme kaybolur.
+
+## Görsel düzenleme (T4'te uygulandı)
+
+Görselin yeri, kırpması ve durumu onu çizen komutun çevresindeki `q … Q` bloğundadır (`image_block.py`). Değişiklik
+yalnızca bu bloğu yeniden yazar; görselin verisi yeniden sıkıştırılmaz, sayfa görüntüye çevrilmez, silinen görselin
+yerine beyaz kutu konmaz.
+
+| İşlem | Belgeye yazılan |
+|---|---|
+| Taşıma, boyutlandırma, döndürme, çevirme | Yeni `cm` matrisi; görselin kendi kırpması birlikte taşınır |
+| Kırpma | Dikdörtgen kırpma yolu. **Görselin gizlenen bölümü dosyada kalır; karartma değildir** |
+| Değiştirme | Yeni görsel kaynağı ve yalnızca seçilen kullanımın yeni adı. Eski maskesi yeni görsele uygulanmaz |
+| Silme | Çizen komut çıkarılır; altında ne varsa görünür |
+| Ekleme, çoğaltma | Sayfanın sonunda, başlangıç grafik durumunda yeni bir blok |
+| Dışarı aktarma | Belge değişmez; özgün veri veya kırpması, maskesi ve yönü uygulanmış hâli |
+
+**Her yetenek ayrı değerlendirilir.** Biri yapılamayan görselde öbürleri açık kalır; neden panelde yazar:
+
+| Yapı | Davranış |
+|---|---|
+| Görsel nesnesi, satır içi görsel, form ve iç içe form içindeki görsel | Bütün işlemler |
+| Görselin kendi yumuşak veya açık maskesi, tek renkli maske (`ImageMask`) | Bütün işlemler; maske görselle birlikte taşınır |
+| DeviceGray, DeviceRGB, DeviceCMYK, ICCBased, Indexed | Bütün işlemler. Çözülemeyen renk uzayında kırpma, çoğaltma ve dışarı aktarma kapalıdır |
+| Grafik durumundan gelen yumuşak maske | Silme ve özgün dışarı aktarma; maske yerinde kalacağı için taşıma ve değiştirme kapalı |
+| Karışım modu veya saydamlık grubu | Çoğaltma kapalı; kopya başka içerikle karışırdı |
+| Dikdörtgen olmayan kırpma yolu | Taşıma, değiştirme ve silme açık; kırpma, çoğaltma ve göründüğü gibi dışarı aktarma kapalı |
+| Görselle taşınmayan, onu kesen dış kırpma (`surrounding_clips.py`) | Çoğaltma ve göründüğü gibi dışarı aktarma kapalı; sonuç gizli bölümü gösterirdi |
+| Gizli katman (OCG) | Seçilemez |
+| Tersi alınamayan matris | Yalnızca silme ve özgün dışarı aktarma |
+
+- **Paylaşılan görsel:** Kaynak değişmez. Seçilen kullanım yeni ada bağlanır; formun içindeyse yalnızca o
+  kullanıma giden form zinciri kopyalanır. Öteki sayfalar, çoğaltılmış sayfalar ve aynı sayfadaki öteki kullanımlar
+  eski nesneyi çizmeyi sürdürür.
+- **Kalan veri:** Düzenlemeyle son çizimi kalkan görselin adı yeni kaynak sözlüğüne alınmaz; başka kullanan yoksa
+  verisi de dosyaya yazılmaz (`unused_objects.py`). Kendi kaynak sözlüğü olmayan form, desen, Type3 harfi ve açıklama
+  görünümü sayfanın adlarını kullanabilir; onların çizdiği adlar da kullanılıyor sayılır. Bir kaynağın kullanılıp
+  kullanılmadığı okunamıyorsa hiçbir şey çıkarılmaz. Geri alma eski sözlüğü geri bağlar. Çıkarılan ad oturum boyunca
+  başka nesneye verilmez; kayıt denetimi adları özgün belgeyle karşılaştırır.
+- **Denetim:** `image_edit_check.py`, yazan koddan bağımsız olarak içeriği yeniden okur: yalnızca seçilen komutun
+  bloğu değişmiş, görsel istenen yerde ve istenen veriyle çiziliyor olmalıdır. Eski ve yeni alan dışında tek bir
+  piksel değişemez. Yeni görsel gerçekten görünür olmalıdır.
+- **Onaylanabilen sonuçlar:** Metnin veya başka bir görselin üstünü örtmek ve sayfa dışına taşmak, önizlemeyi gören
+  kullanıcının kararıdır. Öteki retler onayla aşılamaz.
+- **Dışarı aktarma kaybı:** Özgün bayt, dosyada sayfadaki renkte görünüyorsa olduğu gibi yazılır; derinliği de korunur.
+  Pikselden yazılan dosyada sRGB'ye çevrilen renk alanı ve 8 bite inen derinlik `ExportLoss` ile kullanıcıya söylenir.
+- **Girdi görseli:** Piksel sayısı, boyutu ve biçimi çözülmeden önce denetlenir. JPEG baytları olduğu gibi
+  gömülür; çekim yönü (EXIF) matrisle uygulanır. Öteki biçimler kayıpsız yazılır.
 
 ## Güvenli kayıt (V2-06'da uygulandı)
 
@@ -328,7 +378,7 @@ QtPdf'in okuduğu metin. **Kayıtta** belgenin tamamı denetlenir:
 1. Şifreli, imzalı, onarım gerektiren veya sınırı aşan dosya açılışta reddedilir
    (bkz. [Belge açma](#belge-açma-v2-01de-uygulandı)).
 2. Çıktı geçici klasöre yazılır ve iki okuyucuyla (pikepdf, pypdf) yeniden açılır.
-3. Yalnızca metin değiştiyse nesne ağacının tamamı kaynakla karşılaştırılır. Sayfa eklendi, silindi veya taşındıysa
+3. Yalnızca metin veya görsel değiştiyse nesne ağacının tamamı kaynakla karşılaştırılır. Sayfa eklendi, silindi veya taşındıysa
    belge yeniden kurulur; o zaman sayfa sayısı, her sayfanın hangi sayfadan geldiği, içeriği ve kaynakları tek tek
    karşılaştırılır. Düzenlenen sayfalar, düzenleme sırasında doğrulanmış kopyalarıyla
    piksel, metin ve içerik olarak aynı olmalıdır.
@@ -374,6 +424,9 @@ gerçek belgelerde görüldü.
 - **Durum:** Ekran, işçinin gönderdiği değişmez `DocumentState`'i gösterir. Eskiyen önizleme ve çizim sonuçları atılır.
 - **Tuval:** Sayfalar QtPdf ile, yalnızca göründükçe ve sınırlı bir önbellekle çizilir. Seçimin geometrisi kendi
   okuyucumuzdandır.
+- **Görsel:** Seçim, görselin sayfadaki gerçek dörtgenidir; eksenlere paralel kutusu değildir. Sürükleme sırasında
+  yalnızca ekrandaki çerçeve ve küçük bir önizleme taşınır; motor, hareket bitince bir kez çalışır ve bu tek geçmiş
+  adımıdır. Kırpma, değiştirme ve ekleme, uygulanana kadar geçmişe girmeyen taslaklardır.
 - **Kaydedilmemiş değişiklik:** Uygulamayı kapatırken, başka belge açarken ve belgeyi bırakırken aynı soru sorulur:
   kaydet, bırak, iptal. Kayıt her zaman yeni bir dosyadır.
 
@@ -412,6 +465,12 @@ Ortak kod neyin yanlış olduğunu saptar; bunun engel olup olmadığına özell
 - Dosya, her hata yolunda hata çağırana ulaşmadan kapatılır. Kapanmış belge sayfa vermez.
 - Dosyanın bulunamaması, okuma izni, disk ve bellek sorunları "hasarlı" diye bildirilmez.
 - `OpenedDocument` tek iş parçacığında kullanılır.
+
+- **Çizilebilirlik (`drawable_images.py`):** PDFium, renk alanı kendisinden çok bileşen isteyen JPEG 2000 görselde hata
+  vermez, süreci kapatır; Python bunu yakalayamaz. Düzeltmesi PDFium'da yayımlandı ama kullanılan Qt sürümünde bulunduğu
+  doğrulanamadı. Bu yüzden belge, çizim kütüphanesine verilen **her yerde** önce denetlenir: düzenleyici, sayfa ve küçük
+  resimler, görüntüleyici, PDF'ten görsele çevirme, tarama iyileştirme ve eklenen PDF. Uyumsuz veya denetlenemeyen JPEG
+  2000 görseli olan belge yüklenmez. Yeni bir `QPdfDocument` yükleme yeri de bu denetimi çağırmalıdır.
 
 ## İçerik okuma (V2-02'de uygulandı)
 

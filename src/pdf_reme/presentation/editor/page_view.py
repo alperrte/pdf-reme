@@ -17,6 +17,7 @@ from PySide6.QtCore import (
 from PySide6.QtGui import (
     QColor,
     QCursor,
+    QImage,
     QPainter,
     QPen,
     QPolygonF,
@@ -30,14 +31,23 @@ from pdf_reme.application.editing.pages import (
     RenderSource,
     SessionPage,
 )
+from pdf_reme.application.editing.session import AnalyzedPage
 from pdf_reme.domain.document.geometry import Box, Point
 from pdf_reme.domain.document.selection import TextSelection
+from pdf_reme.domain.document.source import SourceReference
 from pdf_reme.presentation.editor.document_state import DocumentState
 from pdf_reme.presentation.editor.drafts import (
     AddedTextDraft,
     Draft,
     ReplacementDraft,
     to_screen,
+)
+from pdf_reme.presentation.editor.image_drafts import DraftMode, ImageDraft
+from pdf_reme.presentation.editor.image_layer import (
+    ImageLayer,
+    PagePlace,
+    Part,
+    fills_page,
 )
 from pdf_reme.presentation.editor.page_images import PageImages
 from pdf_reme.presentation.editor.page_requests import PageRequests
@@ -76,6 +86,15 @@ _GRIP_RADIUS = 1.3
 _EDGE_REACH = 6
 _LIGHT_TEXT = 0.75
 _REVEAL_MARGIN = 12
+_ANY_SIZE = QSize(1, 1)
+# Ok tuşlarının görseli kaydırdığı yön, sağa ve yukarı; punto.
+_NUDGES = {
+    Qt.Key.Key_Left: (-1, 0),
+    Qt.Key.Key_Right: (1, 0),
+    Qt.Key.Key_Up: (0, 1),
+    Qt.Key.Key_Down: (0, -1),
+}
+_BIG_NUDGE = 10
 
 
 class Tool(Enum):
@@ -83,6 +102,7 @@ class Tool(Enum):
     HAND = auto()
     EDIT = auto()
     ADD = auto()
+    IMAGE = auto()
 
 
 class _Drag(Enum):
@@ -90,6 +110,7 @@ class _Drag(Enum):
     SELECT = auto()
     CARET = auto()
     MOVE = auto()
+    IMAGE = auto()
 
 
 class PageView(QAbstractScrollArea):
@@ -106,7 +127,14 @@ class PageView(QAbstractScrollArea):
     added_text_chosen = Signal(object, int)
     draft_moved = Signal()
     commit_requested = Signal()
-    menu_requested = Signal(object)
+    # Ekrandaki yer ve oradaki metnin altında kalan görsel; yoksa None.
+    menu_requested = Signal(object, object)
+    # Sağa ve yukarı kayma, punto.
+    image_nudged = Signal(float, float)
+    # Seçili görselin yeri uygulanmadan tıklanan başka görsel.
+    next_image_chosen = Signal(object, int)
+    image_deleted = Signal()
+    image_applied = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -141,12 +169,20 @@ class PageView(QAbstractScrollArea):
         self._selection: TextSelection | None = None
         self._following: TextSelection | None = None
         self._draft: Draft | None = None
+        self.image_layer = ImageLayer(
+            lambda page: self._texts.find(page), self
+        )
+        # Değişen sayfaların, yeni hali çizilene kadar gösterilen eski hali.
+        self._previous: dict[PageId, RenderSource] = {}
 
         self._hover: tuple[PageId, QPolygonF] | None = None
         self._drag: _Drag | None = None
         self._drag_start = QPointF()
         self._drag_page: PageId | None = None
         self._drag_origin: object = None
+        # Değişen sayfa okunmadan tıklanan yer; okununca oradaki görsel
+        # seçilir.
+        self._early_press: tuple[SessionPage, Point] | None = None
         self._is_space_held = False
         self._is_caret_shown = True
 
@@ -169,14 +205,55 @@ class PageView(QAbstractScrollArea):
         self._images, self._sources, self._texts = images, sources, texts
         images.image_ready.connect(self._update_view)
         sources.ready.connect(self._request_pages)
-        texts.ready.connect(self._update_view)
+        texts.ready.connect(self._on_texts_ready)
+
+    def _on_texts_ready(self) -> None:
+        self._update_view()
+
+        if self._early_press is None:
+            return
+
+        page, spot = self._early_press
+
+        if self._texts.find(page) is None:
+            return
+
+        self._early_press = None
+        place = self._place_of(page)
+        word, index = self._targets(page, place.rect, place.map(spot))
+
+        if word is None and index is not None:
+            self.image_layer.chosen.emit(page.id, index)
 
     def set_state(self, state: DocumentState) -> None:
+        if self._state is not None:
+            self._previous = self._shown_before(state)
+
         self._state = state
+        self._early_press = None
         self._hover = None
         self._current = min(self._current, state.page_count - 1)
         self._lay_out()
         self._request_pages()
+
+    def _shown_before(
+        self, state: DocumentState
+    ) -> dict[PageId, RenderSource]:
+        shown = {}
+
+        for page_id, page in state.pages.items():
+            old = self._state.pages.get(page_id)
+
+            if old is page:
+                if page_id in self._previous:
+                    shown[page_id] = self._previous[page_id]
+            elif old is not None and old.geometry == page.geometry:
+                source, _ = self._find_picture(old, _ANY_SIZE)
+
+                if source is not None:
+                    shown[page_id] = source
+
+        return shown
 
     @property
     def zoom(self) -> float:
@@ -246,12 +323,34 @@ class PageView(QAbstractScrollArea):
 
     def text_of(self, page_id: PageId | None) -> PageLayout | None:
         """Çözümlenmişse sayfanın metin düzeni."""
+        found = self.analysis_of(page_id)
+
+        return found.layout if found else None
+
+    def analysis_of(self, page_id: PageId | None) -> AnalyzedPage | None:
         if self._state is None or page_id not in self._state.pages:
             return None
 
-        found = self._texts.find(self._state.pages[page_id])
+        return self._texts.find(self._state.pages[page_id])
 
-        return found.layout if found else None
+    def visible_center(self) -> Point:
+        """Bulunulan sayfanın görünen kısmının ortası."""
+        rect = self._page_rect(self._current)
+        shown = rect.intersected(QRectF(self.viewport().rect()))
+        page = self._state.page_at(self._current)
+
+        return PagePlace(page, rect).spot((shown or rect).center())
+
+    def spot_at(self, point: QPointF) -> tuple[PageId, Point] | None:
+        """Görünümdeki noktanın sayfası ve oradaki yeri."""
+        position = self._position_at(point)
+
+        if position is None:
+            return None
+
+        page = self._state.page_at(position)
+
+        return page.id, PagePlace(page, self._page_rect(position)).spot(point)
 
     # ------------------------------------------------------------------
     # Seçim ve taslak
@@ -277,6 +376,30 @@ class PageView(QAbstractScrollArea):
             self._restart_caret()
 
         self._request_pages()
+
+    def show_image(self, draft: ImageDraft | None) -> None:
+        """Görsel katmanının taslağı değişti."""
+        self._hover = None
+        self._request_pages()
+
+    def abort_drag(self) -> bool:
+        """Sürüklenen görsel yerine döner; sürüklenen yoksa False."""
+        if not self.image_layer.is_dragging:
+            return False
+
+        self._drag = None
+        self.image_layer.abort()
+        self._update_cursor()
+        self.drag_finished.emit()
+
+        return True
+
+    def _place_of(self, page: SessionPage) -> PagePlace | None:
+        """Sayfa belgenin son halindeyse yeri."""
+        if self._state.pages.get(page.id) is not page:
+            return None
+
+        return PagePlace(page, self._rect_of(page.id))
 
     # ------------------------------------------------------------------
     # Yerleşim
@@ -387,7 +510,13 @@ class PageView(QAbstractScrollArea):
             bar.setValue(bar.value() + round(distance))
 
     def _working_area(self) -> QRectF:
-        """Yazılan ya da seçili metnin görünümdeki yeri; yoksa boş."""
+        """Yazılan, seçili olan metnin veya görselin görünümdeki yeri; yoksa
+        boş."""
+        image = self.image_layer.draft
+
+        if image and (place := self._place_of(image.page)):
+            return place.shape(image.placement.outline).boundingRect()
+
         if self._draft and self._draft.page.id in self._state.order:
             frame = self._draft.frame(self._rect_of(self._draft.page.id))
 
@@ -453,19 +582,38 @@ class PageView(QAbstractScrollArea):
         """Sayfanın çizilebileceği dosyalar, yeğlenen önce: taslağın
         önizlemesi hazır değilse sayfanın belgedeki hali gösterilir."""
         own = page.source or self._sources.find(page)
-        is_drafted = self._draft is not None and self._draft.page is page
+        image = self.image_layer.draft
+        previous = self._previous.get(page.id)
 
-        return [
-            *(self._draft.pictures if is_drafted else ()),
-            *([own] if own else ()),
-        ]
+        if image is not None and image.page is page:
+            sources = image.pictures(own)
+        else:
+            is_drafted = self._draft is not None and self._draft.page is page
+            sources = [
+                *(self._draft.pictures if is_drafted else ()),
+                *([own] if own else ()),
+            ]
+
+        return [*sources, *([previous] if previous else ())]
+
+    def _find_picture(
+        self, page: SessionPage, size: QSize
+    ) -> tuple[RenderSource | None, QImage | None]:
+        """Sayfanın çizilmiş olan ilk dosyası ve görüntüsü."""
+        for source in self._pictures(page):
+            image = self._images.find(source, size)
+
+            if image is not None:
+                return source, image
+
+        return None, None
 
     def _shows_answer(self, draft: Draft) -> bool:
         """Sayfa, taslağın şu anki haliyle mi çiziliyor?"""
         preview = draft.current_preview
 
         return preview is not None and (
-            self._images.find(preview.source, QSize(1, 1)) is not None
+            self._images.find(preview.source, _ANY_SIZE) is not None
         )
 
     def _pixels(self, position: int) -> QSize:
@@ -498,6 +646,12 @@ class PageView(QAbstractScrollArea):
                 (source, self._pixels(position))
                 for position, page in zip(near, pages, strict=True)
                 for source in self._pictures(page)[:1]
+            ]
+            # Sürükleme, görselin altı çizilmiş olarak başlar.
+            + [
+                (self.image_layer.draft.backdrop, self._pixels(position))
+                for position, page in zip(near, pages, strict=True)
+                if self._has_backdrop(page)
             ],
         )
 
@@ -511,6 +665,15 @@ class PageView(QAbstractScrollArea):
             self._texts.want(_CHANNEL, wanted)
 
         self._update_view()
+
+    def _has_backdrop(self, page: SessionPage) -> bool:
+        draft = self.image_layer.draft
+
+        return (
+            draft is not None
+            and draft.page is page
+            and draft.backdrop is not None
+        )
 
     # ------------------------------------------------------------------
     # Çizim
@@ -556,14 +719,11 @@ class PageView(QAbstractScrollArea):
             )
 
         painter.fillRect(rect, PAPER)
-        size = self._pixels(position)
-        sources = self._pictures(page)
-        found = (self._images.find(source, size) for source in sources)
-        image = next((image for image in found if image is not None), None)
+        source, image = self._find_picture(page, self._pixels(position))
 
         if image is not None:
             painter.drawImage(rect, image)
-        elif any(map(self._images.is_broken, sources)):
+        elif any(map(self._images.is_broken, self._pictures(page))):
             painter.setPen(QColor(INK))
             painter.drawText(
                 rect,
@@ -580,6 +740,8 @@ class PageView(QAbstractScrollArea):
             self._paint_draft(painter, rect)
         elif self._selection and self._selected_page == page.id:
             self._paint_selection(painter, page, rect)
+
+        self.image_layer.paint(painter, PagePlace(page, rect), source)
 
     def _paint_selection(
         self, painter: QPainter, page: SessionPage, rect: QRectF
@@ -747,6 +909,7 @@ class PageView(QAbstractScrollArea):
         return (
             self._draft is None
             and self._selection is None
+            and self.image_layer.draft is None
             and self.input.hasFocus()
             and self.window().testAttribute(
                 Qt.WidgetAttribute.WA_KeyboardFocusChange
@@ -792,21 +955,25 @@ class PageView(QAbstractScrollArea):
     def mousePressEvent(self, event: object) -> None:
         self.setFocus(Qt.FocusReason.MouseFocusReason)
         point = event.position()
+        self._early_press = None
 
         if self._pans(event.button()):
             self._start_drag(_Drag.PAN, event.globalPosition())
             self.viewport().setCursor(Qt.CursorShape.ClosedHandCursor)
             return
 
-        if self.is_locked or self._state is None:
+        if self._state is None:
             return
 
-        if event.button() == Qt.MouseButton.RightButton:
+        if self.is_locked:
+            if event.button() == Qt.MouseButton.LeftButton:
+                self._choose_next_image(point)
+        elif event.button() == Qt.MouseButton.RightButton:
             self._open_menu(point)
         elif event.button() == Qt.MouseButton.LeftButton:
             if self._draft is not None:
                 self._press_draft(event)
-            else:
+            elif not self._press_image_draft(point):
                 self._press_page(point)
 
     def _press_draft(self, event: object) -> None:
@@ -825,6 +992,57 @@ class PageView(QAbstractScrollArea):
             )
         else:
             self.commit_requested.emit()
+
+    def _press_image_draft(self, point: QPointF) -> bool:
+        """Tutamaçlar ve uygulanmayı bekleyen görsel, sayfadaki her şeyden
+        önce gelir. Basış burada kullanıldıysa True."""
+        draft = self.image_layer.draft
+        place = self._place_of(draft.page) if draft else None
+
+        if place is None:
+            return False
+
+        is_open = draft.is_waiting or draft.has_changes
+        part = self.image_layer.part_at(place, point)
+
+        if part in (Part.HANDLE, Part.TURN) or (
+            is_open and self.image_layer.holds(place, point)
+        ):
+            self._start_image_drag(place, point)
+            return True
+
+        if is_open and not self._choose_next_image(point):
+            self.commit_requested.emit()
+
+        return is_open
+
+    def _choose_next_image(self, point: QPointF) -> bool:
+        draft = self.image_layer.draft
+        position = self._position_at(point)
+
+        if draft is None or draft.is_waiting or position is None:
+            return False
+
+        page = self._state.page_at(position)
+        place = PagePlace(page, self._page_rect(position))
+        word, index = self._targets(page, place.rect, point)
+
+        if (
+            word is not None
+            or index is None
+            or (page.id == draft.page.id and index == draft.selection.index)
+        ):
+            return False
+
+        self.next_image_chosen.emit(page.id, index)
+
+        return True
+
+    def _start_image_drag(
+        self, place: PagePlace, point: QPointF, *, is_new: bool = False
+    ) -> None:
+        if self.image_layer.start(place, point, is_new=is_new):
+            self._start_drag(_Drag.IMAGE, point)
 
     def _press_page(self, point: QPointF) -> None:
         position = self._position_at(point)
@@ -846,10 +1064,19 @@ class PageView(QAbstractScrollArea):
         elif self.tool is Tool.ADD:
             spot = to_screen(page.geometry, rect).inverted()[0].map(point)
             self.spot_chosen.emit(page.id, Point(spot.x(), spot.y()))
+        elif self.image_layer.carried is not None:
+            self.image_layer.start_span(PagePlace(page, rect), point)
+            self._start_drag(_Drag.IMAGE, point)
         else:
-            layout = self.text_of(page.id)
             display = _display_point(page, rect, point)
-            word = layout.word_at(display) if layout else None
+            word, image = self._targets(page, rect, point)
+
+            if word is None and image is not None:
+                self._press_image(PagePlace(page, rect), point, image)
+                return
+
+            if self._texts.find(page) is None:
+                self._early_press = page, PagePlace(page, rect).spot(point)
 
             if word:
                 self._start_drag(_Drag.SELECT, point)
@@ -859,6 +1086,55 @@ class PageView(QAbstractScrollArea):
             self.text_selected.emit(
                 page.id, word if self.tool is Tool.EDIT else None
             )
+
+    def _press_image(
+        self, place: PagePlace, point: QPointF, index: int
+    ) -> None:
+        draft = self.image_layer.draft
+        is_new = (
+            draft is None
+            or draft.page is not place.page
+            or draft.selection.index != index
+        )
+
+        if is_new:
+            # Seçimin açtığı panel, görseli imlecin altından kaydırmasın.
+            self._drag = _Drag.IMAGE
+            self.text_selected.emit(place.page.id, None)
+            self.image_layer.chosen.emit(place.page.id, index)
+            self._drag = None
+
+        self._start_image_drag(place, point, is_new=is_new)
+
+        if is_new and not self.is_dragging:
+            self.drag_finished.emit()
+
+    def _targets(
+        self, page: SessionPage, rect: QRectF, point: QPointF
+    ) -> tuple[TextSelection | None, int | None]:
+        """Noktadaki sözcük ve görsel. Üstünü görselin örttüğü sözcük yoktur;
+        taranmış sayfanın metni ise görselinin altında da seçilir."""
+        found = self._texts.find(page)
+
+        if found is None:
+            return None, None
+
+        place = PagePlace(page, rect)
+        word = found.layout.word_at(place.spot(point))
+        index = self.image_layer.image_at(place, point)
+
+        if word is not None and index is not None:
+            image = found.images[index]
+
+            if (
+                self.tool is not Tool.EDIT
+                and _paint_order(image.occurrence.source)
+                > _paint_order(word.glyphs[0].source)
+                and not fills_page(image, page)
+            ):
+                word = None
+
+        return word, index
 
     def mouseMoveEvent(self, event: object) -> None:
         point = event.position()
@@ -877,12 +1153,18 @@ class PageView(QAbstractScrollArea):
             self.input.place_caret(self._caret_at(point), extend=True)
         elif self._drag is _Drag.MOVE and self._draft:
             self._move_draft(point)
+        elif self._drag is _Drag.IMAGE:
+            self._drag_image(point, event.modifiers())
         else:
             self._hover_at(point)
 
     def mouseReleaseEvent(self, _event: object) -> None:
         was_dragging = self.is_dragging
-        self._drag = None
+        drag, self._drag = self._drag, None
+
+        if drag is _Drag.IMAGE:
+            self.image_layer.release()
+
         self._update_cursor()
 
         if was_dragging:
@@ -913,7 +1195,23 @@ class PageView(QAbstractScrollArea):
         if word:
             self.edit_requested.emit(self._drag_page, word)
 
+    def _drag_image(
+        self, point: QPointF, modifiers: Qt.KeyboardModifier
+    ) -> None:
+        layer = self.image_layer
+
+        if layer.carried is not None:
+            position = self._nearest(self._drag_start.y())
+            page = self._state.page_at(position)
+        else:
+            page = layer.draft.page
+
+        layer.drag(PagePlace(page, self._rect_of(page.id)), point, modifiers)
+        self._update_view()
+
     def leaveEvent(self, _event: object) -> None:
+        self.image_layer.forget_aim()
+        self._update_view()
         self._set_hover(None)
 
     def wheelEvent(self, event: object) -> None:
@@ -967,32 +1265,44 @@ class PageView(QAbstractScrollArea):
         self._update_view()
 
     def _open_menu(self, point: QPointF) -> None:
-        """Seçili olmayan sözcük önce seçilir."""
-        if self._draft is None:
-            position = self._position_at(point)
-            page = (
-                None if position is None else self._state.page_at(position)
-            )
-            layout = page and self.text_of(page.id)
-            glyph = layout and layout.glyph_at(
-                _display_point(page, self._page_rect(position), point)
-            )
+        """Seçili olmayan sözcük veya görsel önce seçilir."""
+        image = self.image_layer.draft
+        below = None
 
-            if not glyph:
+        if self._draft is None and not (
+            image and (image.is_waiting or image.has_changes)
+        ):
+            position = self._position_at(point)
+
+            if position is None:
                 return
 
-            if not (self._selection and glyph in self._selection.glyphs):
-                self.text_selected.emit(
-                    page.id,
-                    layout.word_at(
-                        _display_point(
-                            page, self._page_rect(position), point
-                        )
-                    ),
+            page = self._state.page_at(position)
+            place = PagePlace(page, self._page_rect(position))
+            word, index = self._targets(page, place.rect, point)
+
+            if word is not None:
+                below = None if index is None else (page.id, index)
+                glyph = self.text_of(page.id).glyph_at(
+                    _display_point(page, place.rect, point)
                 )
 
+                if not (self._selection and glyph in self._selection.glyphs):
+                    self.text_selected.emit(page.id, word)
+            elif index is None:
+                return
+            else:
+                if image is None or not self.image_layer.holds(place, point):
+                    self.text_selected.emit(page.id, None)
+                    self.image_layer.chosen.emit(page.id, index)
+                else:
+                    index = image.selection.index
+
+                behind = self.image_layer.image_at(place, point, under=index)
+                below = None if behind is None else (page.id, behind)
+
         self.menu_requested.emit(
-            self.viewport().mapToGlobal(point.toPoint())
+            self.viewport().mapToGlobal(point.toPoint()), below
         )
 
     def _added_text_at(
@@ -1057,6 +1367,8 @@ class PageView(QAbstractScrollArea):
                 _Drag.MOVE: Qt.CursorShape.SizeAllCursor,
                 _Drag.CARET: Qt.CursorShape.IBeamCursor,
             }.get(self._draft_part(point), cursor)
+        elif (held := self._image_cursor(point)) is not None:
+            cursor = held
         elif position is not None:
             page = self._state.page_at(position)
             rect = self._page_rect(position)
@@ -1068,10 +1380,21 @@ class PageView(QAbstractScrollArea):
                 shape = page.id, _user_shape(page, rect, placed.box)
             elif self.tool is Tool.ADD:
                 cursor = Qt.CursorShape.CrossCursor
+            elif self.image_layer.carried is not None:
+                cursor = Qt.CursorShape.CrossCursor
+                self.image_layer.aim(PagePlace(page, rect), point)
+                self._update_view()
             else:
-                line = self._line_at(page, rect, point)
+                word, image = self._targets(page, rect, point)
+                line = self._line_at(page, rect, point) if word else None
 
-                if line is not None:
+                if word is None and image is not None:
+                    cursor = Qt.CursorShape.PointingHandCursor
+                    shape = (
+                        page.id,
+                        self.image_layer.outline(PagePlace(page, rect), image),
+                    )
+                elif line is not None:
                     cursor = Qt.CursorShape.IBeamCursor
 
                     if self.tool is Tool.EDIT:
@@ -1082,6 +1405,28 @@ class PageView(QAbstractScrollArea):
 
         self.viewport().setCursor(cursor)
         self._set_hover(shape)
+
+    def _image_cursor(
+        self, point: QPointF
+    ) -> QCursor | Qt.CursorShape | None:
+        """Seçili görselin üstünde veya tutamacındaysa imleç."""
+        draft = self.image_layer.draft
+        place = self._place_of(draft.page) if draft else None
+
+        if place is None:
+            return None
+
+        if draft.mode is DraftMode.SELECTED and not draft.has_changes:
+            # Üstündeki metin ve başka görseller seçilebilir kalır.
+            part = self.image_layer.part_at(place, point)
+            word, index = self._targets(place.page, place.rect, point)
+
+            if part is Part.INSIDE and (
+                word is not None or index != draft.selection.index
+            ):
+                return None
+
+        return self.image_layer.cursor_at(place, point)
 
     def _line_at(
         self, page: SessionPage, rect: QRectF, point: QPointF
@@ -1109,6 +1454,7 @@ class PageView(QAbstractScrollArea):
 
     def set_tool(self, tool: Tool) -> None:
         self.tool = tool
+        self._update_view()
         self._update_cursor()
 
     def keyPressEvent(self, event: object) -> None:
@@ -1116,12 +1462,33 @@ class PageView(QAbstractScrollArea):
             if not event.isAutoRepeat():
                 self._is_space_held = True
                 self._update_cursor()
+        elif self.image_layer.draft is not None and self._press_image_key(
+            event
+        ):
+            return
         elif event.key() in (Qt.Key.Key_Home, Qt.Key.Key_End):
             bar = self.verticalScrollBar()
             is_home = event.key() == Qt.Key.Key_Home
             bar.setValue(0 if is_home else bar.maximum())
         else:
             super().keyPressEvent(event)
+
+    def _press_image_key(self, event: object) -> bool:
+        key = event.key()
+
+        if key in _NUDGES:
+            is_big = event.modifiers() & Qt.KeyboardModifier.ShiftModifier
+            step = _BIG_NUDGE if is_big else 1
+            x, y = _NUDGES[key]
+            self.image_nudged.emit(x * step, y * step)
+        elif key in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
+            self.image_deleted.emit()
+        elif key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self.image_applied.emit()
+        else:
+            return False
+
+        return True
 
     def eventFilter(self, watched: object, event: QEvent) -> bool:
         if event.type() == QEvent.Type.KeyRelease and (
@@ -1168,6 +1535,11 @@ def _overflow(start: float, end: float, room: int) -> float:
     return max(
         0, min(end - room + _REVEAL_MARGIN, start - _REVEAL_MARGIN)
     )
+
+
+def _paint_order(source: SourceReference) -> tuple[int, ...]:
+    """Sonra çizilen daha büyüktür; formun içindekiler formun yerindedir."""
+    return *source.form_path, source.instruction
 
 
 def _line(point: Point) -> QPointF:

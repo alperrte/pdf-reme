@@ -101,6 +101,16 @@ class GraphicsState:
 
         return paint.color
 
+    @property
+    def is_blended(self) -> bool:
+        return self.is_in_transparent_group or bool(
+            self.transparency - {_STROKE_ALPHA}
+        )
+
+    @property
+    def has_soft_mask(self) -> bool:
+        return _SOFT_MASK in self.transparency
+
     def apply_transparency(self, parameters: Dictionary) -> None:
         for key, is_opaque in (
             (_FILL_ALPHA, lambda value: value == 1),

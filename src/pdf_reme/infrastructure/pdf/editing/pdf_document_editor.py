@@ -9,8 +9,15 @@ Oturum boyunca sayfa ağaçları değiştirilmez: sıra oturumdadır, sayfalara
 numarasıyla ulaşılır. Eklenen her PDF kendi belgesi olarak açık kalır."""
 
 from collections import deque
-from collections.abc import Iterator, Mapping, Sequence
-from contextlib import contextmanager, suppress
+from collections.abc import (
+    Callable,
+    Collection,
+    Iterable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass, replace
 from hashlib import file_digest
 from itertools import count
@@ -18,6 +25,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Self
 from uuid import uuid4
+from weakref import WeakSet
 
 import pikepdf
 from pikepdf import Object, Stream
@@ -26,6 +34,16 @@ from pdf_reme.application.editing.backend import (
     CancelCheck,
     PageChange,
     PreparedEdit,
+)
+from pdf_reme.application.editing.images import (
+    ExportLoss,
+    ExportMode,
+    ImageChange,
+    ImageDescription,
+    ImagePlacement,
+    NewImage,
+    PageImage,
+    Picture,
 )
 from pdf_reme.application.editing.new_text import (
     NewText,
@@ -60,6 +78,7 @@ from pdf_reme.domain.document.source import (
 from pdf_reme.infrastructure.pdf.content.page_content_reader import (
     read_page_content,
 )
+from pdf_reme.infrastructure.pdf.drawable_images import is_drawable
 from pdf_reme.infrastructure.pdf.editing.added_text import (
     added_text_index,
     base_objects,
@@ -70,6 +89,28 @@ from pdf_reme.infrastructure.pdf.editing.added_text_check import (
     check_added_texts,
 )
 from pdf_reme.infrastructure.pdf.editing.edit_check import check_text_edit
+from pdf_reme.infrastructure.pdf.editing.image_access import (
+    CopiedImage,
+    copy_image,
+    describe_image,
+    ensure_change_allowed,
+    ensure_visible_size,
+    image_pixels,
+    stored_image,
+    write_image,
+)
+from pdf_reme.infrastructure.pdf.editing.image_edit_check import (
+    ExpectedImage,
+    check_image_edit,
+)
+from pdf_reme.infrastructure.pdf.editing.image_pixels import as_picture
+from pdf_reme.infrastructure.pdf.editing.image_writer import (
+    change_image,
+    delete_image,
+    insert_image,
+    page_images,
+)
+from pdf_reme.infrastructure.pdf.editing.new_image import load_image
 from pdf_reme.infrastructure.pdf.editing.page_extract import (
     extract_page_object,
     imported,
@@ -85,6 +126,7 @@ from pdf_reme.infrastructure.pdf.editing.text_writer import (
     write_text,
 )
 from pdf_reme.infrastructure.pdf.editing.working_document import (
+    ObjectNumber,
     PageObjects,
     WorkingDocument,
 )
@@ -128,6 +170,9 @@ class PdfPageState:
     # Tek sayfalık kopyanın özeti; ilk kopyada veya metin denetiminde yazılır.
     # Kopya sonradan yeniden üretilince aynı sayfa olduğu bununla kanıtlanır.
     digest: bytes | None = None
+    # Halin kullandığı, belgeye sonradan eklenmiş nesneler; ilk sorulduğunda
+    # yazılır.
+    added: frozenset[ObjectNumber] | None = None
 
 
 @dataclass(slots=True, eq=False)
@@ -239,6 +284,8 @@ class PdfDocumentEditor:
         self._extracts: dict[PageId, _Extract] = {}
         self._retired: deque[Path] = deque()
         self._pending: _Attempt | None = None
+        # Panodaki görsel, çıktığı değişiklik unutulsa da yapıştırılabilir.
+        self._copies = WeakSet[CopiedImage]()
         # Numara yeniden kullanılmaz: eski seçim başka sayfaya denk gelmez.
         self._numbers = count(document.page_count)
 
@@ -419,6 +466,204 @@ class PdfDocumentEditor:
                 new,
             )
 
+    def images(
+        self, content: PageContent, check_cancelled: CancelCheck
+    ) -> tuple[PageImage, ...]:
+        return page_images(
+            self._page(content.page.index).document, content, check_cancelled
+        )
+
+    def describe_image(
+        self, content: PageContent, index: int, check_cancelled: CancelCheck
+    ) -> ImageDescription:
+        return describe_image(
+            self._page(content.page.index).document,
+            content,
+            index,
+            check_cancelled,
+        )
+
+    def load_image(self, source: Path | bytes | Picture) -> NewImage:
+        return load_image(source)
+
+    def copy_image(
+        self, content: PageContent, index: int, check_cancelled: CancelCheck
+    ) -> NewImage:
+        image = copy_image(
+            self._page(content.page.index).document,
+            content,
+            index,
+            check_cancelled,
+        )
+        self._copies.add(image.payload)
+
+        return image
+
+    def visible_image(
+        self, content: PageContent, index: int, check_cancelled: CancelCheck
+    ) -> Picture:
+        pixels = image_pixels(
+            self._page(content.page.index).document,
+            content,
+            index,
+            ExportMode.VISIBLE,
+            check_cancelled,
+            can_shrink=True,
+        )
+
+        return as_picture(pixels)
+
+    def export_image(
+        self,
+        content: PageContent,
+        index: int,
+        mode: ExportMode,
+        target: Path,
+        check_cancelled: CancelCheck,
+    ) -> frozenset[ExportLoss]:
+        document = self._page(content.page.index).document
+        publisher = OutputPublisher()
+        publisher.ensure_absent(target)
+        candidate = self._new_path()
+
+        try:
+            losses = write_image(
+                document,
+                content,
+                index,
+                mode,
+                target.suffix.lower(),
+                candidate,
+                check_cancelled,
+            )
+            check_cancelled()
+            publisher.publish(candidate, target, sha256=_digest(candidate))
+
+            return losses
+        finally:
+            _discard(candidate)
+
+    def prepare_image(
+        self,
+        content: PageContent,
+        index: int,
+        change: ImageChange | None,
+        allows_covering: bool,
+        check_cancelled: CancelCheck,
+    ) -> PreparedEdit:
+        document = self._text_page(content.page.index).document
+        ensure_change_allowed(document, content, index, change, check_cancelled)
+
+        def write(base: PageContent) -> ExpectedImage | None:
+            image = base.images[index]
+
+            if change is None:
+                delete_image(document, base, image)
+                return None
+
+            expected = stored_image(
+                document, change.replacement, change.placement
+            )
+            change_image(
+                document,
+                base,
+                image,
+                expected.placement,
+                expected.data,
+                check_cancelled,
+            )
+
+            return expected
+
+        return self._prepared_image(
+            content.page, index, write, allows_covering, check_cancelled
+        )
+
+    def prepare_new_image(
+        self,
+        page: PageId,
+        image: NewImage,
+        placement: ImagePlacement,
+        allows_covering: bool,
+        check_cancelled: CancelCheck,
+    ) -> PreparedEdit:
+        document = self._text_page(page).document
+        reference = document.page_reference(page)
+        ensure_visible_size(placement)
+
+        def write(_: PageContent) -> ExpectedImage:
+            expected = stored_image(document, image, placement)
+            document.put(
+                page,
+                insert_image(
+                    document,
+                    document.objects(reference),
+                    expected.data,
+                    expected.placement,
+                    expected.color,
+                    check_cancelled,
+                ),
+            )
+
+            return expected
+
+        return self._prepared_image(
+            reference, None, write, allows_covering, check_cancelled
+        )
+
+    def _prepared_image(
+        self,
+        reference: PageReference,
+        index: int | None,
+        write: Callable[[PageContent], ExpectedImage | None],
+        allows_covering: bool,
+        check_cancelled: CancelCheck,
+    ) -> PreparedEdit:
+        """Görsel, eklenen metinlerin altındaki içerikte değişir; metinler
+        sonra yeniden yazılır."""
+        page = reference.index
+        record = self._pages[page]
+        document, before = record.document, record.current
+        current = self._current_extract(page).path
+
+        with self._attempt(page) as attempt:
+            old = attempt.extract(before.base) if before.texts else current
+            expected = write(
+                read_page_content(
+                    document, reference, check_cancelled=check_cancelled
+                )
+            )
+            base = objects = document.objects(reference)
+            new = extract = attempt.extract(base)
+            check_image_edit(
+                old,
+                new,
+                index,
+                expected,
+                allows_covering=allows_covering,
+                check_cancelled=check_cancelled,
+            )
+
+            if before.texts:
+                objects = write_added_texts(
+                    document,
+                    base,
+                    before.texts,
+                    check_cancelled=check_cancelled,
+                )
+                extract = attempt.extract(objects)
+                check_added_texts(
+                    new,
+                    extract,
+                    before.texts,
+                    check_cancelled=check_cancelled,
+                )
+
+            return attempt.prepared(
+                PdfPageState(objects, before.rotate, base, before.texts),
+                extract,
+            )
+
     def commit(self, edit: PreparedEdit) -> PageReference:
         attempt = self._pending
 
@@ -552,6 +797,80 @@ class PdfDocumentEditor:
 
         for number, state in states.items():
             self._apply(number, state)
+
+    def release_unused(
+        self, changes: Iterable[PageChange], pages: Collection[PageId]
+    ) -> None:
+        for document, numbers in self._used(changes, pages).items():
+            document.release_unused(numbers)
+
+        for number, record in self._pages.items():
+            if (
+                not self._is_reachable(number, pages)
+                and record.current is not record.baseline
+            ):
+                # Bir daha gösterilmeyecek sayfa son halini tutmaz.
+                record.initial = record.baseline
+                self._apply(number, record.baseline)
+
+    @contextmanager
+    def sparing_unused(
+        self, changes: Iterable[PageChange], pages: Collection[PageId]
+    ) -> Iterator[None]:
+        with ExitStack() as stack:
+            for document, numbers in self._used(changes, pages).items():
+                stack.enter_context(document.sparing_unused(numbers))
+
+            yield
+
+    def _is_reachable(self, page: PageId, pages: Collection[PageId]) -> bool:
+        """Kaynağın sayfaları silinse de bütün değişiklikler atılınca geri
+        gelir."""
+        return page in pages or page < len(self.source_order)
+
+    def _used(
+        self, changes: Iterable[PageChange], pages: Collection[PageId]
+    ) -> dict[WorkingDocument, set[ObjectNumber]]:
+        used = {document: set() for document in self._documents}
+
+        for change in changes:
+            for state in (change.before, change.after):
+                self._use(used, change.page, state)
+
+        for number, record in self._pages.items():
+            self._use(used, number, record.baseline)
+
+            if self._is_reachable(number, pages):
+                self._use(used, number, record.initial)
+                self._use(used, number, record.current)
+
+        if self._pending is not None:
+            edit = self._pending.edit
+            self._use(used, edit.page, edit.after)
+
+        for copy in self._copies:
+            if not copy.owner.is_closed:
+                used[copy.owner].update(copy.owner.new_objects(copy.stream))
+
+        return used
+
+    def _use(
+        self,
+        used: Mapping[WorkingDocument, set[ObjectNumber]],
+        page: PageId,
+        state: PdfPageState,
+    ) -> None:
+        document = self._pages[page].document
+
+        if state.added is None:
+            state.added = document.new_objects(
+                state.objects.contents,
+                state.objects.resources,
+                state.base.contents,
+                state.base.resources,
+            )
+
+        used[document].update(state.added)
 
     def restore_all(self) -> None:
         self._drop_pending()
@@ -813,6 +1132,18 @@ def _open_document(
     source: Path,
 ) -> tuple[WorkingDocument, DocumentRefusalReason | None]:
     """Belge ve metnini değiştirmeye engel olan neden."""
+    document, restriction = _open_editable(source)
+
+    if not is_drawable(source):
+        document.close()
+        raise DocumentRefusedError(DocumentRefusalReason.UNDRAWABLE)
+
+    return document, restriction
+
+
+def _open_editable(
+    source: Path,
+) -> tuple[WorkingDocument, DocumentRefusalReason | None]:
     try:
         document = WorkingDocument.open(
             source, allow_encrypted=False, allow_signed=False

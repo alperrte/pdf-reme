@@ -50,6 +50,7 @@ _CAPTION_GAP = 18
 _NOTE_GAP = 8
 _BAR_WIDTH = 3
 _RADIUS = 8
+_MARK_RADIUS = 9
 _NO_PARENT = QModelIndex()
 
 
@@ -140,6 +141,8 @@ class PageList(QListView):
     page_opened = Signal(int)
     delete_requested = Signal()
     menu_requested = Signal(QPoint)
+    # Ctrl ile tekerlek: bir kademe büyüt (1) veya küçült (-1).
+    zoom_requested = Signal(int)
 
     def __init__(
         self,
@@ -206,6 +209,21 @@ class PageList(QListView):
         extra = scaled_text(_CAPTION_GAP) - _CAPTION_GAP
 
         return QSize(self._cell.width(), self._cell.height() + extra)
+
+    def set_sizes(self, cell: QSize, thumbnail: QSize) -> None:
+        """Görünümün başındaki sayfa yerinde kalır."""
+        rows = self._visible_rows()
+        self._cell, self.thumbnail = cell, thumbnail
+        self.scheduleDelayedItemsLayout()
+        self.executeDelayedItemsLayout()
+        self._center_grid()
+
+        if rows:
+            self.scrollTo(
+                self.model().index(rows[0]), self.ScrollHint.PositionAtTop
+            )
+
+        self.request_images()
 
     def refresh(self) -> None:
         self.scheduleDelayedItemsLayout()
@@ -308,15 +326,30 @@ class PageList(QListView):
     # Olaylar
 
     def resizeEvent(self, event: object) -> None:
+        self._center_grid()
+        super().resizeEvent(event)
+        self.request_images()
+
+    def _center_grid(self) -> None:
         if self.is_grid:
-            # Izgara ortalanır; kaydırma çubuğunun yeri hep ayrıdır.
+            # Kaydırma çubuğunun yeri hep ayrıdır.
             room = self.width() - self.verticalScrollBar().sizeHint().width()
             used = max(1, room // self._cell.width()) * self._cell.width()
             margin = max(0, (room - used) // 2)
             self.setViewportMargins(margin, 0, 0, 0)
 
-        super().resizeEvent(event)
-        self.request_images()
+    def wheelEvent(self, event: object) -> None:
+        step = event.angleDelta().y()
+
+        if (
+            self.is_grid
+            and step
+            and event.modifiers() & Qt.KeyboardModifier.ControlModifier
+        ):
+            self.zoom_requested.emit(1 if step > 0 else -1)
+            event.accept()
+        else:
+            super().wheelEvent(event)
 
     def showEvent(self, event: object) -> None:
         super().showEvent(event)
@@ -525,6 +558,9 @@ class _PageDelegate(QStyledItemDelegate):
         )
         painter.drawRect(area.adjusted(-1, -1, 1, 1))
 
+        if is_picked and self._view.is_grid:
+            _paint_mark(painter, area.topRight())
+
     def _paint_caption(
         self,
         painter: QPainter,
@@ -570,3 +606,18 @@ class _PageDelegate(QStyledItemDelegate):
             painter.setFont(note_font)
             painter.setPen(QColor(shades.muted))
             painter.drawText(QPointF(x + number_width + _NOTE_GAP, y), note)
+
+
+def _paint_mark(painter: QPainter, corner: QPointF) -> None:
+    """Seçili sayfanın köşesindeki onay işareti; renge bağlı kalmaz."""
+    shades = tones()
+    center = corner + QPointF(-_MARK_RADIUS - 5, _MARK_RADIUS + 5)
+    painter.setPen(QPen(PAPER, 1.5))
+    painter.setBrush(QColor(shades.selection))
+    painter.drawEllipse(center, _MARK_RADIUS, _MARK_RADIUS)
+    pen = QPen(PAPER, 2)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    painter.setPen(pen)
+    painter.drawPolyline(
+        [center + QPointF(x, y) for x, y in ((-4, 0), (-1, 3), (4, -3))]
+    )

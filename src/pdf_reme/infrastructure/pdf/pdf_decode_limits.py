@@ -18,6 +18,7 @@ _CHUNK_BYTES = 1024 * 1024
 _FLATE = (Name.FlateDecode, Name.Fl)
 _ASCII85 = (Name.ASCII85Decode, Name.A85)
 _ASCII_HEX = (Name.ASCIIHexDecode, Name.AHx)
+_SIMPLE_FILTERS = (*_FLATE, *_ASCII85, *_ASCII_HEX)
 _LZW = (Name.LZWDecode, Name.LZW)
 _RUN_LENGTH = (Name.RunLengthDecode, Name.RL)
 _DCT = (Name.DCTDecode, Name.DCT)
@@ -131,16 +132,11 @@ def decoded_size(stream, limit: int) -> int:
         filters = _filters(stream)
 
         for index, name in enumerate(filters):
-            if name in _FLATE:
-                if index == len(filters) - 1:
-                    return _inflated_size(data, limit)
+            if name in _FLATE and index == len(filters) - 1:
+                return _inflated_size(data, limit)
 
-                data = _inflate(data, limit)
-            elif name in _ASCII85:
-                data = base64.a85decode(data.split(_ASCII85_END)[0])
-            elif name in _ASCII_HEX:
-                digits = b"".join(data.split(_ASCII_HEX_END)[0].split())
-                data = bytes.fromhex(digits.decode("ascii"))
+            if name in _SIMPLE_FILTERS:
+                data = _opened(name, data, limit)
             elif name in _LZW or name in _RUN_LENGTH:
                 # Üstüne başka katman binen akış açılmadan ölçülemez.
                 if index < len(filters) - 1:
@@ -164,6 +160,32 @@ def decoded_size(stream, limit: int) -> int:
         return len(data)
     except _STREAM_ERRORS:
         return 0
+
+
+def last_filter_input(stream, limit: int) -> bytes:
+    """Son süzgece giren veri. Önündeki katmanlar en çok `limit` bayta kadar
+    açılır; açılamayan katmanda boş döner."""
+    data = stream.read_raw_bytes()
+
+    for name in _filters(stream)[:-1]:
+        if name not in _SIMPLE_FILTERS:
+            return b""
+
+        data = _opened(name, data, limit)
+
+    return bytes(data)
+
+
+def _opened(name: Name, data: bytes, limit: int) -> bytes | bytearray:
+    if name in _FLATE:
+        return _inflate(data, limit)
+
+    if name in _ASCII85:
+        return base64.a85decode(data.split(_ASCII85_END)[0])
+
+    digits = b"".join(data.split(_ASCII_HEX_END)[0].split())
+
+    return bytes.fromhex(digits.decode("ascii"))
 
 
 def _inflated_chunks(raw: bytes) -> Iterator[bytes]:

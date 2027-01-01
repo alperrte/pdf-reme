@@ -18,6 +18,7 @@ from pdf_reme.application.compression.errors import (
     CompressionError,
     CompressionErrorReason,
 )
+from pdf_reme.infrastructure.pdf.drawable_images import is_drawable
 from pdf_reme.infrastructure.pdf.page_drawing import draw_page
 from pdf_reme.infrastructure.pdf.pdf_source import (
     open_compressible_source,
@@ -67,8 +68,11 @@ def render_size(
     width_points: float,
     height_points: float,
     dpi: float,
+    *,
+    min_dpi: float = MIN_RASTER_DPI,
 ) -> tuple[int, int]:
-    """Sayfanın piksel boyutu; sınırı aşan sayfada DPI düşer."""
+    """Sayfanın piksel boyutu; sınırı aşan sayfada DPI en çok `min_dpi`
+    değerine düşer."""
     width = width_points * dpi / POINTS_PER_INCH
     height = height_points * dpi / POINTS_PER_INCH
     scale = min(
@@ -80,7 +84,7 @@ def render_size(
     if scale == 1.0:
         return max(1, round(width)), max(1, round(height))
 
-    if dpi * scale < MIN_RASTER_DPI:
+    if dpi * scale < min_dpi:
         raise raster_unavailable("Sayfa görüntüye çevrilemeyecek kadar büyük.")
 
     return max(1, int(width * scale)), max(1, int(height * scale))
@@ -97,7 +101,9 @@ def open_document(path: Path) -> Iterator[QPdfDocument]:
     # tutamaç bu yüzden burada açılıp kapatılır.
     file = QFile(str(path))
 
-    if not file.open(QIODevice.OpenModeFlag.ReadOnly):
+    if not is_drawable(path) or not file.open(
+        QIODevice.OpenModeFlag.ReadOnly
+    ):
         raise raster_unavailable("PDF görüntüye çevrilemedi.")
 
     document = QPdfDocument()

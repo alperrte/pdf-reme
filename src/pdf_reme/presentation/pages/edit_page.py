@@ -28,6 +28,7 @@ from pdf_reme.presentation.editor.document_state import (
     DocumentState,
     read_state,
 )
+from pdf_reme.presentation.editor.image_files import local_image
 from pdf_reme.presentation.editor.messages import explain
 from pdf_reme.presentation.editor.session_worker import SessionWorker
 from pdf_reme.presentation.editor.workspace import EditorWorkspace
@@ -427,15 +428,21 @@ class EditPage(QWidget):
         if choice is not None:
             pages, after = choice
             workspace.insert_pages(
-                Path(resolved), [page - 1 for page in pages], after
+                Path(resolved),
+                [page - 1 for page in pages],
+                after,
+                lambda: self._on_inserted(workspace, info),
             )
 
-            if info not in self._sources:
-                self._sources.append(info)
-                self._show_save_warning()
+    def _on_inserted(
+        self, workspace: EditorWorkspace, info: backend_gateway.PdfInfo
+    ) -> None:
+        if info not in self._sources:
+            self._sources.append(info)
+            self._show_save_warning()
 
-            if note := signature_note(tr, [info]):
-                workspace.notice.show_text(note, is_warning=True)
+        if note := signature_note(tr, [info]):
+            workspace.notice.show_text(note, is_warning=True)
 
     def _show_error(self, error: Exception) -> None:
         AppDialog.inform(
@@ -455,12 +462,15 @@ class EditPage(QWidget):
         self._busy_overlay.setGeometry(self.rect())
 
     def dragEnterEvent(self, event) -> None:
-        if not self.has_running_work() and _local_pdf_from_mime(
-            event.mimeData()
-        ):
+        mime = event.mimeData()
+
+        if not self.has_running_work() and _local_pdf_from_mime(mime):
             event.acceptProposedAction()
             self._drop_overlay.raise_()
             self._drop_overlay.show()
+        elif self._takes_image(mime):
+            # Bırakılacağı yer görünür kalır.
+            event.acceptProposedAction()
 
     def dragLeaveEvent(self, event) -> None:
         self._drop_overlay.hide()
@@ -472,3 +482,12 @@ class EditPage(QWidget):
             event.acceptProposedAction()
             # Soru penceresi, sürükleme bittikten sonra açılır.
             QTimer.singleShot(0, lambda: self.add_files([path]))
+        elif self._takes_image(event.mimeData()):
+            event.acceptProposedAction()
+            self._workspace.insert_image(
+                local_image(event.mimeData()),
+                self.mapToGlobal(event.position().toPoint()),
+            )
+
+    def _takes_image(self, mime: QMimeData) -> bool:
+        return self._workspace is not None and local_image(mime) is not None

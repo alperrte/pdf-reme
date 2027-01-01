@@ -14,6 +14,8 @@ class DocumentRefusalReason(str, Enum):
     CORRUPT = "corrupt"
     TOO_LARGE = "too_large"
     CHANGED = "changed"
+    # Belge sağlam olabilir; bir görseli güvenle çizilemez.
+    UNDRAWABLE = "undrawable"
 
 
 class DocumentRefusedError(Exception):

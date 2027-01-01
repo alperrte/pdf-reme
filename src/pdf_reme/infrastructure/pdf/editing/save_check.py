@@ -26,6 +26,8 @@ from pdf_reme.infrastructure.pdf.document_source import REPAIR_WARNING
 from pdf_reme.infrastructure.pdf.editing.document_comparison import (
     GraphComparison,
 )
+from pdf_reme.infrastructure.pdf.editing.page_comparison import page_streams
+from pdf_reme.infrastructure.pdf.editing.unused_objects import unused_objects
 from pdf_reme.infrastructure.pdf.pdf_image_usage import PDF_OBJECT_ERRORS
 from pdf_reme.infrastructure.pdf.pdf_page_renderer import (
     open_document,
@@ -37,6 +39,9 @@ from pdf_reme.infrastructure.pdf.structure_check import page_frame_difference
 from pdf_reme.infrastructure.pdf.syntax_check import has_new_syntax_problems
 
 _RENDER_DPI = 144
+# PDF'in izin verdiği en büyük sayfa (14400 pt) bu çözünürlükte karşılaştırılır;
+# sayfa denetimi de aynı sayfayı bu ayrıntıda görür.
+_MIN_RENDER_DPI = 20
 # qpdf kayıtta bunları kendisi yazar: xref ve dosya kimliği.
 _TRAILER_KEYS = frozenset(
     {
@@ -233,7 +238,14 @@ def _check_structure(
     # değiştirilemez.
     for index in edited:
         if not comparison.keeps_resources(
-            pages[index].get("/Resources"), changed[index].get("/Resources")
+            pages[index].get("/Resources"),
+            changed[index].get("/Resources"),
+            unused_objects(
+                pages[index].get("/Resources"),
+                page_streams(changed[index]),
+                pages[index].get("/Annots"),
+                check_cancelled,
+            ),
         ):
             _refuse(EditRefusalReason.UNSELECTED_CONTENT_CHANGED)
 
@@ -274,7 +286,11 @@ def _check_appearance(
     if expected.getAllText(0).text() != drawn.getAllText(index).text():
         _refuse(EditRefusalReason.TEXT_MISMATCH)
 
-    size = render_size(*visible_page_size(page), _RENDER_DPI)
+    size = render_size(
+        *visible_page_size(page),
+        _RENDER_DPI,
+        min_dpi=_MIN_RENDER_DPI,
+    )
 
     verified = render_page(expected, 0, size)
     # Büyük sayfada tek çizim saniyeler sürebilir.

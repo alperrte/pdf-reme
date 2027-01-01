@@ -215,6 +215,11 @@ broken.write_bytes(b"%PDF-1.4 bozuk")
 assert panel.load(str(broken)) == 0
 panel.clear()
 broken.unlink()
+
+# Uygulamayı kapatacak dosya hiç yüklenmez.
+from pdf_reme.presentation.widgets import pdf_thumbnail_panel
+pdf_thumbnail_panel.can_draw = lambda _: False
+assert panel.load(str(make_pdf("b.pdf", 3))) == 0
 """,
         tmp_path,
     )

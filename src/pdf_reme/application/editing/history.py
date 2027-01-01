@@ -31,12 +31,25 @@ class EditHistory(Generic[_Entry]):
         aynı hale döner."""
         return self._saved is self._current
 
-    def add(self, entry: _Entry) -> None:
+    @property
+    def done(self) -> tuple[_Entry, ...]:
+        return tuple(self._done)
+
+    @property
+    def undone(self) -> tuple[_Entry, ...]:
+        return tuple(self._undone)
+
+    def add(self, entry: _Entry) -> bool:
+        """Ulaşılamaz hale gelip atılan adım varsa True."""
+        is_forgotten = bool(self._undone)
         self._undone.clear()
         self._done.append(entry)
 
         if len(self._done) > self._limit:
             self._base = self._done.pop(0)
+            is_forgotten = True
+
+        return is_forgotten
 
     def undo(self) -> None:
         self._undone.append(self._done.pop())

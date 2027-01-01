@@ -124,3 +124,17 @@ def test_very_large_page_is_drawn_within_the_pixel_limit(images, sources):
 
     picture = images.find(sources[0], huge)
     assert picture.width() * picture.height() <= page_images._MAX_PIXELS
+
+
+def test_an_undrawable_file_is_reported_and_never_loaded(
+    images, sources, monkeypatch
+):
+    monkeypatch.setattr(page_images, "can_draw", lambda _: False)
+    monkeypatch.setattr(page_images, "QPdfDocument", None)
+    failed = []
+    images.failed.connect(failed.append)
+    images.want("pages", [(sources[0], SIZE)])
+    images.hold(sources[1])
+
+    assert failed == [sources[0]]
+    assert images.is_broken(sources[0])

@@ -70,3 +70,18 @@ def test_the_saved_state_can_become_the_oldest_reachable_one():
     history.undo()
 
     assert history.is_saved
+
+
+def test_reachable_entries_and_what_is_forgotten():
+    history = _history("a", "b", limit=2)
+    history.undo()
+
+    assert (history.done, history.undone) == (("a",), ("b",))
+    # Yinelenecek adım, ardından sınırı aşan en eski adım atılır.
+    assert history.add("c")
+    assert history.add("d")
+    assert (history.done, history.undone) == (("c", "d"), ())
+
+
+def test_nothing_is_forgotten_while_there_is_room():
+    assert not EditHistory(2).add("a")

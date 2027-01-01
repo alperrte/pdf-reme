@@ -14,6 +14,7 @@ from PySide6.QtPdf import (
 )
 
 from pdf_reme.application.editing.pages import RenderSource
+from pdf_reme.presentation.backend_gateway import can_draw
 
 # Değişen her sayfa ayrı bir dosyadır; hepsi açık tutulmaz.
 _OPEN_DOCUMENTS = 8
@@ -128,6 +129,10 @@ class PageImages(QObject):
         document = self._documents.get(source.path)
 
         if document is None:
+            # Hazır dosya da denetlenir: çizim uygulamanın içinde yapılır.
+            if not can_draw(source.path):
+                return None
+
             document = QPdfDocument(self)
 
             if (

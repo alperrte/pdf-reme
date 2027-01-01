@@ -1,7 +1,7 @@
 """Değişen komutların sayfaya veya yalnızca seçilen form kullanımına
 yazılması."""
 
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 
 from pikepdf import Array, Dictionary, Object, Stream
 
@@ -24,12 +24,14 @@ from pdf_reme.infrastructure.pdf.editing.content_patch import (
     patched_streams,
 )
 from pdf_reme.infrastructure.pdf.editing.fill_color import fill_operators
+from pdf_reme.infrastructure.pdf.editing.unused_objects import unused_objects
 from pdf_reme.infrastructure.pdf.editing.working_document import (
     PageObjects,
     WorkingDocument,
 )
 
 _RESOURCES = "/Resources"
+_DRAW = b"Do"
 # Kopyalanan akışın sıkıştırması kendisine aittir.
 _ENCODING_KEYS = ("/Length", "/Filter", "/DecodeParms", "/DL")
 _CONTENT_LIMIT = ContentLimits().content_bytes
@@ -53,9 +55,13 @@ class ContentScope:
         self.resources, self._owner = self._resources_of(path)
         self._streams = [decoded_stream(stream) for stream in self._stream_objects()]
 
+    @property
+    def streams(self) -> ContentStreams:
+        return ContentStreams(self._streams)
+
     def source_bytes(self, span: ContentSpan) -> tuple[bytes, ...]:
         """Komutun özgün baytları; geçtiği her akış için bir parça."""
-        return ContentStreams(self._streams).pieces(span)
+        return self.streams.pieces(span)
 
     def find(self, reference: ResourceReference) -> Object | None:
         """Kaynak bu içerikte adıyla kullanılabiliyorsa kendisi. Üst içerikten
@@ -75,7 +81,9 @@ class ContentScope:
         self, category: ResourceCategory, prefix: str
     ) -> Iterator[str]:
         """Sözlükte bulunmayan adlar, sırayla."""
-        return free_names(self.resources, category, prefix)
+        return free_names(
+            self.resources, category, prefix, self._document.retired_names
+        )
 
     def fill_operators(
         self, instruction: int, budget: ContentBudget
@@ -89,16 +97,17 @@ class ContentScope:
                 self._document, self._content, self._path[:depth]
             )
             drawn = self._forms[self._path[: depth + 1]].source.instruction
-            levels.append((ContentStreams(outer._streams), drawn))
+            levels.append((outer.streams, drawn))
 
-        levels.append((ContentStreams(self._streams), instruction))
+        levels.append((self.streams, instruction))
 
         return fill_operators(levels, budget)
 
     def write(self, patches: Sequence[Patch], additions: Additions) -> None:
         """İçteki form kopyalanır ve onu çizen `Do` kopyayı gösterir; bu,
         sayfanın kendi içeriğine kadar yinelenir. Formun, akışların ve kaynak
-        sözlüğünün öbür kullanımları değişmez."""
+        sözlüğünün öbür kullanımları değişmez. Düzenlemeyle çizilmez olan
+        görsel ve formlar yeni sözlüğe alınmaz."""
         path = self._path
 
         while path:
@@ -106,22 +115,29 @@ class ContentScope:
             copy = self._copied_form(path, patches, additions)
             path = path[:-1]
             name = next(
-                iter(
-                    free_names(
-                        self._resources_of(path)[0],
-                        ResourceCategory.XOBJECT,
-                        "Fm",
-                    )
+                free_names(
+                    self._resources_of(path)[0],
+                    ResourceCategory.XOBJECT,
+                    "Fm",
+                    self._document.retired_names,
                 )
             )
             patches = [Patch(form.source.span, b" %s Do " % name.encode())]
             additions = {ResourceCategory.XOBJECT: {name: copy}}
 
+        contents = self._objects.contents
+        streams = self._page_contents(patches)
         self._document.put(
             self._content.page.index,
             PageObjects(
-                self._page_contents(patches),
-                extended(self._resources_of(())[0], additions),
+                streams,
+                self._edited_resources(
+                    self._resources_of(())[0],
+                    additions,
+                    patches,
+                    _content_streams(contents),
+                    _content_streams(streams),
+                ),
             ),
         )
 
@@ -139,12 +155,11 @@ class ContentScope:
         return dictionary(self._objects.resources), ()
 
     def _stream_objects(self) -> list[Object]:
-        if self._path:
-            return [self._form(self._path)]
-
-        contents = self._objects.contents
-
-        return list(contents) if isinstance(contents, Array) else [contents]
+        return (
+            [self._form(self._path)]
+            if self._path
+            else _elements(self._objects.contents)
+        )
 
     def _form(self, path: FormPath) -> Stream:
         return self._document.resource(self._forms[path].resource)
@@ -153,22 +168,70 @@ class ContentScope:
         self, path: FormPath, patches: Sequence[Patch], additions: Additions
     ) -> Stream:
         form = self._form(path)
-        (data,) = patched_streams([decoded_stream(form)], patches)
+        old = decoded_stream(form)
+        (data,) = patched_streams([old], patches)
         copy = self._document.new_stream(data)
 
         for key, value in form.stream_dict.items():
             if key not in _ENCODING_KEYS:
                 copy.stream_dict[key] = value
 
-        copy.stream_dict[_RESOURCES] = extended(
-            self._resources_of(path)[0], additions
+        copy.stream_dict[_RESOURCES] = self._edited_resources(
+            self._resources_of(path)[0],
+            additions,
+            patches,
+            ContentStreams([old]),
+            ContentStreams([data]),
         )
 
         return copy
 
+    def _edited_resources(
+        self,
+        resources: Dictionary,
+        additions: Additions,
+        patches: Sequence[Patch],
+        old: ContentStreams,
+        new: ContentStreams,
+    ) -> Dictionary:
+        """Değişen içeriğin kendi sözlüğü."""
+        result = extended(resources, additions)
+
+        if not any(
+            _DRAW in piece
+            for patch in patches
+            for piece in old.pieces(patch.span)
+        ):
+            return result
+
+        unused = self._unused(resources, new)
+
+        # Baştan beri kullanılmayan ad düzenlemenin konusu değildir.
+        if unused and (dropped := unused - self._unused(resources, old)):
+            key = ResourceCategory.XOBJECT.value
+            result[key] = Dictionary(
+                {
+                    name: item
+                    for name, item in result[key].items()
+                    if name not in dropped
+                }
+            )
+            self._document.retired_names |= dropped
+
+        return result
+
+    def _unused(
+        self, resources: Dictionary, streams: ContentStreams
+    ) -> frozenset[str]:
+        page = self._document.page(self._content.page).obj
+
+        return unused_objects(
+            resources, streams, page.get("/Annots"), _keep_going
+        )
+
     def _page_contents(self, patches: Sequence[Patch]) -> Object:
         contents = self._objects.contents
-        old = list(contents) if isinstance(contents, Array) else [contents]
+        old = _elements(contents)
         parts = patched_streams([decoded_stream(stream) for stream in old], patches)
         streams = [
             stream if data is None else self._document.new_stream(data)
@@ -190,6 +253,20 @@ def dictionary(value: Object | None) -> Dictionary:
     return value if isinstance(value, Dictionary) else Dictionary()
 
 
+def _elements(contents: Object | None) -> list[Object | None]:
+    return list(contents) if isinstance(contents, Array) else [contents]
+
+
+def _content_streams(contents: Object | None) -> ContentStreams:
+    return ContentStreams(
+        [decoded_stream(stream) for stream in _elements(contents)]
+    )
+
+
+def _keep_going() -> None:
+    """Aynı içerik az önce okundu; kısa süren ikinci okuma kesilmez."""
+
+
 def extended(resources: Dictionary, additions: Additions) -> Dictionary:
     """Yalnızca yeni ad eklenmiş kopya; eski girdiler aynı nesnelerdir."""
     result = Dictionary(dict(resources.items()))
@@ -205,9 +282,12 @@ def extended(resources: Dictionary, additions: Additions) -> Dictionary:
 
 
 def free_names(
-    resources: Dictionary, category: ResourceCategory, prefix: str
+    resources: Dictionary,
+    category: ResourceCategory,
+    prefix: str,
+    retired: Collection[str] = (),
 ) -> Iterator[str]:
-    used = set(dictionary(resources.get(category.value)).keys())
+    used = {*dictionary(resources.get(category.value)).keys(), *retired}
     number = 0
 
     while True:
