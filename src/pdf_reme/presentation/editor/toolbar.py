@@ -25,11 +25,17 @@ from pdf_reme.presentation.editor.palette import tones
 from pdf_reme.presentation.stylesheet import scaled_text
 from pdf_reme.presentation.theme import get_theme_manager
 
-# Bu enlerden darda araçlar yazısız kalır veya "diğer" menüsüne iner.
-WIDE = 1180
-_LABELLED = 900
 _VERTICAL_SPACE = 18
 _NAME_WIDTH, _SHORT_NAME_WIDTH = 230, 118
+# Sığan ilk düzen kullanılır: belge adının eni, araçların yazısı var mı,
+# ikincil araçlar "diğer" menüsünde mi.
+_ARRANGEMENTS = (
+    (_NAME_WIDTH, True, False),
+    (_SHORT_NAME_WIDTH, True, False),
+    (_SHORT_NAME_WIDTH, True, True),
+    (_SHORT_NAME_WIDTH, False, False),
+    (_SHORT_NAME_WIDTH, False, True),
+)
 _PERCENT_WIDTH = 58
 _ZOOM_CHOICES = (50, 75, 100, 125, 150, 200)
 _CHEVRON = 10
@@ -241,10 +247,15 @@ class Toolbar(QFrame):
         self._adapt()
 
     def _adapt(self) -> None:
-        width = self.width()
-        is_wide = width >= scaled_text(WIDE)
-        is_labelled = width >= scaled_text(_LABELLED)
+        for arrangement in _ARRANGEMENTS:
+            self._arrange(*arrangement)
 
+            if self.layout().sizeHint().width() <= self.width():
+                return
+
+    def _arrange(
+        self, name_width: int, is_labelled: bool, is_compact: bool
+    ) -> None:
         for button in (
             self._tools[Tool.EDIT],
             self._tools[Tool.ADD],
@@ -254,12 +265,10 @@ class Toolbar(QFrame):
             button.set_labelled(is_labelled)
 
         for widget in self._extras:
-            widget.setVisible(is_wide)
+            widget.setVisible(not is_compact)
 
-        self._more.setVisible(not is_wide)
-        self._document.show_name(
-            self._name, _NAME_WIDTH if is_wide else _SHORT_NAME_WIDTH
-        )
+        self._more.setVisible(is_compact)
+        self._document.show_name(self._name, name_width)
 
     # ------------------------------------------------------------------
     # Menüler

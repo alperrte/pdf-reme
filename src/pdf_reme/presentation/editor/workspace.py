@@ -58,7 +58,7 @@ from pdf_reme.presentation.editor.session_worker import (
 from pdf_reme.presentation.editor.status_bar import StatusBar
 from pdf_reme.presentation.editor.text_editing import TextEditing
 from pdf_reme.presentation.editor.text_panel import TextPanel, panel_width
-from pdf_reme.presentation.editor.toolbar import WIDE, Toolbar
+from pdf_reme.presentation.editor.toolbar import Toolbar
 from pdf_reme.presentation.stylesheet import scaled_text
 
 _ZOOM_STEP = 1.15
@@ -66,6 +66,8 @@ _ZOOM_STEP = 1.15
 _OPENING_ZOOM = 0.7, 1.25
 _OPENING_MARGIN = 58
 _POINT_PIXELS = 96 / 72
+# Bundan dar pencerede özellik paneli açıkken sayfa şeridi daralır.
+_ROOMY = 1180
 
 _HINTS = {
     Tool.EDIT: "edit.hint.edit",
@@ -903,7 +905,7 @@ class EditorWorkspace(QWidget):
 
     @property
     def _is_narrow(self) -> bool:
-        return self.width() < scaled_text(WIDE)
+        return self.width() < scaled_text(_ROOMY)
 
     def _show_content_menu(
         self, position: QPoint, below: tuple[PageId, int] | None
