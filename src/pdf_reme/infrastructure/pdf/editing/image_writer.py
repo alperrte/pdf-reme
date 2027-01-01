@@ -16,7 +16,6 @@ from pdf_reme.application.editing.refusal import EditRefusedError
 from pdf_reme.domain.document.editability import EditabilityReason
 from pdf_reme.domain.document.geometry import Box, Matrix
 from pdf_reme.domain.document.occurrences import (
-    FormOccurrence,
     ImageOccurrence,
 )
 from pdf_reme.domain.document.page_content import PageContent
@@ -26,7 +25,6 @@ from pdf_reme.domain.document.source import (
     SourceReference,
 )
 from pdf_reme.domain.document.text import Color
-from pdf_reme.domain.document.values import DocumentValueError
 from pdf_reme.infrastructure.pdf.content.budget import (
     ContentBudget,
     ContentLimits,
@@ -65,6 +63,7 @@ from pdf_reme.infrastructure.pdf.editing.scope_writer import (
     extended,
     free_names,
 )
+from pdf_reme.infrastructure.pdf.editing.surrounding_clips import command_matrix
 from pdf_reme.infrastructure.pdf.editing.working_document import (
     PageObjects,
     WorkingDocument,
@@ -175,7 +174,7 @@ def carrier_target(
             break
 
         form = forms[target.path]
-        matrix = _command_matrix(document, form)
+        matrix = command_matrix(document, form)
 
         if matrix is None:
             break
@@ -185,22 +184,6 @@ def carrier_target(
         )
 
     return target
-
-
-def _command_matrix(
-    document: WorkingDocument, form: FormOccurrence
-) -> Matrix | None:
-    """`FormOccurrence.matrix`, formun kendi `/Matrix` değerini de içerir."""
-    own = document.resource(form.resource).get("/Matrix")
-
-    try:
-        return (
-            form.matrix
-            if own is None
-            else Matrix(*map(float, own)).inverse() @ form.matrix
-        )
-    except (DocumentValueError, TypeError, ValueError):
-        return None
 
 
 def _paints_only(
@@ -338,7 +321,11 @@ def insert_image(
     koyar. `color`, şablon görselin boyandığı renktir."""
     streams = stream_objects(base.contents)
     resources = dictionary(base.resources)
-    name = next(iter(free_names(resources, _XOBJECT, _IMAGE_PREFIX)))
+    name = next(
+        free_names(
+            resources, _XOBJECT, _IMAGE_PREFIX, document.retired_names
+        )
+    )
 
     if not _keeps_initial_state(streams, check_cancelled):
         opening, closing = isolation(streams, check_cancelled)

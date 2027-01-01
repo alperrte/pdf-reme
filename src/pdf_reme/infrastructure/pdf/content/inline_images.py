@@ -14,7 +14,10 @@ FULL_NAMES = {
     "/BPC": "/BitsPerComponent",
     "/CS": "/ColorSpace",
     "/IM": "/ImageMask",
+    "/D": "/Decode",
+    "/DP": "/DecodeParms",
     "/F": "/Filter",
+    "/I": "/Interpolate",
     "/L": "/Length",
 }
 _COMPONENTS = {

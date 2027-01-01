@@ -243,6 +243,7 @@ def _check_structure(
             unused_objects(
                 pages[index].get("/Resources"),
                 page_streams(changed[index]),
+                pages[index].get("/Annots"),
                 check_cancelled,
             ),
         ):

@@ -68,6 +68,9 @@ class WorkingDocument(OpenedDocument):
         self._recorded: list[Stream] | None = None
         # Aynı font veya görsel ikinci kez eklenince belge büyümez.
         self._shared: dict[Hashable, _SharedObject] = {}
+        # Sözlükten çıkarılan adlar. Başka bir nesneye verilselerdi kayıt
+        # denetimi özgün belgedeki adı yeni nesneyle karşılaştırırdı.
+        self.retired_names: set[str] = set()
 
     @property
     def pdf(self) -> pikepdf.Pdf:

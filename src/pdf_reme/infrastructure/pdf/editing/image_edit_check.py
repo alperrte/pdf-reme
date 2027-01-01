@@ -53,6 +53,7 @@ from pdf_reme.infrastructure.pdf.editing.image_block import (
     PATH_OPERATORS,
     RESTORE,
     SAVE,
+    STATE_OPERATORS,
     color_command,
     numbers,
 )
@@ -230,12 +231,20 @@ def _is_allowed(
 
 
 def _states(items: Sequence[Instruction]) -> list[tuple[str, object]]:
-    """Yere ilişkin olmayan komutlar sırasıyla aynı kalır."""
-    return [
-        (item.operator, item.operands)
-        for item in items
-        if item.operator not in _GEOMETRY | _PAINT
-    ]
+    """Yere ilişkin olmayan komutlar sırasıyla aynı kalır. Bloğun sonundaki
+    `Q`nun geri aldığı, görselden sonraki durum değişikliği kalkabilir."""
+    found = []
+    ignored = _GEOMETRY | _PAINT
+    is_block = [items[0].operator, items[-1].operator] == [SAVE, RESTORE]
+
+    for item in items:
+        if item.operator in _PAINT and is_block:
+            ignored |= STATE_OPERATORS
+
+        if item.operator not in ignored:
+            found.append((item.operator, item.operands))
+
+    return found
 
 
 def _has_data(

@@ -422,7 +422,7 @@
     "edit.image.refusal.hidden_layer": "Bu görsel gizlenebilen bir katmanda; düzenlenemiyor.",
     "edit.image.refusal.soft_mask_state": "Bu görselin saydamlığı sayfanın başka bir bölümüne bağlı. Yalnızca silinebilir veya dışarı aktarılabilir.",
     "edit.image.refusal.blended_image": "Bu görsel arkasındaki içerikle karışarak görünüyor; kopyası aynı görünmez.",
-    "edit.image.refusal.complex_clip": "Bu görsel düz kenarlı olmayan bir alana kırpılmış; bu işlem görünümünü bozar.",
+    "edit.image.refusal.complex_clip": "Bu görselin bir bölümünü, görselle birlikte taşınamayan bir kırpma alanı gizliyor; bu işlem görünümünü bozar.",
     "edit.image.refusal.unreadable_image": "Bu görselin verisi okunamıyor; bu işlem yapılamaz.",
     "edit.image.refusal.unsupported_structure": "Bu görsel belgede değiştirilemeyen bir yapıda duruyor.",
     "edit.image.refusal.damaged_content": "Bu sayfanın içeriği hasarlı; görsel güvenle değiştirilemiyor.",

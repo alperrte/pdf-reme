@@ -2,12 +2,16 @@
 
 import pikepdf
 import pytest
-from pikepdf import Dictionary, Name
+from pikepdf import Array, Dictionary, Name
 
 from pdf_reme.application.editing.images import ImageChange
 from pdf_reme.infrastructure.pdf.content.source_map import ContentStreams
 from pdf_reme.infrastructure.pdf.editing.unused_objects import unused_objects
-from tests.integration.editing_samples import open_session, write_document
+from tests.integration.editing_samples import (
+    make_form,
+    open_session,
+    write_document,
+)
 from tests.integration.image_samples import (
     BLUE,
     file_bytes,
@@ -18,6 +22,7 @@ from tests.integration.image_samples import (
     select,
 )
 
+BLUE_PICTURE = quarters(BLUE, BLUE, BLUE, BLUE)
 PHOTO = (200, 0, 0, 200, 100, 400)
 
 
@@ -95,31 +100,114 @@ def pdf():
         yield document
 
 
-@pytest.mark.parametrize(
-    ("has_resources", "expected"), [(True, {"/Im0"}), (False, set())]
-)
-def test_a_form_without_its_own_resources_keeps_every_name(
-    pdf, has_resources, expected
-):
+def unused(resources, content, annotations=None):
+    return unused_objects(
+        resources, ContentStreams([content]), annotations, lambda: None
+    )
+
+
+@pytest.mark.parametrize("kind", ["missing", "empty", "own"])
+def test_a_form_may_use_the_names_of_the_page(pdf, kind):
+    """Kendi `/XObject` sözlüğü olmayan formda görüntüleyiciler sayfanınkine
+    bakar."""
     form = pdf.make_stream(b"/Im0 Do")
     form.Subtype = Name.Form
 
-    if has_resources:
-        form.Resources = Dictionary()
+    if kind != "missing":
+        form.Resources = Dictionary(
+            {"/XObject": Dictionary(Im0=pdf.make_stream(b"other"))}
+            if kind == "own"
+            else {}
+        )
 
     resources = Dictionary(
-        XObject=Dictionary(Im0=pdf.make_stream(b""), Fm0=form)
+        XObject=Dictionary(
+            Im0=pdf.make_stream(b""), Im1=pdf.make_stream(b""), Fm0=form
+        )
     )
 
-    assert (
-        unused_objects(resources, ContentStreams([b"/Fm0 Do"]), lambda: None)
-        == expected
+    assert unused(resources, b"/Fm0 Do") == (
+        {"/Im0", "/Im1"} if kind == "own" else {"/Im1"}
     )
+
+
+def test_patterns_glyphs_and_masks_may_use_the_names_of_the_page(pdf):
+    def stream(name):
+        return pdf.make_stream(b"%s Do" % name)
+
+    resources = Dictionary(
+        XObject=Dictionary(
+            {f"/Im{index}": pdf.make_stream(b"") for index in range(4)}
+        ),
+        Pattern=Dictionary(P0=stream(b"/Im0")),
+        Font=Dictionary(
+            T3=Dictionary(
+                Subtype=Name.Type3, CharProcs=Dictionary(a=stream(b"/Im1"))
+            )
+        ),
+        ExtGState=Dictionary(
+            G0=Dictionary(SMask=Dictionary(G=stream(b"/Im2")))
+        ),
+    )
+
+    assert unused(resources, b"") == {"/Im3"}
+
+
+def test_an_unreadable_form_keeps_every_name(pdf):
+    form = pdf.make_stream(b"/Im0 Do (")
+    form.Subtype = Name.Form
+    resources = Dictionary(
+        XObject=Dictionary(Im1=pdf.make_stream(b""), Fm0=form)
+    )
+
+    assert not unused(resources, b"/Fm0 Do")
+
+
+@pytest.mark.parametrize("has_states", [False, True])
+@pytest.mark.parametrize("is_replaced", [False, True])
+def test_an_annotation_keeps_the_image_it_shares(
+    tmp_path, has_states, is_replaced
+):
+    """Açıklamanın görünümü sayfadaki görseli adıyla çiziyor."""
+
+    def build(pdf):
+        picture_page(("Im0", quarters(), PHOTO))(pdf)
+        appearance = make_form(pdf, b"100 0 0 100 0 0 cm /Im0 Do")
+        appearance.BBox = Array([0, 0, 100, 100])
+        pdf.pages[0].obj.Annots = Array(
+            [
+                Dictionary(
+                    Type=Name.Annot,
+                    Subtype=Name.Stamp,
+                    Rect=Array([400, 100, 500, 200]),
+                    F=4,
+                    AP=Dictionary(
+                        N=Dictionary(On=appearance)
+                        if has_states
+                        else appearance
+                    ),
+                )
+            ]
+        )
+
+    source = write_document(tmp_path / "source.pdf", build)
+
+    with open_session(source) as session:
+        session.change_image(
+            select(session),
+            ImageChange(
+                placement(session), session.load_image(file_bytes(BLUE_PICTURE))
+            )
+            if is_replaced
+            else None,
+        )
+        session.save_as(tmp_path / "result.pdf")
+
+    with pikepdf.open(tmp_path / "result.pdf") as pdf:
+        assert "/Im0" in pdf.pages[0].obj.Resources.XObject
 
 
 def test_unreadable_content_keeps_every_name(pdf):
     resources = Dictionary(XObject=Dictionary(Im1=pdf.make_stream(b"")))
 
-    assert not unused_objects(
-        resources, ContentStreams([b"/Im0 Do ("]), lambda: None
-    )
+    assert not unused(resources, b"/Im0 Do (")

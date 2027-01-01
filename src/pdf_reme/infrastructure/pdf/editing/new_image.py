@@ -11,6 +11,7 @@ from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
 
+import numpy as np
 from pikepdf import Array, Dictionary, Name
 from PIL import Image, ImageCms
 
@@ -183,10 +184,11 @@ def _read(source: Path | bytes) -> bytes:
 
 def _loaded(data: bytes, image: Image.Image) -> NewImage:
     format = _FORMATS[image.format]
-    orientation = image.getexif().get(_ORIENTATION_TAG, 1)
     profile = _profile(image)
     adobe = "adobe" in image.info
     image.load()
+    # Pillow TIFF'i yüklerken kendisi çevirir ve etiketi kaldırır.
+    orientation = image.getexif().get(_ORIENTATION_TAG, 1)
 
     if format is ImageFormat.JPEG and image.mode in _COMPONENTS:
         samples = ImageSamples(
@@ -199,12 +201,12 @@ def _loaded(data: bytes, image: Image.Image) -> NewImage:
             is_inverted=image.mode == "CMYK" and adobe,
             profile=_matching(profile, image.mode),
         )
-        color, mask = image, None
+        color, alpha = image, None
     else:
         color, alpha = _separated(image)
         samples = _png_samples(color, _matching(profile, color.mode))
-        mask = alpha and _png_samples(alpha, None)
 
+    mask = alpha and _png_samples(alpha, None)
     matrix = _ORIENTATIONS.get(orientation, _ORIENTATIONS[1])
     is_turned = not matrix.a
 
@@ -213,7 +215,7 @@ def _loaded(data: bytes, image: Image.Image) -> NewImage:
         image.width if is_turned else image.height,
         format,
         mask is not None,
-        _picture(image, orientation),
+        _picture(color, alpha, orientation),
         matrix,
         FileImage(samples, mask, sha256(data).digest()),
     )
@@ -279,7 +281,7 @@ def _separated(image: Image.Image) -> tuple[Image.Image, Image.Image | None]:
         return image, None
 
     if image.mode.startswith(("I", "F")):
-        return _eight_bit(image), None
+        return _eight_bit(image), _hidden_gray(image)
 
     if image.mode in {"CMYK", "YCbCr", "LAB", "HSV"}:
         return image.convert("RGB"), None
@@ -295,17 +297,30 @@ def _separated(image: Image.Image) -> tuple[Image.Image, Image.Image | None]:
     )
 
 
+def _hidden_gray(image: Image.Image) -> Image.Image | None:
+    """16 bitlik gri PNG'de tek bir ton saydam olabilir."""
+    hidden = image.info.get("transparency")
+
+    if not isinstance(hidden, int):
+        return None
+
+    return Image.fromarray(
+        np.where(np.asarray(image) == hidden, 0, 255).astype(np.uint8)
+    )
+
+
 def _eight_bit(image: Image.Image) -> Image.Image:
     """16 bitlik gri: üst baytlar. Kayan noktalı görselin aralığı bilinmez."""
     if image.mode == "F":
         raise EditRefusedError(EditRefusalReason.IMAGE_UNREADABLE)
 
-    low, high = image.getextrema()
+    wide = image.convert("I")
+    low, high = wide.getextrema()
 
     if low < 0 or high > 0xFFFF:
         raise EditRefusedError(EditRefusalReason.IMAGE_UNREADABLE)
 
-    return image.convert("I").point(lambda value: value / 257).convert("L")
+    return wide.point(lambda value: value / 257).convert("L")
 
 
 def _png_samples(image: Image.Image, profile: bytes | None) -> ImageSamples:
@@ -362,14 +377,24 @@ def _matching(profile: bytes | None, mode: str) -> bytes | None:
     return profile if profile and profile[16:20] == space else None
 
 
-def _picture(image: Image.Image, orientation: int) -> Picture:
-    small = image.copy()
-    small.thumbnail((PICTURE_SIDE, PICTURE_SIDE))
-    transposed = _transposed(
-        _eight_bit(small) if small.mode.startswith("I") else small, orientation
-    ).convert("RGBA")
+def _picture(
+    color: Image.Image, alpha: Image.Image | None, orientation: int
+) -> Picture:
+    small = _reduced(color).convert("RGB")
+
+    if alpha is not None:
+        small.putalpha(_reduced(alpha))
+
+    transposed = _transposed(small, orientation).convert("RGBA")
 
     return Picture(transposed.width, transposed.height, transposed.tobytes())
+
+
+def _reduced(image: Image.Image) -> Image.Image:
+    small = image.copy()
+    small.thumbnail((PICTURE_SIDE, PICTURE_SIDE))
+
+    return small
 
 
 def _transposed(image: Image.Image, orientation: int) -> Image.Image:

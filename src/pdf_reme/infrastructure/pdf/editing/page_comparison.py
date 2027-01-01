@@ -1,5 +1,6 @@
 """Sayfanın iki halinin bayt ve kaynak düzeyinde karşılaştırılması."""
 
+import re
 from collections.abc import Callable, Collection, Iterator, Sequence
 from dataclasses import dataclass
 
@@ -27,7 +28,7 @@ _FORM_COPY_KEYS = frozenset(
     {_RESOURCES, "/Length", "/Filter", "/DecodeParms", "/DL"}
 )
 _DRAW = "Do"
-_WHITE_SPACE = b"\0\t\n\f\r "
+_BLANK = re.compile(rb"(?:[\0\t\n\f\r ]|%[^\r\n]*+)*+")
 _TEXT_OPERATORS = {
     "Tj": frozenset({"TJ", "Tf"}),
     "TJ": frozenset({"TJ", "Tf"}),
@@ -106,7 +107,12 @@ def content_change(
     def keeps_resources() -> bool:
         return comparison.keeps_resources(
             *resources,
-            unused_objects(resources[0], streams[1], check_cancelled),
+            unused_objects(
+                resources[0],
+                streams[1],
+                old.page.get("/Annots"),
+                check_cancelled,
+            ),
         )
 
     streams = [page_streams(side.page) for side in (old, new)]
@@ -191,14 +197,13 @@ def _gaps(
     old: bytes, new: bytes, changed: Sequence[Instruction]
 ) -> Iterator[bytes | None]:
     """Yeni içerikte komutların yerini alan baytlar; eski içeriğin kalanı
-    sırasıyla ve eksiksiz bulunamazsa None. Aralarında yalnızca boşluk olan
-    komutlar tek komut sayılır: o boşluk yazılanların içinde de geçer."""
+    sırasıyla ve eksiksiz bulunamazsa None. Aralarında yalnızca boşluk veya
+    yorum olan komutlar tek komut sayılır: boşluk yazılanların içinde de
+    geçer, yorum ise görünmez."""
     edges = [0]
 
     for item in changed:
-        if len(edges) > 1 and not old[edges[-1] : item.start].strip(
-            _WHITE_SPACE
-        ):
+        if len(edges) > 1 and _BLANK.fullmatch(old, edges[-1], item.start):
             edges.pop()
         else:
             edges.append(item.start)

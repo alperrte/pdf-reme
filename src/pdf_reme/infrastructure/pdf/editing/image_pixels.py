@@ -4,7 +4,7 @@ Renk uzayı, maske ve süzgeçler PDFium'a bırakılır: görsel boş sayfaya pi
 piksel çizilir. Çizimin örnekleri aynen verdiği testlerle doğrulanır."""
 
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from itertools import count
 from math import ceil, hypot
 from pathlib import Path
@@ -66,11 +66,20 @@ _FORMATS = {
     "/CCITTFaxDecode": ImageFormat.FAX,
     "/CCF": ImageFormat.FAX,
 }
-_SHORT_NAMES = {
+_SHORT_SPACES = {
     "/G": Name.DeviceGray,
     "/RGB": Name.DeviceRGB,
     "/CMYK": Name.DeviceCMYK,
     "/I": Name.Indexed,
+}
+_SHORT_FILTERS = {
+    "/AHx": Name.ASCIIHexDecode,
+    "/A85": Name.ASCII85Decode,
+    "/LZW": Name.LZWDecode,
+    "/Fl": Name.FlateDecode,
+    "/RL": Name.RunLengthDecode,
+    "/CCF": Name.CCITTFaxDecode,
+    "/DCT": Name.DCTDecode,
 }
 _DATA_MARK = re.compile(rb"(?<=[\s\])>])ID(?=\s)")
 _JPEG_START = b"\xff\xd8"
@@ -416,10 +425,12 @@ def _inline_stream(
         name = FULL_NAMES.get(key, key)
 
         if name == "/ColorSpace":
-            value = _full_color_space(value)
+            value = _full_names(value, _SHORT_SPACES)
 
             if isinstance(value, Name):
                 value = spaces.get(str(value), value)
+        elif name == "/Filter":
+            value = _full_names(value, _SHORT_FILTERS)
 
         if name != "/Length":
             result[name] = value
@@ -442,11 +453,11 @@ def _inline_parts(raw: bytes) -> tuple[Dictionary, bytes]:
     raise ValueError("Görselin verisi bulunamadı.")
 
 
-def _full_color_space(value: Object) -> Object:
+def _full_names(value: Object, names: Mapping[str, Name]) -> Object:
     if isinstance(value, Name):
-        return _SHORT_NAMES.get(str(value), value)
+        return names.get(str(value), value)
 
-    return Array([_full_color_space(item) for item in value]) if isinstance(
+    return Array([_full_names(item, names) for item in value]) if isinstance(
         value, Array
     ) else value
 

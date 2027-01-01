@@ -422,7 +422,7 @@
     "edit.image.refusal.hidden_layer": "This image is on a layer that can be hidden, so it can't be edited.",
     "edit.image.refusal.soft_mask_state": "The transparency of this image depends on another part of the page. It can only be deleted or exported.",
     "edit.image.refusal.blended_image": "This image blends with what is behind it, so a copy wouldn't look the same.",
-    "edit.image.refusal.complex_clip": "This image is clipped to an irregular shape, and this action would change how it looks.",
+    "edit.image.refusal.complex_clip": "Part of this image is hidden by a clipping area that does not belong to the image, and this action would change how it looks.",
     "edit.image.refusal.unreadable_image": "The data of this image can't be read, so this can't be done.",
     "edit.image.refusal.unsupported_structure": "This image is stored in a way that can't be changed.",
     "edit.image.refusal.damaged_content": "The content of this page is damaged, so the image can't be changed safely.",

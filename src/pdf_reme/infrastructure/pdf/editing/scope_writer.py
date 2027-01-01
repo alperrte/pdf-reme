@@ -1,7 +1,7 @@
 """Değişen komutların sayfaya veya yalnızca seçilen form kullanımına
 yazılması."""
 
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 
 from pikepdf import Array, Dictionary, Object, Stream
 
@@ -81,7 +81,9 @@ class ContentScope:
         self, category: ResourceCategory, prefix: str
     ) -> Iterator[str]:
         """Sözlükte bulunmayan adlar, sırayla."""
-        return free_names(self.resources, category, prefix)
+        return free_names(
+            self.resources, category, prefix, self._document.retired_names
+        )
 
     def fill_operators(
         self, instruction: int, budget: ContentBudget
@@ -113,12 +115,11 @@ class ContentScope:
             copy = self._copied_form(path, patches, additions)
             path = path[:-1]
             name = next(
-                iter(
-                    free_names(
-                        self._resources_of(path)[0],
-                        ResourceCategory.XOBJECT,
-                        "Fm",
-                    )
+                free_names(
+                    self._resources_of(path)[0],
+                    ResourceCategory.XOBJECT,
+                    "Fm",
+                    self._document.retired_names,
                 )
             )
             patches = [Patch(form.source.span, b" %s Do " % name.encode())]
@@ -130,7 +131,7 @@ class ContentScope:
             self._content.page.index,
             PageObjects(
                 streams,
-                _edited_resources(
+                self._edited_resources(
                     self._resources_of(())[0],
                     additions,
                     patches,
@@ -175,7 +176,7 @@ class ContentScope:
             if key not in _ENCODING_KEYS:
                 copy.stream_dict[key] = value
 
-        copy.stream_dict[_RESOURCES] = _edited_resources(
+        copy.stream_dict[_RESOURCES] = self._edited_resources(
             self._resources_of(path)[0],
             additions,
             patches,
@@ -184,6 +185,49 @@ class ContentScope:
         )
 
         return copy
+
+    def _edited_resources(
+        self,
+        resources: Dictionary,
+        additions: Additions,
+        patches: Sequence[Patch],
+        old: ContentStreams,
+        new: ContentStreams,
+    ) -> Dictionary:
+        """Değişen içeriğin kendi sözlüğü."""
+        result = extended(resources, additions)
+
+        if not any(
+            _DRAW in piece
+            for patch in patches
+            for piece in old.pieces(patch.span)
+        ):
+            return result
+
+        unused = self._unused(resources, new)
+
+        # Baştan beri kullanılmayan ad düzenlemenin konusu değildir.
+        if unused and (dropped := unused - self._unused(resources, old)):
+            key = ResourceCategory.XOBJECT.value
+            result[key] = Dictionary(
+                {
+                    name: item
+                    for name, item in result[key].items()
+                    if name not in dropped
+                }
+            )
+            self._document.retired_names |= dropped
+
+        return result
+
+    def _unused(
+        self, resources: Dictionary, streams: ContentStreams
+    ) -> frozenset[str]:
+        page = self._document.page(self._content.page).obj
+
+        return unused_objects(
+            resources, streams, page.get("/Annots"), _keep_going
+        )
 
     def _page_contents(self, patches: Sequence[Patch]) -> Object:
         contents = self._objects.contents
@@ -219,39 +263,6 @@ def _content_streams(contents: Object | None) -> ContentStreams:
     )
 
 
-def _edited_resources(
-    resources: Dictionary,
-    additions: Additions,
-    patches: Sequence[Patch],
-    old: ContentStreams,
-    new: ContentStreams,
-) -> Dictionary:
-    """Değişen içeriğin kendi sözlüğü."""
-    result = extended(resources, additions)
-
-    if not any(
-        _DRAW in piece for patch in patches for piece in old.pieces(patch.span)
-    ):
-        return result
-
-    unused = unused_objects(resources, new, _keep_going)
-
-    # Baştan beri kullanılmayan ad düzenlemenin konusu değildir.
-    if unused and (
-        dropped := unused - unused_objects(resources, old, _keep_going)
-    ):
-        key = ResourceCategory.XOBJECT.value
-        result[key] = Dictionary(
-            {
-                name: item
-                for name, item in result[key].items()
-                if name not in dropped
-            }
-        )
-
-    return result
-
-
 def _keep_going() -> None:
     """Aynı içerik az önce okundu; kısa süren ikinci okuma kesilmez."""
 
@@ -271,9 +282,12 @@ def extended(resources: Dictionary, additions: Additions) -> Dictionary:
 
 
 def free_names(
-    resources: Dictionary, category: ResourceCategory, prefix: str
+    resources: Dictionary,
+    category: ResourceCategory,
+    prefix: str,
+    retired: Collection[str] = (),
 ) -> Iterator[str]:
-    used = set(dictionary(resources.get(category.value)).keys())
+    used = {*dictionary(resources.get(category.value)).keys(), *retired}
     number = 0
 
     while True:

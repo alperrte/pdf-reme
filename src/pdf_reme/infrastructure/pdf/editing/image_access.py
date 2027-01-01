@@ -48,6 +48,7 @@ from pdf_reme.infrastructure.pdf.editing.image_writer import (
     page_images,
 )
 from pdf_reme.infrastructure.pdf.editing.scope_writer import dictionary
+from pdf_reme.infrastructure.pdf.editing.surrounding_clips import is_cut
 from pdf_reme.infrastructure.pdf.editing.working_document import (
     WorkingDocument,
 )
@@ -76,7 +77,7 @@ _DECODED = frozenset(
     {ImageAction.CROP, ImageAction.DUPLICATE, ImageAction.EXPORT}
 )
 
-# Dosyaya taşınamayan görünüm: dikdörtgen olmayan çerçeve ve sayfadaki maske.
+# Dosyaya taşınamayan görünüm: görselle taşınmayan kırpma alanı ve sayfadaki maske.
 _UNREPRODUCED = frozenset({Reason.COMPLEX_CLIP, Reason.SOFT_MASK_STATE})
 
 
@@ -137,6 +138,14 @@ def image_refusals(
             refuse(_PLACED, Reason.INVALID_GEOMETRY)
         elif crop[1]:
             refuse(_FRAMED, Reason.COMPLEX_CLIP)
+        elif is_cut(
+            document,
+            content,
+            image,
+            ImagePlacement(image.matrix, crop[0]).outline,
+            check_cancelled,
+        ):
+            refuse(_COPIED, Reason.COMPLEX_CLIP)
 
     return {
         action: frozenset(reasons)
@@ -338,7 +347,7 @@ def write_image(
     if mode is ExportMode.VISIBLE:
         reasons = image_refusals(
             document, content, occurrence, check_cancelled
-        ).get(ImageAction.CROP, frozenset())
+        ).get(ImageAction.DUPLICATE, frozenset())
 
         if reasons & _UNREPRODUCED:
             raise EditRefusedError(*(reasons & _UNREPRODUCED))

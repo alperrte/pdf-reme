@@ -116,13 +116,15 @@ def test_data_after_the_first_picture_is_dropped(blank):
     assert raw.endswith(b"\xff\xd9")
 
 
+@pytest.mark.parametrize("kind", ["JPEG", "PNG", "TIFF", "WEBP"])
 @pytest.mark.parametrize("orientation", range(1, 9))
-def test_camera_orientation(blank, orientation):
+def test_camera_orientation(blank, orientation, kind):
     """Telefonun yan kaydettiği fotoğraf doğru yönde görünür."""
     exif = Image.Exif()
     exif[0x0112] = orientation
     stored = quarters(size=64).resize((64, 32))
-    data = file_bytes(stored, "JPEG", exif=exif, quality=95)
+    options = {} if kind == "TIFF" else {"quality": 95}
+    data = file_bytes(stored, kind, exif=exif, **options)
     image, _, _, pixels = inserted(blank, data)
 
     with Image.open(BytesIO(data)) as opened:
@@ -187,6 +189,18 @@ def test_sixteen_bit_gray(blank):
     _, _, _, pixels = inserted(blank, file_bytes(Image.fromarray(values)))
 
     assert is_near(color_at(pixels, 200, 500), (128, 128, 128), 2)
+
+
+def test_a_transparent_shade_of_sixteen_bit_gray(blank):
+    values = np.full((20, 20), 0x8000, np.uint16)
+    values[:, :10] = 0x1234
+    image, _, _, pixels = inserted(
+        blank, file_bytes(Image.fromarray(values), transparency=0x1234)
+    )
+
+    assert image.has_transparency
+    assert is_near(color_at(pixels, 110, 500), (255, 255, 255), 2)
+    assert is_near(color_at(pixels, 290, 500), (128, 128, 128), 2)
 
 
 def test_cmyk_jpeg(blank):

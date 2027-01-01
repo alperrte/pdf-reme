@@ -36,6 +36,7 @@ STATE_OPERATORS = frozenset(
     {"gs", "w", "J", "j", "M", "d", "ri", "i"}
     | {"g", "G", "rg", "RG", "k", "K", "cs", "CS", "sc", "SC", "scn", "SCN"}
 )
+_AFTER_IMAGE = STATE_OPERATORS | {CONCAT}
 # Birim kareye oranla; bundan küçük sapma yuvarlamadır.
 _TOLERANCE = 1e-4
 # Bir görselin çevresinde bundan çok komut varsa blok onun değildir.
@@ -238,6 +239,10 @@ class _BlockScanner:
             self._open_marks -= 1
             return
 
+        # Görselden sonra değişen durumu bloğun kapanışı geri alır.
+        if item.operands is not None and item.operator in _AFTER_IMAGE:
+            return
+
         if item.operator != RESTORE or self._open_marks:
             self.finish()
             return
@@ -302,7 +307,7 @@ def _described(
                             b"\n".join(
                                 data[part.start : part.end] for part in path
                             ),
-                            _polygon(path[:-2]),
+                            polygon(path[:-2]),
                         )
                     )
                     path = []
@@ -326,7 +331,7 @@ def _described(
     )
 
 
-def _polygon(path: list[Instruction]) -> tuple[Point, ...] | None:
+def polygon(path: list[Instruction]) -> tuple[Point, ...] | None:
     operators = "".join(item.operator for item in path)
 
     if operators == RECTANGLE:

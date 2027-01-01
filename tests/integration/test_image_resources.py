@@ -242,6 +242,68 @@ def test_an_inline_image(tmp_path):
     assert is_near(color_at(render(tmp_path / "replaced.pdf"), 165, 515), BLUE)
 
 
+@pytest.mark.parametrize("is_predicted", [False, True])
+def test_an_inline_image_with_short_names_is_copied(tmp_path, is_predicted):
+    """`/D` ve `/DP` yalnız satır içi görselde geçerli kısaltmalardır."""
+    rows = np.asarray(quarters(size=16)).reshape(16, 48)
+
+    if is_predicted:
+        # PNG "Up": her satırın üsttekinden farkı.
+        steps = np.diff(rows, axis=0, prepend=np.zeros((1, 48), np.uint8))
+        data = b"".join(b"\x02" + step.tobytes() for step in steps)
+        names = b"/DP [<</Predictor 15 /Colors 3 /Columns 16>>]"
+    else:
+        data = (255 - rows).tobytes()
+        names = b"/D [1 0 1 0 1 0]"
+
+    command = (
+        b"q 100 0 0 100 100 400 cm BI /W 16 /H 16 /CS /RGB /BPC 8 /F [/Fl] "
+        b"%s /I false ID %s EI Q" % (names, zlib.compress(data))
+    )
+    source = write_document(
+        tmp_path / "source.pdf", lambda pdf: add_page(pdf, command)
+    )
+
+    with open_session(source) as session:
+        copied = session.copy_image(select(session))
+        session.insert_image(
+            0,
+            copied,
+            ImagePlacement(
+                copied.placement.matrix @ Matrix.translation(200, 0)
+            ),
+        )
+        session.save_as(tmp_path / "result.pdf")
+        session.export_image(
+            select(session), ExportMode.ORIGINAL, tmp_path / "image.png"
+        )
+
+    pixels = render(tmp_path / "result.pdf")
+    assert is_near(color_at(pixels, 110, 490), RED)
+    assert np.allclose(pixels[:, 100:200], pixels[:, 300:400], atol=2)
+
+    with Image.open(tmp_path / "image.png") as exported:
+        assert is_near(exported.convert("RGB").getpixel((0, 0)), RED, 1)
+
+
+def test_comments_around_the_image(tmp_path):
+    command = (
+        b"% before\nq %% Do /Im0 Do Q\n200 0 0 200 100 400 cm % place\r"
+        b"/Im0 Do % after\nQ % end"
+    )
+    source = write_document(
+        tmp_path / "source.pdf", picture_page(("Im0", quarters(), command))
+    )
+
+    with open_session(source) as session:
+        change(session, by=Matrix.translation(50, 0))
+        session.save_as(tmp_path / "result.pdf")
+
+    pixels = render(tmp_path / "result.pdf")
+    assert is_near(color_at(pixels, 160, 590), RED)
+    assert is_near(color_at(pixels, 110, 590), WHITE)
+
+
 def test_transparency_moves_with_the_image(tmp_path):
     source = write_document(tmp_path / "source.pdf", rgba_page())
     result = tmp_path / "result.pdf"
@@ -358,6 +420,128 @@ def test_a_shaped_clip_follows_but_is_not_recropped(tmp_path):
     pixels = render(tmp_path / "result.pdf")
     assert is_near(color_at(pixels, 210, 540), WHITE)
     assert is_near(color_at(pixels, 290, 500), RED)
+
+
+def test_a_state_change_after_the_image_does_not_hide_its_clip(tmp_path):
+    command = (
+        b"q 100 400 100 200 re W n 200 0 0 200 100 400 cm /Im0 Do 0 g Q"
+    )
+    source = write_document(
+        tmp_path / "source.pdf", picture_page(("Im0", quarters(), command))
+    )
+
+    with open_session(source) as session:
+        assert placement(session).crop == Box(0, 0, 0.5, 1)
+        change(session, by=Matrix.translation(200, 0))
+        session.save_as(tmp_path / "result.pdf")
+
+    pixels = render(tmp_path / "result.pdf")
+    assert is_near(color_at(pixels, 310, 590), RED)
+    assert is_near(color_at(pixels, 490, 590), WHITE)
+
+
+@pytest.mark.parametrize(
+    ("area", "is_cut"),
+    [
+        (b"100 400 100 200 re", True),
+        (b"100 400 m 300 400 l 200 600 l h", True),
+        (b"100 400 50 200 re 150 400 150 200 re", True),
+        (b"0 0 595 842 re", False),
+        # Tarayıcıların yuvarladığı sayfa alanı görselden kıl payı küçüktür.
+        (b"100.2 400 199.6 200 re", False),
+    ],
+)
+@pytest.mark.parametrize("is_in_form", [False, True])
+def test_a_clip_shared_with_other_content_is_not_revealed(
+    tmp_path, area, is_cut, is_in_form
+):
+    """Görselle taşınmayan kırpma: kopya ve görünen hâl gizli bölümü
+    gösterirdi."""
+    photo = draw("Im0", 200, 0, 0, 200, 100, 400)
+
+    def build(pdf):
+        objects = {"Im0": image_object(pdf, quarters())}
+        drawing = photo
+
+        if is_in_form:
+            form = make_form(
+                pdf,
+                photo,
+                Resources=Dictionary(XObject=Dictionary(**objects)),
+            )
+            objects, drawing = {"Fm0": form}, b"/Fm0 Do"
+
+        add_page(
+            pdf,
+            b"q %s W n 0 0 5 5 re f %s Q" % (area, drawing),
+            xobjects=objects,
+        )
+
+    source = write_document(tmp_path / "source.pdf", build)
+
+    with open_session(source) as session:
+        refusals = session.describe_image(select(session)).refusals
+        target = tmp_path / "seen.png"
+
+        if not is_cut:
+            assert not refusals
+            session.export_image(select(session), ExportMode.VISIBLE, target)
+            return
+
+        assert refusals == {
+            ImageAction.DUPLICATE: {EditabilityReason.COMPLEX_CLIP}
+        }
+
+        with pytest.raises(EditRefusedError):
+            session.export_image(select(session), ExportMode.VISIBLE, target)
+
+        assert not target.exists()
+
+
+@pytest.mark.parametrize("name", ["Im1", "Im2"])
+@pytest.mark.parametrize("second", ["replace", "insert"])
+def test_a_removed_name_is_not_given_to_another_image(tmp_path, name, second):
+    """Kayıt denetimi özgün belgedeki adı aynı adlı yeni nesneyle
+    karşılaştırır."""
+    source = write_document(
+        tmp_path / "source.pdf",
+        picture_page((name, quarters(), (200, 0, 0, 200, 100, 400))),
+    )
+
+    with open_session(source) as session:
+        replacement(session)
+
+        if second == "replace":
+            replacement(session, color=GREEN)
+        else:
+            session.insert_image(
+                0,
+                session.load_image(file_bytes(STRIPES)),
+                ImagePlacement(Matrix(50, 0, 0, 50, 400, 200)),
+            )
+
+        session.save_as(tmp_path / "result.pdf")
+
+
+@pytest.mark.parametrize("name", ["Fm1", "Fm2"])
+def test_a_removed_form_name_is_not_reused(tmp_path, name):
+    def build(pdf):
+        form = make_form(
+            pdf,
+            draw("Im0", 200, 0, 0, 200, 100, 400) + b" 0 0 5 5 re f",
+            Resources=Dictionary(
+                XObject=Dictionary(Im0=image_object(pdf, quarters()))
+            ),
+        )
+        add_page(pdf, b"/%s Do" % name.encode(), xobjects={name: form})
+
+    source = write_document(tmp_path / "source.pdf", build)
+
+    with open_session(source) as session:
+        for _ in range(3):
+            change(session, by=Matrix.translation(10, 0))
+
+        session.save_as(tmp_path / "result.pdf")
 
 
 def test_a_clip_that_also_frames_text_stays(tmp_path):
