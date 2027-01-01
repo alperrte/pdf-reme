@@ -5,6 +5,42 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/) düzenini izler;
 
 ## [Yayınlanmadı]
 
+2.0.0-alpha.2 ön sürümü için hazırlanıyor: **Düzenle** sayfasında görsel düzenleme.
+
+### Eklendi
+
+- **PDF'teki görselleri düzenleme:** Görseli sayfada seçip taşır, boyutlandırır, döndürür, çevirir, kırpar,
+  çoğaltır, başka bir görselle değiştirir veya silersiniz. Yalnızca seçilen görsel değişir; aynı logonun öteki
+  sayfalardaki kullanımları ve sayfadaki metin olduğu gibi kalır.
+- **Görsel ekleme:** PNG, JPEG, WebP, BMP ve TIFF; araç çubuğundan, sürükleyip bırakarak veya panodan. Saydamlık ve
+  fotoğrafın çekim yönü korunur, JPEG yeniden sıkıştırılmaz.
+- **Görseli dışarı aktarma:** Özgün görsel veya sayfada göründüğü hâli, PNG ya da JPEG olarak.
+- **Hizalama çizgileri:** Sürüklerken sayfanın ortasına, kenarlarına ve yakındaki nesnelere hizalanır; Alt tuşu
+  geçici olarak kapatır. Çizgiler PDF'e yazılmaz.
+- Görsel, metin ve sayfa değişiklikleri tek geçmişte geri alınır.
+- Sayfayı istenen sıraya, en başa veya en sona taşıma; sayfa yönetiminde küçük resim boyutu.
+- Sayfadaki görsel ve sayfalar için sağ tık menüsü.
+
+### Değişti
+
+- Bir görselin üstünü örten veya sayfa dışına taşan yerleşim uygulanmadan önce sorulur.
+- Dar pencerede araç çubuğunun yazıları kırpılmaz; düğmeler sığdığı kadar yer kaplar.
+- Silinen veya değiştirilen bir görselin verisi, başka yerde kullanılmıyorsa yeni dosyaya yazılmaz.
+
+### Düzeltildi
+
+- Metin değişikliği uygulanırken verilen komutlar sessizce kaybolmaz; iş bitince sırayla çalışır.
+- Aynı metni art arda değiştirmek dosyayı her seferinde büyütmez.
+- Ön sürümün güncelleme iletileri "PDF-REME Preview" adını kullanır.
+- Eklenmesi reddedilen imzalı bir PDF için imza uyarısı gösterilmez.
+- 14.400 pt boyutuna varan büyük sayfalar ve içeriği fazladan `Q` işleci taşıyan sayfalar düzenlenebilir.
+
+### Bilinen sınırlar
+
+- **Kırpmak ve silmek güvenli karartma değildir.** Kırpılan bölüm gizlenir, görselin içinde kalır.
+- Yumuşak maske, karmaşık kırpma yolu veya özel renk karışımıyla çizilen bazı görsellerde işlemlerin bir bölümü
+  kapalıdır; nedeni düğmenin ipucunda yazar.
+
 ## [2.0.0-alpha.1] - 2026-12-31
 
 Ön sürüm (GitHub Pre-release): PDF'in metnini ve sayfalarını tek ekranda düzenleyen yeni **Düzenle** sayfası.
