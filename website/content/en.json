@@ -39,6 +39,7 @@
     "compress": { "name": "Compress PDF", "text": "See how small the file will get before you start." },
     "enhance": { "name": "Enhance scans", "text": "Fix an old scan and compare it with the original." },
     "bates": { "name": "Bates numbering", "text": "Number pages continuously across several documents." },
+    "preview/edit": { "name": "PDF editor (preview)", "text": "Change text and images on the page." },
     "edit": { "name": "Edit pages", "text": "Drag to reorder, rotate, delete and insert pages." },
     "library": { "name": "Document library", "text": "Search, filter and star your documents." },
     "convert": { "name": "Convert", "text": "Turn Word, PowerPoint, Excel and images into PDF." },

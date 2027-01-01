@@ -39,6 +39,7 @@
     "compress": { "name": "PDF sıkıştırma", "text": "Sonucun ne kadar küçüleceğini işlemden önce görün." },
     "enhance": { "name": "Tarama iyileştirme", "text": "Eski taramayı düzeltin, öncesiyle yan yana karşılaştırın." },
     "bates": { "name": "Bates numaralandırma", "text": "Birden çok belgeye kesintisiz sıra numarası verin." },
+    "preview/edit": { "name": "PDF editörü (ön sürüm)", "text": "Metni ve görselleri sayfada değiştirin." },
     "edit": { "name": "Sayfa düzenleme", "text": "Sayfaları sürükleyip sıralayın, döndürün, silin, ekleyin." },
     "library": { "name": "Belge kütüphanesi", "text": "Belgelerinizi arayın, süzün, favorilere ekleyin." },
     "convert": { "name": "Dönüştürme", "text": "Word, PowerPoint, Excel ve görselleri PDF yapın." },

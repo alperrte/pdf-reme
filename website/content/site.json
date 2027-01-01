@@ -2,5 +2,5 @@
   "url": "https://alperrte.github.io/pdf-reme/",
   "repository": "alperrte/pdf-reme",
   "screenSize": [1440, 900],
-  "heroScreens": ["dashboard", "compress", "enhance", "bates", "edit", "library", "convert"]
+  "heroScreens": ["dashboard", "preview/edit", "compress", "enhance", "bates", "library", "convert"]
 }
