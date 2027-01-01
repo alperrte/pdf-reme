@@ -6,9 +6,12 @@ from pathlib import Path
 
 import pytest
 
+from pdf_reme.presentation.app_info import APP_VERSION
+
 _ROOT = Path(__file__).resolve().parents[2]
 _REPOSITORY = "https://github.com/alperrte/pdf-reme"
 _ANY_PREVIEW = re.compile(r"\d+\.\d+\.\d+-(?:alpha|beta|rc)\.\d+")
+_ANY_VERSION = re.compile(r"\b\d+\.\d+\.\d+\b")
 _PAGES = ("README.md", "README.en.md", "website/content/tr.json", "website/content/en.json")
 
 
@@ -59,8 +62,19 @@ def test_readme_names_both_versions_and_links_the_preview(path):
 
 
 @pytest.mark.parametrize("path", _PAGES)
-def test_no_other_preview_version_is_mentioned(path):
-    assert set(_ANY_PREVIEW.findall(_text(path))) == {PREVIEW["version"]}
+def test_only_the_published_and_the_next_preview_are_mentioned(path):
+    mentioned = set(_ANY_PREVIEW.findall(_text(path)))
+
+    assert PREVIEW["version"] in mentioned
+    assert mentioned <= {PREVIEW["version"], APP_VERSION}
+
+
+@pytest.mark.parametrize("path", _PAGES)
+def test_an_unpublished_version_has_no_links(path):
+    published = {entry["version"] for entry in _release("history")}
+    linked = re.findall(r"/releases/(?:tag|download)/v([^/)\"\s]+)", _text(path))
+
+    assert set(linked) <= published
 
 
 @pytest.mark.parametrize("language", ["tr", "en"])
@@ -68,6 +82,55 @@ def test_site_explains_every_version_in_its_history(language):
     versions = [entry["version"] for entry in _release("history")]
 
     assert set(versions) <= set(_release(language)["history"]["versions"])
+
+
+@pytest.mark.parametrize("language", ["tr", "en"])
+def test_site_roadmap_lists_every_stable_version_in_order(language):
+    stable = [e["version"] for e in _release("history") if not e.get("preview")]
+    done = [v for v in _release(language)["roadmap"]["versions"] if v.get("done")]
+
+    assert [version for entry in done for version, _ in entry["items"]] == stable
+
+
+@pytest.mark.parametrize("path", ["README.md", "README.en.md"])
+def test_readme_lists_every_published_version_in_order(path):
+    rows = re.findall(r"^\| V(\d+\.\d+\.\d+\S*) \|", _text(path), re.MULTILINE)
+    published = [entry["version"] for entry in _release("history")]
+
+    assert rows[: len(published)] == published
+    assert set(rows[len(published) :]) <= {APP_VERSION}
+
+
+@pytest.mark.parametrize("path", ["README.md", "README.en.md"])
+def test_readme_explains_the_stable_version(path):
+    text = _text(path)
+
+    assert f"\n## V{STABLE['version']}: " in text
+    assert f"]({STABLE['notes']})" in text
+
+
+@pytest.mark.parametrize("language", ["tr", "en"])
+def test_no_site_heading_presents_an_older_version_as_current(language):
+    copy = _release(language)
+    sections = [copy[name] for name in copy if name not in ("history", "roadmap")]
+    titles = [str(s["title"]) for s in sections if isinstance(s, dict) and "title" in s]
+
+    for title in titles:
+        assert set(_ANY_VERSION.findall(title)) <= {STABLE["version"]}
+
+
+def test_both_site_languages_tell_the_same_versions():
+    tr, en = _release("tr")["history"]["versions"], _release("en")["history"]["versions"]
+
+    assert list(tr) == list(en)
+    assert [len(v["items"]) for v in tr.values()] == [len(v["items"]) for v in en.values()]
+
+
+def test_download_section_tells_what_the_stable_version_brings():
+    """İndirme bölümü, son kararlı sürümün maddelerini sürüm geçmişinden alır."""
+    assert "text.history.versions[release.version].items" in _text("website/src/page.mjs")
+    for language in ("tr", "en"):
+        assert "{version}" in _release(language)["download"]["news"]
 
 
 def test_roadmap_document_names_the_published_preview():

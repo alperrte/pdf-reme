@@ -342,6 +342,10 @@ function download({ site, release, text }) {
     ${option('setup', 'light')}
     ${option('portable', 'outline')}
   </div>
+  <div class="news">
+    <h3>${copy.news.replace('{version}', escape(release.version))}</h3>
+    <ul>${list(text.history.versions[release.version].items, (item) => `<li>${item}</li>`)}</ul>
+  </div>
   <div class="download-more">
     <details><summary>${copy.warningTitle}</summary><p>${copy.warning}</p></details>
     <p class="links"><a href="${escape(release.notes)}">${copy.notes}</a><a href="${escape(release.checksums)}">${copy.checksums}</a><a href="https://github.com/${site.repository}/releases">${copy.all}</a></p>

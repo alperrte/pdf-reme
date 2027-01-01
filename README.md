@@ -31,6 +31,17 @@
 | **Kararlı** | [V1.5.4](https://github.com/alperrte/pdf-reme/releases/latest) | Günlük iş |
 | **Ön sürüm** | [V2.0.0-alpha.1](https://github.com/alperrte/pdf-reme/releases/tag/v2.0.0-alpha.1) | [Yeni PDF editörünü](#v2-ön-sürümü-pdf-editörü) denemek isteyenler; ayrı kurulur |
 
+## V1.5.4: güvenlik ve belge koruması
+
+Kararlı sürümün son güncellemesi yeni araç getirmez, belgelerinizi daha iyi korur. Güncellemenizi öneririz.
+
+- **Güvenlik güncellemeleri:** PDF’leri ve görselleri açan kütüphaneler yeni sürümlerine geçti. Program artık güvenlik desteği süren Python 3.13 ile çalışır; sizin bir şey kurmanız gerekmez.
+- **Eksik kopya kaydedilmez:** Şifrelenen veya kilidi açılan kopya, kaydedilmeden önce kaynakla karşılaştırılır.
+- **Dosyanız yerinde kalır:** Şifreleme, siz istemedikçe özgün dosyanızı kaldırmaz.
+- **Hasarlı PDF’te açık uyarı:** Okunamayan sayfalar sessizce atlanmaz; program dosyanın hasarlı olduğunu söyler.
+
+[V1.5.4 sürüm notları](https://github.com/alperrte/pdf-reme/releases/tag/v1.5.4)
+
 ## V1.5 ile arayüz yenilendi
 
 ![Yeni ana sayfa: dosya bırakma alanı, altı araç kartı ve son kullanılan belgeler](docs/images/dashboard-tr.webp)
@@ -136,13 +147,15 @@ Bütün araçlar internet olmadan çalışır ve belgeler hiçbir servise gönde
 | V1.2.0 | Tamamlandı | Tarama iyileştirme |
 | V1.3.0 | Tamamlandı | Bates numaralandırma |
 | V1.4.0 | Tamamlandı | Renk modu, daha hızlı açılış, küçük paketler |
+| V1.4.1 | Tamamlandı | Yeni simge ve daha kolay güncelleme |
 | V1.5.0 | Tamamlandı | Yenilenen arayüz ve seçilebilir yazı boyutu |
 | V1.5.1 | Tamamlandı | Tarayıcı açmadan, uygulama içinden güncelleme |
 | V1.5.2 | Tamamlandı | Dört renkli açılış animasyonu geri geldi |
 | V1.5.3 | Tamamlandı | Güncelleyenlerde de yeni kısayol simgesi |
 | V1.5.4 | Tamamlandı | Güvenlik güncellemeleri ve daha güçlü belge koruması |
 | V2.0.0-alpha.1 | Ön sürüm yayında | Metin değiştirme, ekleme ve silme; sayfalarla aynı ekranda |
-| V2 | Geliştiriliyor | Sırada görsel düzenleme; ardından PDF’den Office’e dönüşüm |
+| V2.0.0-alpha.2 | Geliştiriliyor | Görsel ekleme, değiştirme, taşıma, kırpma ve silme |
+| V2 | Geliştiriliyor | Ardından PDF’den Office’e dönüşüm |
 | V3 | Planlanıyor | Çeviri ve dijital imza |
 | V4 | Planlanıyor | İnternetsiz çalışan yapay zekâ |
 

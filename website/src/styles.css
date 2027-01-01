@@ -241,6 +241,9 @@ html:not(.js) .panels { grid-column: 1 / -1; gap: 3rem; }
 .option p { max-width: 44ch; margin-top: .5rem; }
 .option .button { margin-top: 1.75rem; }
 .option .size { margin-top: .8rem; font-weight: 500; }
+.news { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem clamp(2rem, 6vw, 6rem); margin-top: clamp(3rem, 6vw, 4.5rem); padding-top: 1.75rem; border-top: 1px solid #ffffff59; }
+.news h3 { font-size: 1.6rem; }
+.news ul { display: grid; gap: .6rem; max-width: 60ch; }
 .download-more { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 1.5rem 4rem; margin-top: clamp(3rem, 6vw, 4.5rem); }
 summary { width: fit-content; min-height: 2.75rem; font-weight: 600; cursor: pointer; }
 details p { max-width: 60ch; margin-top: .25rem; }
@@ -289,7 +292,7 @@ footer nav a { display: inline-grid; align-items: center; min-height: 2.75rem; }
   .actions .text-link { display: none; }
   .captions span { display: block; font-size: .9375rem; }
   .js .stage { height: 49.5rem; }
-  .options { grid-template-columns: minmax(0, 1fr); }
+  :is(.options, .news) { grid-template-columns: minmax(0, 1fr); }
   .option + .option { margin-top: 2.5rem; }
   :is(.download, .try) .button { width: 100%; }
 }

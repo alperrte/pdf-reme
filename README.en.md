@@ -31,6 +31,17 @@
 | **Stable** | [V1.5.4](https://github.com/alperrte/pdf-reme/releases/latest) | Everyday work |
 | **Preview** | [V2.0.0-alpha.1](https://github.com/alperrte/pdf-reme/releases/tag/v2.0.0-alpha.1) | Trying the [new PDF editor](#v2-preview-the-pdf-editor); installs separately |
 
+## V1.5.4: security and document protection
+
+The latest stable update adds no new tools; it protects your documents better. We recommend updating.
+
+- **Security updates:** the libraries that open PDFs and images moved to newer versions. The app now runs on Python 3.13, which still gets security support; there is nothing for you to install.
+- **No incomplete copies:** an encrypted or unlocked copy is compared with the source before it is saved.
+- **Your file stays in place:** encryption does not remove your original file unless you choose to.
+- **A clear warning for damaged PDFs:** unreadable pages are never skipped silently; the app tells you the file is damaged.
+
+[V1.5.4 release notes](https://github.com/alperrte/pdf-reme/releases/tag/v1.5.4)
+
 ## A new interface in V1.5
 
 ![New home page: drop area, six tool cards and recent documents](docs/images/dashboard-en.webp)
@@ -136,13 +147,15 @@ Every tool works without the internet, and documents are not sent to any service
 | V1.2.0 | Complete | Scan enhancement |
 | V1.3.0 | Complete | Bates numbering |
 | V1.4.0 | Complete | Color mode, faster start, smaller packages |
+| V1.4.1 | Complete | A new icon and easier updates |
 | V1.5.0 | Complete | New interface and adjustable text size |
 | V1.5.1 | Complete | Updates from inside the app, without a browser |
 | V1.5.2 | Complete | The four-color opening animation is back |
 | V1.5.3 | Complete | The new shortcut icon, also after an update |
 | V1.5.4 | Complete | Security updates and stronger document protection |
 | V2.0.0-alpha.1 | Preview available | Change, add and delete text, on the same screen as pages |
-| V2 | In development | Image editing next, then PDF to Office conversion |
+| V2.0.0-alpha.2 | In development | Add, replace, move, crop and delete images |
+| V2 | In development | PDF to Office conversion comes next |
 | V3 | Planned | Translation and digital signatures |
 | V4 | Planned | AI that works offline |
 
