@@ -427,6 +427,43 @@ def test_an_exported_photo_keeps_the_colors_of_the_page(tmp_path, space):
             assert is_near(pixels[int(40 * y), int(40 * x)], seen, 12)
 
 
+def test_a_jpeg_2000_photo_in_srgb_is_exported_as_it_is(tmp_path):
+    profile = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB"))
+    image = quarters()
+
+    with pikepdf.new() as pdf:
+        stream = pdf.make_stream(profile.tobytes(), N=3)
+        item = jpeg_object(
+            pdf, image, ColorSpace=Array([Name.ICCBased, stream])
+        )
+        data = file_bytes(image, "JPEG2000")
+        item.write(data, filter=Name.JPXDecode)
+        picture_page(("Im0", item, (100, 0, 0, 100, 100, 400)))(pdf)
+        pdf.save(tmp_path / "source.pdf")
+
+    with open_session(tmp_path / "source.pdf") as session:
+        exported(session, tmp_path, ExportMode.ORIGINAL, "a.jp2")
+
+    assert (tmp_path / "a.jp2").read_bytes() == data
+
+
+def test_a_photo_with_a_broken_profile_is_still_exported(tmp_path):
+    with pikepdf.new() as pdf:
+        profile = pdf.make_stream(b"", N=3)
+        profile.write(b"bozuk", filter=Name.FlateDecode)
+        item = jpeg_object(
+            pdf, quarters(), ColorSpace=Array([Name.ICCBased, profile])
+        )
+        data = item.read_raw_bytes()
+        picture_page(("Im0", item, (100, 0, 0, 100, 100, 400)))(pdf)
+        pdf.save(tmp_path / "source.pdf")
+
+    with open_session(tmp_path / "source.pdf") as session:
+        exported(session, tmp_path, ExportMode.ORIGINAL, "a.jpg")
+
+    assert (tmp_path / "a.jpg").read_bytes() == data
+
+
 def test_the_file_format_follows_the_name(tmp_path):
     source = write_document(tmp_path / "source.pdf", rgba_page())
 

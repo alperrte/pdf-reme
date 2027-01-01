@@ -37,6 +37,7 @@ from pdf_reme.infrastructure.pdf.editing.image_writer import (
 from pdf_reme.infrastructure.pdf.editing.new_image import (
     MAX_IMAGE_PIXELS,
     PICTURE_SIDE,
+    is_srgb,
 )
 from pdf_reme.infrastructure.pdf.editing.scope_writer import (
     ContentScope,
@@ -175,7 +176,7 @@ class DocumentImage:
         # yenisini vermedikçe dosyanın kendisindedir; belgenin profili ise
         # ona eklenemez.
         if self.format is ImageFormat.JPEG_2000:
-            is_same_color = self.stream.get("/ColorSpace") in _FILE_SPACES
+            is_same_color = self._has_file_colors
         else:
             is_same_color = self._has_plain_colors
 
@@ -195,6 +196,15 @@ class DocumentImage:
         return data, self.format
 
     @property
+    def _has_file_colors(self) -> bool:
+        profile = _profile_of(self.stream)
+
+        if profile is not None:
+            return is_srgb(profile)
+
+        return self.stream.get("/ColorSpace") in _FILE_SPACES
+
+    @property
     def _has_plain_colors(self) -> bool:
         space = self.stream.get("/ColorSpace")
         options = self.stream.get("/DecodeParms")
@@ -208,6 +218,7 @@ class DocumentImage:
         if isinstance(space, Array) and len(space) == 2:
             return space[0] in _PLAIN_SPACES or (
                 space[0] == Name.ICCBased
+                and isinstance(space[1], Stream)
                 and space[1].get("/N") in _PLAIN_COMPONENTS
             )
 
@@ -541,12 +552,10 @@ def _side(stream: Stream, key: str) -> int:
 
 def _with_profile(data: bytes, stream: Stream) -> bytes:
     """Renk profili PDF'te görselin yanındadır; dosyada içinde olmalıdır."""
-    space = stream.get("/ColorSpace")
+    profile = _profile_of(stream)
 
     if (
-        not isinstance(space, Array)
-        or len(space) != 2
-        or space[0] != Name.ICCBased
+        profile is None
         or _PROFILE_MARK in data
         or not data.startswith(_JPEG_START)
     ):
@@ -555,10 +564,27 @@ def _with_profile(data: bytes, stream: Stream) -> bytes:
     return b"".join(
         (
             _JPEG_START,
-            *_profile_sections(space[1].read_bytes()),
+            *_profile_sections(profile),
             data[len(_JPEG_START) :],
         )
     )
+
+
+def _profile_of(stream: Stream) -> bytes | None:
+    space = stream.get("/ColorSpace")
+
+    if (
+        not isinstance(space, Array)
+        or len(space) != 2
+        or space[0] != Name.ICCBased
+        or not isinstance(space[1], Stream)
+    ):
+        return None
+
+    try:
+        return space[1].read_bytes()
+    except _READ_ERRORS:
+        return None
 
 
 def _profile_sections(profile: bytes) -> Iterator[bytes]:

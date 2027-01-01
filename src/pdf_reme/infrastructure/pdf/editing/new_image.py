@@ -9,11 +9,12 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from hashlib import sha256
 from io import BytesIO
+from itertools import product
 from pathlib import Path
 
 import numpy as np
 from pikepdf import Array, Dictionary, Name
-from PIL import Image, ImageCms
+from PIL import Image, ImageChops, ImageCms
 
 from pdf_reme.application.editing.images import (
     ImageFormat,
@@ -31,6 +32,9 @@ MAX_IMAGE_BYTES = 128 * 1024 * 1024
 # Önizlemede ve sürüklerken gösterilen resmin en uzun kenarı.
 PICTURE_SIDE = 1024
 _MAX_PROFILE_BYTES = 4 * 1024 * 1024
+# Renk kanalı başına denenen değerler ve gözle ayrılmayan fark.
+_LEVELS = (0, 51, 102, 153, 204, 255)
+_SAME_COLOR = 3
 _ORIENTATION_TAG = 0x0112
 _PNG_SIGNATURE_BYTES = 8
 _FORMATS = {
@@ -368,6 +372,25 @@ def _profile(image: Image.Image) -> bytes | None:
         return None
 
     return None if "srgb" in description.lower() else data
+
+
+def is_srgb(data: bytes) -> bool:
+    """Profilin adına değil, verdiği renklere bakılır."""
+    sample = Image.new("RGB", (len(_LEVELS) ** 3, 1))
+    sample.putdata(list(product(_LEVELS, repeat=3)))
+
+    try:
+        result = ImageCms.profileToProfile(
+            sample,
+            ImageCms.ImageCmsProfile(BytesIO(data)),
+            ImageCms.createProfile("sRGB"),
+        )
+    except (OSError, TypeError, ValueError, ImageCms.PyCMSError):
+        return False
+
+    extrema = ImageChops.difference(sample, result).getextrema()
+
+    return max(high for _, high in extrema) <= _SAME_COLOR
 
 
 def _matching(profile: bytes | None, mode: str) -> bytes | None:
