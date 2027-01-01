@@ -26,6 +26,8 @@ from pdf_reme.infrastructure.pdf.document_source import REPAIR_WARNING
 from pdf_reme.infrastructure.pdf.editing.document_comparison import (
     GraphComparison,
 )
+from pdf_reme.infrastructure.pdf.editing.page_comparison import page_streams
+from pdf_reme.infrastructure.pdf.editing.unused_objects import unused_objects
 from pdf_reme.infrastructure.pdf.pdf_image_usage import PDF_OBJECT_ERRORS
 from pdf_reme.infrastructure.pdf.pdf_page_renderer import (
     open_document,
@@ -236,7 +238,13 @@ def _check_structure(
     # değiştirilemez.
     for index in edited:
         if not comparison.keeps_resources(
-            pages[index].get("/Resources"), changed[index].get("/Resources")
+            pages[index].get("/Resources"),
+            changed[index].get("/Resources"),
+            unused_objects(
+                pages[index].get("/Resources"),
+                page_streams(changed[index]),
+                check_cancelled,
+            ),
         ):
             _refuse(EditRefusalReason.UNSELECTED_CONTENT_CHANGED)
 

@@ -61,6 +61,8 @@ class TextEditing(QObject):
     changed = Signal()
     # Taslak uygulanamadı veya onay bekliyor: nedeni panelde yazar.
     attention_needed = Signal()
+    # Bitirmeyi bekleyen işten vazgeçildi.
+    finish_dropped = Signal()
 
     def __init__(
         self,
@@ -483,7 +485,7 @@ class TextEditing(QObject):
         self._on_draft_changed()
 
     def _on_draft_changed(self) -> None:
-        self._pending = None
+        self._drop_pending()
         self._message = ""
         self._view.show_draft(self._draft)
         self._timer.start()
@@ -630,6 +632,11 @@ class TextEditing(QObject):
         self.attention_needed.emit()
         self.changed.emit()
 
+    def _drop_pending(self) -> None:
+        if self._pending is not None:
+            self._pending = None
+            self.finish_dropped.emit()
+
     def _forget(self) -> None:
         self._timer.stop()
         self._worker.cancel_lanes(_DESCRIBE)
@@ -641,7 +648,7 @@ class TextEditing(QObject):
         self._draft = None
         self._message = ""
         self._starts_draft = False
-        self._pending = None
+        self._drop_pending()
         self._view.input.release()
         self._view.show_selection(None, None)
         self._view.show_draft(None)

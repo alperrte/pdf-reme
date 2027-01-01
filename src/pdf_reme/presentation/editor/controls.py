@@ -81,6 +81,7 @@ class ToolButton(QToolButton):
         self._shortcut = shortcut
         self._is_labelled = is_labelled
         self._is_danger = is_danger
+        self._reason = ""
 
         self.setObjectName("editorTool")
         self.setProperty("danger", is_danger)
@@ -99,12 +100,22 @@ class ToolButton(QToolButton):
             self._is_labelled = is_labelled
             self.refresh()
 
+    def show_reason(self, reason: str) -> None:
+        """Düğme neden kullanılamıyor; boşsa kullanılabilir."""
+        self.setEnabled(not reason)
+
+        if reason != self._reason:
+            self._reason = reason
+            self.refresh()
+
     def refresh(self) -> None:
         text = tr(self._text_key)
         tip = tr(self._tip_key)
         height = tool_height()
         describe_button(
-            self, f"{tip} ({self._shortcut})" if self._shortcut else tip
+            self,
+            self._reason
+            or (f"{tip} ({self._shortcut})" if self._shortcut else tip),
         )
         self.setAccessibleName(text)
         self.setText(f"  {text}" if self._is_labelled else "")

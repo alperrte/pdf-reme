@@ -24,12 +24,14 @@ from pdf_reme.infrastructure.pdf.editing.content_patch import (
     patched_streams,
 )
 from pdf_reme.infrastructure.pdf.editing.fill_color import fill_operators
+from pdf_reme.infrastructure.pdf.editing.unused_objects import unused_objects
 from pdf_reme.infrastructure.pdf.editing.working_document import (
     PageObjects,
     WorkingDocument,
 )
 
 _RESOURCES = "/Resources"
+_DRAW = b"Do"
 # Kopyalanan akışın sıkıştırması kendisine aittir.
 _ENCODING_KEYS = ("/Length", "/Filter", "/DecodeParms", "/DL")
 _CONTENT_LIMIT = ContentLimits().content_bytes
@@ -102,7 +104,8 @@ class ContentScope:
     def write(self, patches: Sequence[Patch], additions: Additions) -> None:
         """İçteki form kopyalanır ve onu çizen `Do` kopyayı gösterir; bu,
         sayfanın kendi içeriğine kadar yinelenir. Formun, akışların ve kaynak
-        sözlüğünün öbür kullanımları değişmez."""
+        sözlüğünün öbür kullanımları değişmez. Düzenlemeyle çizilmez olan
+        görsel ve formlar yeni sözlüğe alınmaz."""
         path = self._path
 
         while path:
@@ -121,11 +124,19 @@ class ContentScope:
             patches = [Patch(form.source.span, b" %s Do " % name.encode())]
             additions = {ResourceCategory.XOBJECT: {name: copy}}
 
+        contents = self._objects.contents
+        streams = self._page_contents(patches)
         self._document.put(
             self._content.page.index,
             PageObjects(
-                self._page_contents(patches),
-                extended(self._resources_of(())[0], additions),
+                streams,
+                _edited_resources(
+                    self._resources_of(())[0],
+                    additions,
+                    patches,
+                    _content_streams(contents),
+                    _content_streams(streams),
+                ),
             ),
         )
 
@@ -143,12 +154,11 @@ class ContentScope:
         return dictionary(self._objects.resources), ()
 
     def _stream_objects(self) -> list[Object]:
-        if self._path:
-            return [self._form(self._path)]
-
-        contents = self._objects.contents
-
-        return list(contents) if isinstance(contents, Array) else [contents]
+        return (
+            [self._form(self._path)]
+            if self._path
+            else _elements(self._objects.contents)
+        )
 
     def _form(self, path: FormPath) -> Stream:
         return self._document.resource(self._forms[path].resource)
@@ -157,22 +167,27 @@ class ContentScope:
         self, path: FormPath, patches: Sequence[Patch], additions: Additions
     ) -> Stream:
         form = self._form(path)
-        (data,) = patched_streams([decoded_stream(form)], patches)
+        old = decoded_stream(form)
+        (data,) = patched_streams([old], patches)
         copy = self._document.new_stream(data)
 
         for key, value in form.stream_dict.items():
             if key not in _ENCODING_KEYS:
                 copy.stream_dict[key] = value
 
-        copy.stream_dict[_RESOURCES] = extended(
-            self._resources_of(path)[0], additions
+        copy.stream_dict[_RESOURCES] = _edited_resources(
+            self._resources_of(path)[0],
+            additions,
+            patches,
+            ContentStreams([old]),
+            ContentStreams([data]),
         )
 
         return copy
 
     def _page_contents(self, patches: Sequence[Patch]) -> Object:
         contents = self._objects.contents
-        old = list(contents) if isinstance(contents, Array) else [contents]
+        old = _elements(contents)
         parts = patched_streams([decoded_stream(stream) for stream in old], patches)
         streams = [
             stream if data is None else self._document.new_stream(data)
@@ -192,6 +207,53 @@ def decoded_stream(stream: Object | None) -> bytes:
 
 def dictionary(value: Object | None) -> Dictionary:
     return value if isinstance(value, Dictionary) else Dictionary()
+
+
+def _elements(contents: Object | None) -> list[Object | None]:
+    return list(contents) if isinstance(contents, Array) else [contents]
+
+
+def _content_streams(contents: Object | None) -> ContentStreams:
+    return ContentStreams(
+        [decoded_stream(stream) for stream in _elements(contents)]
+    )
+
+
+def _edited_resources(
+    resources: Dictionary,
+    additions: Additions,
+    patches: Sequence[Patch],
+    old: ContentStreams,
+    new: ContentStreams,
+) -> Dictionary:
+    """Değişen içeriğin kendi sözlüğü."""
+    result = extended(resources, additions)
+
+    if not any(
+        _DRAW in piece for patch in patches for piece in old.pieces(patch.span)
+    ):
+        return result
+
+    unused = unused_objects(resources, new, _keep_going)
+
+    # Baştan beri kullanılmayan ad düzenlemenin konusu değildir.
+    if unused and (
+        dropped := unused - unused_objects(resources, old, _keep_going)
+    ):
+        key = ResourceCategory.XOBJECT.value
+        result[key] = Dictionary(
+            {
+                name: item
+                for name, item in result[key].items()
+                if name not in dropped
+            }
+        )
+
+    return result
+
+
+def _keep_going() -> None:
+    """Aynı içerik az önce okundu; kısa süren ikinci okuma kesilmez."""
 
 
 def extended(resources: Dictionary, additions: Additions) -> Dictionary:

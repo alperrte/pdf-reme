@@ -8,7 +8,7 @@ sayfaya, katman listesi benzer adlı başka katmana çevrilebilirdi."""
 
 import re
 import zlib
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from decimal import Decimal
 
 from pikepdf import Array, Dictionary, Name, Object, Stream
@@ -22,6 +22,7 @@ _NODES_PER_CHECK = 1000
 # Kayıtta sıkıştırma eklenebilir; açık veri ayrıca karşılaştırılır. /DL açık
 # boy için ipucudur.
 _ENCODING_KEYS = frozenset({"/Length", "/Filter", "/DecodeParms", "/DL"})
+_XOBJECT = "/XObject"
 _REFERENCE = re.compile(rb"\d+ \d+ R")
 
 _Pairs = list[tuple[object, object]]
@@ -68,8 +69,14 @@ class GraphComparison:
             pending
         )
 
-    def keeps_resources(self, old: object, new: object) -> bool:
-        """Eski adların hepsi aynı kaynağı gösteriyor; yeni ad eklenebilir.
+    def keeps_resources(
+        self,
+        old: object,
+        new: object,
+        unused: Collection[str] = frozenset(),
+    ) -> bool:
+        """Eski adların hepsi aynı kaynağı gösteriyor; yeni ad eklenebilir,
+        `unused` içindeki görsel ve form adları ise silinmiş olabilir.
         Sözlüklerin kendisi kopyalanmış olabilir, girdileri olamaz."""
         if not isinstance(old, Dictionary):
             return self.same(old, new)
@@ -79,6 +86,7 @@ class GraphComparison:
 
         for category, items in _entries(old).items():
             kept = new.get(category)
+            lost = unused if category == _XOBJECT else ()
 
             if not isinstance(items, Dictionary):
                 if not self.same(items, kept):
@@ -86,6 +94,7 @@ class GraphComparison:
             elif not isinstance(kept, Dictionary) or not all(
                 self.same(item, kept.get(name))
                 for name, item in _entries(items).items()
+                if name not in lost or name in kept
             ):
                 return False
 

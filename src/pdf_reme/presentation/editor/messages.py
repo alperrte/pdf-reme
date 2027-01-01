@@ -48,6 +48,27 @@ _FIRST = (
     EditabilityReason.SCATTERED_SELECTION,
     EditabilityReason.AMBIGUOUS_SELECTION,
 )
+# Görselde ayrı anlatılan nedenler, kullanıcının giderebileceği önde.
+# Burada olmayan, doğrulanamamış sayılır.
+_IMAGE_REASONS = (
+    EditRefusalReason.IMAGE_TOO_LARGE,
+    EditRefusalReason.IMAGE_UNREADABLE,
+    EditRefusalReason.IMAGE_TOO_SMALL,
+    EditRefusalReason.OUTSIDE_VISIBLE_AREA,
+    EditRefusalReason.COVERS_TEXT,
+    EditRefusalReason.COVERS_IMAGE,
+    EditRefusalReason.PARTLY_HIDDEN,
+    EditRefusalReason.UNDER_ANNOTATION,
+    EditRefusalReason.NO_CHANGE,
+    EditabilityReason.HIDDEN_LAYER,
+    EditabilityReason.SOFT_MASK_STATE,
+    EditabilityReason.BLENDED_IMAGE,
+    EditabilityReason.COMPLEX_CLIP,
+    EditabilityReason.UNREADABLE_IMAGE,
+    EditabilityReason.UNSUPPORTED_STRUCTURE,
+    EditabilityReason.DAMAGED_CONTENT,
+    EditabilityReason.INVALID_GEOMETRY,
+)
 
 
 def refusal_key(reasons: frozenset[RefusalReason]) -> str:
@@ -60,6 +81,28 @@ def refusal_key(reasons: frozenset[RefusalReason]) -> str:
     )
 
     return _REFUSALS.get(reason, f"edit.refusal.{reason.value}")
+
+
+def image_refusal_key(reasons: frozenset[RefusalReason]) -> str:
+    if EditRefusalReason.SESSION_FULL in reasons:
+        return refusal_key(frozenset((EditRefusalReason.SESSION_FULL,)))
+
+    reason = next((one for one in _IMAGE_REASONS if one in reasons), None)
+
+    return (
+        f"edit.image.refusal.{reason.value if reason else 'unverified'}"
+    )
+
+
+def explain_image(error: Exception) -> str:
+    """`explain`, metinden değil görselden söz ederek."""
+    if isinstance(error, EditRefusedError):
+        return tr(image_refusal_key(error.reasons))
+
+    if isinstance(error, StaleReferenceError):
+        return tr("edit.image.stale")
+
+    return explain(error)
 
 
 def explain(error: Exception) -> str:

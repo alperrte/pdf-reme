@@ -20,6 +20,7 @@ from pdf_reme.infrastructure.pdf.editing.document_comparison import (
     GraphComparison,
 )
 from pdf_reme.infrastructure.pdf.editing.scope_writer import decoded_stream
+from pdf_reme.infrastructure.pdf.editing.unused_objects import unused_objects
 
 _CONTENTS, _RESOURCES = "/Contents", "/Resources"
 _FORM_COPY_KEYS = frozenset(
@@ -86,8 +87,8 @@ def content_change(
     check_cancelled: Callable[[], None],
 ) -> ContentChange | None:
     """Tek sayfalık iki belgede `path` içeriğindeki `edited` komutlarından
-    başka bir şey değişmişse None. Yeni kaynak eklenmiş olabilir; eskilerin
-    hepsi aynıdır."""
+    başka bir şey değişmişse None. Yeni kaynak eklenmiş, artık çizilmeyen
+    görsel veya form sözlükten çıkarılmış olabilir; öbürleri aynıdır."""
     comparison = GraphComparison(check_cancelled)
     budgets = [
         ContentBudget(ContentLimits(), check_cancelled) for _ in range(2)
@@ -102,11 +103,17 @@ def content_change(
     ):
         return None
 
-    streams = [_page_streams(side.page) for side in (old, new)]
+    def keeps_resources() -> bool:
+        return comparison.keeps_resources(
+            *resources,
+            unused_objects(resources[0], streams[1], check_cancelled),
+        )
+
+    streams = [page_streams(side.page) for side in (old, new)]
     resources = [side.page.get(_RESOURCES) for side in (old, new)]
 
     for call in path:
-        if not comparison.keeps_resources(*resources):
+        if not keeps_resources():
             return None
 
         found = _replaced(*streams, {call}, budgets)
@@ -139,7 +146,7 @@ def content_change(
 
     found = _replaced(*streams, edited, budgets)
 
-    if found is None or not comparison.keeps_resources(*resources):
+    if found is None or not keeps_resources():
         return None
 
     return ContentChange(*map(tuple, found), resources[1])
@@ -228,7 +235,7 @@ def _gaps(
     yield new[at:end]
 
 
-def _page_streams(page: Object) -> ContentStreams:
+def page_streams(page: Object) -> ContentStreams:
     contents = page.get(_CONTENTS)
 
     return ContentStreams(

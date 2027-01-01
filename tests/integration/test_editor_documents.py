@@ -186,6 +186,20 @@ def insert_signed_pages(app):
     app.open(plain)
     assert _save_warnings(app) == []
 
+    # Eklenemeyen belgenin imzası için uyarılmaz.
+    def choose_and_lose(*_, **__):
+        signed.unlink()
+
+        return [1], 1
+
+    edit_page.PdfPickerDialog.pick = staticmethod(lambda *_, **__: str(signed))
+    edit_page.PdfPageSelectDialog.pick = staticmethod(choose_and_lose)
+    app.workspace.insert_requested.emit()
+    app.settle()
+    assert app.state.page_count == 1
+    assert _save_warnings(app) == []
+    assert app.workspace.notice.text != tr("tool.signature.embedded")
+
 
 def test_closing_from_another_screen_shows_the_save_box(tmp_path):
     run_in_app(close_from_another_screen, tmp_path)

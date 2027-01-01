@@ -38,6 +38,7 @@ _TOOLS = {
     Tool.HAND: ("fa5s.hand-paper", "edit.tool.hand"),
     Tool.EDIT: ("fa5s.i-cursor", "edit.tool.edit"),
     Tool.ADD: ("fa5s.font", "edit.tool.add"),
+    Tool.IMAGE: ("fa5s.image", "edit.tool.image"),
 }
 
 
@@ -197,8 +198,8 @@ class Toolbar(QFrame):
         ):
             widget.setEnabled(not is_managing)
 
-    def allow_text(self, is_allowed: bool) -> None:
-        for tool in (Tool.EDIT, Tool.ADD):
+    def allow_content(self, is_allowed: bool) -> None:
+        for tool in (Tool.EDIT, Tool.ADD, Tool.IMAGE):
             self._tools[tool].setEnabled(is_allowed)
 
     def show_history(self, *, can_undo: bool, can_redo: bool) -> None:
@@ -247,6 +248,7 @@ class Toolbar(QFrame):
         for button in (
             self._tools[Tool.EDIT],
             self._tools[Tool.ADD],
+            self._tools[Tool.IMAGE],
             self._pages,
         ):
             button.set_labelled(is_labelled)
