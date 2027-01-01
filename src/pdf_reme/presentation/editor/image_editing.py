@@ -627,17 +627,10 @@ class ImageEditing(QObject):
         def work(
             session: EditingSession, check: CancelCheck
         ) -> tuple[NewImage, Picture]:
-            image = session.copy_image(selection, check_cancelled=check)
-
-            try:
-                picture = session.visible_image(
-                    selection, check_cancelled=check
-                )
-            except EditRefusedError:
-                # Tam boyutta açılamayacak kadar büyük: pano küçüğünü taşır.
-                picture = image.picture
-
-            return image, picture
+            return (
+                session.copy_image(selection, check_cancelled=check),
+                session.visible_image(selection, check_cancelled=check),
+            )
 
         def keep(result: tuple[NewImage, Picture]) -> None:
             image, picture = result

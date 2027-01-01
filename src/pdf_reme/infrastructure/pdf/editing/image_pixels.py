@@ -96,6 +96,7 @@ _PLAIN_SPACES = (
     Name.CalGray,
     Name.CalRGB,
 )
+_FILE_SPACES = (None, Name.DeviceGray, Name.DeviceRGB)
 _PLAIN_COMPONENTS = (1, 3)
 _JPEG_START = b"\xff\xd8"
 _PROFILE_MARK = b"ICC_PROFILE\0"
@@ -171,17 +172,18 @@ class DocumentImage:
         """Belgede başka bir dosyaymış gibi duran veri; yoksa None."""
         # Öbür renk uzaylarında dosya, belgedekinden farklı görünür: CMYK
         # değerlerini görüntüleyiciler ters okur. JPEG 2000'in rengi, belge
-        # yenisini vermedikçe dosyanın kendisindedir.
-        is_own_color = (
-            self.format is ImageFormat.JPEG_2000
-            and "/ColorSpace" not in self.stream
-        )
+        # yenisini vermedikçe dosyanın kendisindedir; belgenin profili ise
+        # ona eklenemez.
+        if self.format is ImageFormat.JPEG_2000:
+            is_same_color = self.stream.get("/ColorSpace") in _FILE_SPACES
+        else:
+            is_same_color = self._has_plain_colors
 
         if (
             self.format not in (ImageFormat.JPEG, ImageFormat.JPEG_2000)
             or len(_filters(self.stream)) != 1
             or "/Decode" in self.stream
-            or not (is_own_color or self._has_plain_colors)
+            or not is_same_color
         ):
             return None
 
@@ -228,6 +230,16 @@ class DocumentImage:
             raise _unreadable()
 
         return result
+
+    @property
+    def largest_size(self) -> tuple[int, int]:
+        """Açılabilen en büyük boyut; çoğu görselde kendi boyutu."""
+        pixels = self.width * self.height
+        scale = min(1.0, (MAX_IMAGE_PIXELS / pixels) ** 0.5)
+
+        return max(1, int(self.width * scale)), max(
+            1, int(self.height * scale)
+        )
 
     def _is_decoded(
         self, pixels: Image.Image, check_cancelled: Callable[[], None]

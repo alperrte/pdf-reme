@@ -375,7 +375,9 @@ def _photo_page(tmp_path, image, as_jpeg2000=False, **entries):
     return tmp_path / "source.pdf", item
 
 
-@pytest.mark.parametrize("space", ["cmyk", "separation", "jpeg2000"])
+@pytest.mark.parametrize(
+    "space", ["cmyk", "separation", "jpeg2000", "jpeg2000-gamma"]
+)
 def test_an_exported_photo_keeps_the_colors_of_the_page(tmp_path, space):
     """Aynı baytlar dosyada başka renkte görünecekse yeniden yazılır."""
     image = quarters().convert("CMYK" if space == "cmyk" else "L")
@@ -397,12 +399,21 @@ def test_an_exported_photo_keeps_the_colors_of_the_page(tmp_path, space):
             ]
         )
 
+    if space == "jpeg2000-gamma":
+        entries["ColorSpace"] = Array(
+            [
+                Name.CalGray,
+                Dictionary(WhitePoint=Array([0.95, 1, 1.09]), Gamma=3),
+            ]
+        )
+
+    is_jpeg2000 = space.startswith("jpeg2000")
     source, _ = _photo_page(
-        tmp_path, image, as_jpeg2000=space == "jpeg2000", **entries
+        tmp_path, image, as_jpeg2000=is_jpeg2000, **entries
     )
 
     with open_session(source) as session:
-        name = "a.jp2" if space == "jpeg2000" else "a.jpg"
+        name = "a.jp2" if is_jpeg2000 else "a.jpg"
         photo = exported(session, tmp_path, ExportMode.ORIGINAL, name)
         png = exported(session, tmp_path, ExportMode.ORIGINAL, "a.png")
 

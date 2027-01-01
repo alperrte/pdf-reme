@@ -483,6 +483,8 @@ class LengthBox(QDoubleSpinBox):
         self.setButtonSymbols(self.ButtonSymbols.NoButtons)
         # Yazılırken her rakam ayrı bir uzunluk sayılmaz.
         self.setKeyboardTracking(False)
+        # Qt ilk değeri yazmaz; boş alan, yazılmakta olan sayılırdı.
+        self.lineEdit().setText(self.textFromValue(self.value()))
 
     def textFromValue(self, value: float) -> str:
         text = self.locale().toString(value, "f", self.decimals())

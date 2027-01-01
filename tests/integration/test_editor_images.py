@@ -307,12 +307,28 @@ def undo_then_close(app):
     assert b"56.69" in content
 
 
+def test_an_untouched_document_has_nothing_to_save(tmp_path):
+    run_in_app(close_untouched, tmp_path)
+
+
+def close_untouched(app):
+    page = _open(app, picture_page(("Im0", quarters(), PLACE)))
+    assert not app.workspace.has_unsaved_changes
+
+    _select(app, page)
+    assert not app.workspace.has_unsaved_changes
+    asked = app.answer_leaving("cancel")
+    app.close()
+    assert not asked
+
+
 def test_every_selected_image_is_copied_or_says_why_not(tmp_path):
     run_in_app(copy_unusual, tmp_path)
 
 
 def copy_unusual(app):
     wide = Image.new("L", (9000, 7200), 255)
+    wide.paste(0, (0, 0, 4500, 7200))
 
     def clipped(pdf):
         picture_page(("Im0", quarters(), PLACE))(pdf)
@@ -331,6 +347,21 @@ def copy_unusual(app):
     assert app.workspace.images.panel_view.pixels == wide.size
     app.key(Qt.Key.Key_Escape)
     app.settle()
+
+    # Kırpılarak gizlenen siyah yarı panoya da çıkmaz.
+    _select(app, page, 250, 450)
+    app.workspace.image_panel._crop.click()
+    app.settle()
+    app.drag(_at(app, page, 100, 475), _at(app, page, 200, 475))
+    app.settle()
+    app.key(Qt.Key.Key_Return)
+    app.settle()
+    app.key(Qt.Key.Key_C, CTRL)
+    app.settle()
+    copied = QApplication.clipboard().image()
+    assert copied.width() > 4000
+    assert copied.width() < copied.height()
+    assert copied.pixelColor(10, 10).lightness() > 250
 
     page = app.go_to(1)
     _images(app, page)

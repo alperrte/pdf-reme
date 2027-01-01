@@ -487,6 +487,7 @@ class PdfDocumentEditor:
             index,
             ExportMode.VISIBLE,
             check_cancelled,
+            can_shrink=True,
         )
 
         return Picture(*pixels.size, pixels.tobytes())

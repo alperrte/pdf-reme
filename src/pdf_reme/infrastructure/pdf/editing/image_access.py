@@ -350,10 +350,14 @@ def image_pixels(
     index: int,
     mode: ExportMode,
     check_cancelled: CancelCheck,
+    *,
+    can_shrink: bool = False,
 ) -> Image.Image:
-    """RGBA."""
+    """RGBA. `can_shrink` tam boyutta açılamayacak kadar büyük görseli
+    küçültür; yoksa görsel reddedilir."""
     image = _exported_image(document, content, index, check_cancelled)
-    pixels = image.pixels((image.width, image.height), check_cancelled)
+    size = image.largest_size if can_shrink else (image.width, image.height)
+    pixels = image.pixels(size, check_cancelled)
 
     if mode is ExportMode.VISIBLE:
         reasons = image_refusals(
