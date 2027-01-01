@@ -3,8 +3,8 @@ sınırları ve işlenenleri toplanır."""
 
 import math
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
 from decimal import Decimal
+from typing import NamedTuple
 
 import pikepdf
 from pikepdf import Array, Dictionary, Name, Object, String
@@ -33,8 +33,7 @@ _WIDE_SEPARATOR = b"\n\n"
 Operand = float | bytes | str | tuple | None
 
 
-@dataclass(frozen=True, slots=True)
-class Instruction:
+class Instruction(NamedTuple):
     index: int
     operator: str
     # None: sözcüklerden biri okunamadı, sayıları aşırı veya satır içi
@@ -170,7 +169,7 @@ class _InstructionParser(pikepdf.StreamParser):
             operator,
             None
             if self._is_unreadable
-            else tuple(_plain(item, self._budget) for item in self._operands),
+            else tuple([_plain(item, self._budget) for item in self._operands]),
             self._start,
             end,
             self._mark_properties(operator),

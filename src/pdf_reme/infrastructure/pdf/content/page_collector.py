@@ -28,6 +28,7 @@ from pdf_reme.infrastructure.pdf.content.stream_decoder import (
     decode_stream,
 )
 from pdf_reme.infrastructure.pdf.content.structure_tree import StructureTree
+from pdf_reme.infrastructure.pdf.content.text_object import SharedPoints
 from pdf_reme.infrastructure.pdf.fonts.font_reader import Font, read_font
 
 # Boş akışın da okunma maliyeti vardır; çok sayıda boş akış sınırsız
@@ -41,6 +42,7 @@ class PageCollector:
     ) -> None:
         self.page = page
         self.budget = budget
+        self.points = SharedPoints()
         self._catalog = catalog
         self._glyphs: list[Glyph] = []
         self._unresolved_text: list[UnresolvedText] = []
