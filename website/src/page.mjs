@@ -1,6 +1,7 @@
 // Sayfa şablonları. Metinler content/*.json dosyalarından gelir.
 
 const SCREEN_WIDTHS = [800, 1600, 2400];
+const PREVIEW_PREFIX = 'preview/';
 const BYTES_IN_MIB = 1024 * 1024;
 
 const megabytes = (lang, bytes) =>
@@ -94,7 +95,10 @@ function hero(context) {
   const { hero: copy, screens } = text;
   const slides = list(site.heroScreens, (name, index) => `
       <li class="slide" id="slide-${index}" data-index="${index}" aria-label="${escape(screens[name].name)}">
-        ${screen(context, name, { sizes: '(max-width: 700px) 94vw, 82vw', eager: index === 0 })}
+        ${screen(context, name.replace(PREVIEW_PREFIX, ''), {
+          folder: name.startsWith(PREVIEW_PREFIX) ? PREVIEW_PREFIX + text.lang : text.lang,
+          sizes: '(max-width: 700px) 94vw, 82vw', eager: index === 0, alt: screens[name].name,
+        })}
       </li>`);
   const captions = list(site.heroScreens, (name) => `<p><strong>${screens[name].name}</strong><span>${screens[name].text}</span></p>`);
   return `<section class="hero" id="top">
