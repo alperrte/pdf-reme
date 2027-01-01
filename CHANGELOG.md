@@ -16,6 +16,7 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/) düzenini izler;
   fotoğrafın çekim yönü korunur, JPEG yeniden sıkıştırılmaz.
 - **Görseli dışarı aktarma:** Özgün görsel veya sayfada göründüğü hâli, PNG ya da JPEG olarak.
 - **Görseli kopyalama:** Ctrl+C ile kopyalanan görsel başka sayfaya, belgeye veya programa tam çözünürlükte yapıştırılır.
+  64 megapikselden büyük görsel başka programa küçültülmüş gider.
 - **Hizalama çizgileri:** Sürüklerken sayfanın ortasına, kenarlarına ve yakındaki nesnelere hizalanır; Alt tuşu
   geçici olarak kapatır. Çizgiler PDF'e yazılmaz.
 - Görsel, metin ve sayfa değişiklikleri tek geçmişte geri alınır.
