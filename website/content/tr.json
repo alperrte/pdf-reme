@@ -129,7 +129,7 @@
     "link": "Ölçümlerin tamamı"
   },
   "history": { "title": "Sürüm sürüm PDF-REME",
-    "text": "İlk sürüm 23 Eylül 2026’da çıktı. Kurulum dosyası yeni araçlarla 286 MB’a kadar büyüdü, 1.4.0’da 159 MB’a indi. 2.0.0-alpha.1 bir ön sürümdür ve ayrı kurulur. Neyin değiştiğini görmek için bir sürüm seçin.",
+    "text": "İlk sürüm 23 Eylül 2026’da çıktı. Kurulum dosyası yeni araçlarla 286 MB’a kadar büyüdü, 1.4.0’da 159 MB’a indi. 2.0.0-alpha.1 ve 2.0.0-alpha.2 ön sürümdür ve ayrı kurulur. Neyin değiştiğini görmek için bir sürüm seçin.",
     "chart": "Kurulum dosyasının boyutu (MB)",
     "size": "Kurulum dosyası",
     "latest": "Son kararlı sürüm",
@@ -148,24 +148,27 @@
       "1.5.2": { "title": "Dört renkli açılış", "items": ["PDF-REME’nin dört renkli açılış animasyonu geri geldi", "Sözcüklerin rahat sığdığı daha geniş açılış kartı"] },
       "1.5.3": { "title": "Yeni simge kısayollarda", "items": ["Eski sürümü güncelleyince masaüstü ve Başlat menüsü kısayolları da yeni simgeyi gösterir"] },
       "1.5.4": { "title": "Güvenlik ve belge koruması", "items": ["PDF’leri ve görselleri açan kütüphanelerde güvenlik güncellemeleri", "Güvenlik desteği süren Python 3.13’e geçiş; sizin bir şey kurmanız gerekmez", "Şifrelenen veya kilidi açılan kopya kaydedilmeden önce kaynakla karşılaştırılır; eksikse kaydedilmez", "Şifreleme, siz istemedikçe özgün dosyanızı kaldırmaz", "Okunamayan sayfası olan PDF’te sayfalar sessizce atlanmaz; program sizi uyarır"] },
-      "2.0.0-alpha.1": { "title": "PDF editörü", "items": ["PDF’teki metni yerinde değiştirme ve silme", "Yazı tipi, boyutu ve rengi seçilebilen yeni metin", "Metin ve sayfa düzenleme aynı ekranda, tek geri alma geçmişiyle"] }
+      "2.0.0-alpha.1": { "title": "PDF editörü", "items": ["PDF’teki metni yerinde değiştirme ve silme", "Yazı tipi, boyutu ve rengi seçilebilen yeni metin", "Metin ve sayfa düzenleme aynı ekranda, tek geri alma geçmişiyle"] },
+      "2.0.0-alpha.2": { "title": "Görsel düzenleme", "items": ["PDF’teki görselleri taşıma, boyutlandırma, kırpma, değiştirme ve silme", "PNG, JPEG, WebP, BMP ve TIFF görseli ekleme; görseli dışarı aktarma", "Aynı logonun öteki kullanımları değişmeden kalır"] }
     }
   },
   "preview": {
     "title": "Yeni PDF editörünü deneyin",
-    "text": "PDF’teki metni yerinde değiştirin, silin, sayfaya yeni metin ekleyin. Sayfa işlemleri de aynı ekranda.",
+    "text": "PDF’teki metni ve görselleri yerinde değiştirin, silin, sayfaya yenisini ekleyin. Sayfa işlemleri de aynı ekranda.",
     "version": "Ön sürüm",
     "status": "Denemek ve görüş bildirmek içindir. Günlük işiniz için kararlı sürümü kullanın.",
-    "alt": "V2 düzenleme ekranı: solda sayfalar, ortada düzenlenen sayfa, sağda metnin özellikleri",
+    "alt": "V2 düzenleme ekranı: solda sayfalar, ortada seçilmiş bir fotoğraf, sağda görselin boyutu ve işlemleri",
     "points": [
       "Metni seçip üzerine yazın; sonucu uygulamadan önce görün.",
       "Eklediğiniz metin gerçek metindir: aranır ve kopyalanır.",
+      "Görselleri taşıyın, boyutlandırın, döndürün, kırpın, değiştirin; PNG, JPEG veya WebP ekleyin.",
+      "Yalnızca seçtiğiniz görsel değişir; aynı logonun öteki kullanımları kalır.",
       "Yazı tipini, boyutu, rengi, kalın ve italik biçimi seçin.",
       "Sayfaları sıralayın, döndürün, silin, çoğaltın.",
-      "Metin ve sayfa değişiklikleri tek geçmişte geri alınır.",
+      "Metin, görsel ve sayfa değişiklikleri tek geçmişte geri alınır.",
       "“PDF-REME Preview” adıyla ayrı kurulur; kararlı sürümünüze ve kütüphanenize dokunmaz."
     ],
-    "limits": "Uzayan metin alt satıra geçmez ve görseller henüz düzenlenemez. Bazı yazı tipleriyle yazılmış metin düzenlenemez; belgeyi bozabilecek değişiklik yapılmaz. Metin silmek güvenli karartma değildir.",
+    "limits": "Uzayan metin alt satıra geçmez. Bazı yazı tipleriyle yazılmış metin ve özel maskeyle çizilmiş bazı görseller tam düzenlenemez; belgeyi bozabilecek değişiklik yapılmaz. Silmek ve kırpmak güvenli karartma değildir.",
     "requirements": "Windows 10 veya 11, 64 bit.",
     "setup": "Ön sürümü indir",
     "portable": "Taşınabilir ön sürüm",
@@ -173,12 +176,12 @@
   },
   "roadmap": {
     "title": "Yol haritası",
-    "text": "V1 tamamlandı. V2 geliştiriliyor; ilk ön sürümü denenebilir. Sonraki sürümler planlanıyor ve tarihleri henüz belli değil.",
+    "text": "V1 tamamlandı. V2 geliştiriliyor; ikinci ön sürümü denenebilir. Sonraki sürümler planlanıyor ve tarihleri henüz belli değil.",
     "done": "Tamamlandı",
     "planned": "Planlanıyor",
     "versions": [
       { "name": "V1", "title": "PDF araç kutusu", "done": true, "items": [["1.0.0", "PDF araçları, Office dönüşümü ve kütüphane"], ["1.1.0", "Gelişmiş sıkıştırma ve hedef boyut"], ["1.2.0", "Tarama iyileştirme"], ["1.3.0", "Bates numaralandırma"], ["1.4.0", "Renk modu, daha hızlı açılış, küçük paketler"], ["1.4.1", "Yeni simge ve daha kolay güncelleme"], ["1.5.0", "Yenilenen arayüz ve seçilebilir yazı boyutu"], ["1.5.1", "Uygulama içinden güncelleme"], ["1.5.2", "Dört renkli açılış animasyonu"], ["1.5.3", "Kısayollarda yeni simge"], ["1.5.4", "Güvenlik ve belge koruması"]] },
-      { "name": "V2", "title": "Gerçek PDF editörü", "state": "Geliştiriliyor", "items": ["2.0.0-alpha.1 ön sürümü yayında: metin değiştirme, ekleme, silme ve biçimlendirme", "2.0.0-alpha.2 hazırlanıyor: görsel ekleme, değiştirme, taşıma, kırpma ve silme", "PDF’den Word, PowerPoint ve Excel’e dönüşüm"] },
+      { "name": "V2", "title": "Gerçek PDF editörü", "state": "Geliştiriliyor", "items": ["2.0.0-alpha.1 ön sürümü: metin değiştirme, ekleme, silme ve biçimlendirme", "2.0.0-alpha.2 ön sürümü yayında: görsel ekleme, değiştirme, taşıma, kırpma ve silme", "PDF’den Word, PowerPoint ve Excel’e dönüşüm"] },
       { "name": "V3", "title": "Çeviri ve dijital imza", "items": ["Sayfa düzenini koruyan Türkçe–İngilizce çeviri", "Sertifikayla imzalama ve imza doğrulama"] },
       { "name": "V4", "title": "Yerel yapay zekâ", "items": ["İnternetsiz özet, soru-cevap ve belge karşılaştırma", "Önemli noktaları ve yapılacakları çıkarma"] }
     ]

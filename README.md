@@ -21,7 +21,7 @@
 
 <p align="center">
   <a href="https://github.com/alperrte/pdf-reme/releases/latest"><img src="https://img.shields.io/github/v/release/alperrte/pdf-reme?label=kararl%C4%B1%20s%C3%BCr%C3%BCm&amp;color=1F52E0" alt="Son kararlı sürüm" /></a>
-  <a href="https://github.com/alperrte/pdf-reme/releases/tag/v2.0.0-alpha.1"><img src="https://img.shields.io/badge/%C3%B6n%20s%C3%BCr%C3%BCm-v2.0.0--alpha.1-E3242B" alt="Ön sürüm: v2.0.0-alpha.1" /></a>
+  <a href="https://github.com/alperrte/pdf-reme/releases/tag/v2.0.0-alpha.2"><img src="https://img.shields.io/badge/%C3%B6n%20s%C3%BCr%C3%BCm-v2.0.0--alpha.2-E3242B" alt="Ön sürüm: v2.0.0-alpha.2" /></a>
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011%20x64-1F52E0" alt="Windows 10 ve 11, 64 bit" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/lisans-Apache--2.0-E3242B" alt="Apache License 2.0" /></a>
 </p>
@@ -29,7 +29,7 @@
 | | Sürüm | Kimler için? |
 | --- | --- | --- |
 | **Kararlı** | [V1.5.4](https://github.com/alperrte/pdf-reme/releases/latest) | Günlük iş |
-| **Ön sürüm** | [V2.0.0-alpha.1](https://github.com/alperrte/pdf-reme/releases/tag/v2.0.0-alpha.1) | [Yeni PDF editörünü](#v2-ön-sürümü-pdf-editörü) denemek isteyenler; ayrı kurulur |
+| **Ön sürüm** | [V2.0.0-alpha.2](https://github.com/alperrte/pdf-reme/releases/tag/v2.0.0-alpha.2) | [Yeni PDF editörünü](#v2-ön-sürümü-pdf-editörü) denemek isteyenler; ayrı kurulur |
 
 ## V1.5.4: güvenlik ve belge koruması
 
@@ -83,24 +83,25 @@ Türkçe ve İngilizce arayüz, açık ve koyu tema, üç yazı boyutu.
 - Kaynak dosyanız hiçbir zaman değişmez; her sonuç yeni bir dosyadır.
 - Sıkıştırma kazancı belgeye bağlıdır. Fotoğraflı ve taranmış PDF’ler çok, metin ağırlıklı PDF’ler az küçülür.
 - Şifreli ve dijital imzalı PDF’ler sıkıştırılmaz.
-- Kararlı sürümde düzenleme sayfa tabanlıdır; belgedeki metni değiştirmek V2 ön sürümündedir.
+- Kararlı sürümde düzenleme sayfa tabanlıdır; belgedeki metni ve görselleri değiştirmek V2 ön sürümündedir.
 
 Ölçümler ve sınırlar: [V1.5](docs/benchmarks/v1.5.md) · [V1.4](docs/benchmarks/v1.4.md) · [Bates](docs/benchmarks/v1.3.md) · [Tarama iyileştirme](docs/benchmarks/v1.2.md) · [Sıkıştırma](docs/benchmarks/v1.1.md)
 
 ## V2 ön sürümü: PDF editörü
 
-![V2 düzenleme ekranı: sayfa paneli, sayfaya eklenen metin ve biçim özellikleri](docs/images/edit-v2-tr.webp)
+![V2 düzenleme ekranı: sayfada seçilmiş bir fotoğraf ve sağda boyut, konum ve işlem düğmeleri](docs/images/edit-v2-tr.webp)
 
-V2.0.0-alpha.1 denemek ve görüş bildirmek isteyenler içindir; günlük iş için kararlı sürümü kullanın.
+V2.0.0-alpha.2 denemek ve görüş bildirmek isteyenler içindir; günlük iş için kararlı sürümü kullanın.
 
-**[Setup.exe](https://github.com/alperrte/pdf-reme/releases/download/v2.0.0-alpha.1/PDF-REME-v2.0.0-alpha.1-Setup.exe)** · **[Portable.zip](https://github.com/alperrte/pdf-reme/releases/download/v2.0.0-alpha.1/PDF-REME-v2.0.0-alpha.1-Portable.zip)** · [SHA256SUMS.txt](https://github.com/alperrte/pdf-reme/releases/download/v2.0.0-alpha.1/SHA256SUMS.txt) · [Sürüm notları](https://github.com/alperrte/pdf-reme/releases/tag/v2.0.0-alpha.1)
+**[Setup.exe](https://github.com/alperrte/pdf-reme/releases/download/v2.0.0-alpha.2/PDF-REME-v2.0.0-alpha.2-Setup.exe)** · **[Portable.zip](https://github.com/alperrte/pdf-reme/releases/download/v2.0.0-alpha.2/PDF-REME-v2.0.0-alpha.2-Portable.zip)** · [SHA256SUMS.txt](https://github.com/alperrte/pdf-reme/releases/download/v2.0.0-alpha.2/SHA256SUMS.txt) · [Sürüm notları](https://github.com/alperrte/pdf-reme/releases/tag/v2.0.0-alpha.2)
 
 - **Metni yerinde değiştirme ve silme:** Metni seçip üzerine yazın; sonucu uygulamadan önce görün.
+- **Görseller:** Görseli seçip taşıyın, boyutlandırın, döndürün, kırpın, değiştirin veya silin; PNG, JPEG, WebP, BMP ya da TIFF ekleyin, görseli dışarı aktarın. Aynı logonun öteki sayfalardaki kullanımları değişmez.
 - **Yeni metin:** Sayfaya tıklayıp yazın; yazı tipini, boyutunu, rengini, kalın ve italik biçimini seçin. Eklenen metin gerçek metindir, aranır ve kopyalanır.
-- **Sayfalar aynı ekranda:** Sıralama, döndürme, silme, çoğaltma ve sayfa ekleme metin düzenlemeyle aynı yerdedir. Hepsi tek geçmişte geri alınır.
+- **Sayfalar aynı ekranda:** Sıralama, döndürme, silme, çoğaltma ve sayfa ekleme metin ve görsel düzenlemeyle aynı yerdedir. Hepsi tek geçmişte geri alınır.
 - **Ayrı kurulur:** Adı “PDF-REME Preview” olur; kararlı sürümünüze, kütüphanenize ve ayarlarınıza dokunmaz. Kararlı sürüm size ön sürüm önermez.
 
-Sınırları: Uzayan metin alt satıra geçmez, sığmazsa değişiklik yapılmaz. Bazı yazı tipleriyle yazılmış metin düzenlenemez. Görsel düzenleme henüz yoktur. Metin silmek güvenli karartma değildir.
+Sınırları: Uzayan metin alt satıra geçmez, sığmazsa değişiklik yapılmaz. Bazı yazı tipleriyle yazılmış metin düzenlenemez. Saydamlık maskesi veya karmaşık kırpmayla çizilmiş bazı görsellerde işlemlerin bir bölümü kapalıdır. Silmek ve kırpmak güvenli karartma değildir.
 
 Gereksinimler kararlı sürümle aynıdır: 64 bit Windows 10 veya 11. Görüşlerinizi [GitHub Issues](https://github.com/alperrte/pdf-reme/issues) üzerinden yazabilirsiniz.
 
@@ -138,7 +139,7 @@ Bütün araçlar internet olmadan çalışır ve belgeler hiçbir servise gönde
 
 ## Yol haritası
 
-![Yol haritası: V1 tamamlandı; V2 PDF editörü geliştiriliyor ve ilk ön sürümü yayında; V3 çeviri ve dijital imza, V4 yerel yapay zekâ planlanıyor](docs/images/roadmap-tr.png)
+![Yol haritası: V1 tamamlandı; V2 PDF editörü geliştiriliyor ve ikinci ön sürümü yayında; V3 çeviri ve dijital imza, V4 yerel yapay zekâ planlanıyor](docs/images/roadmap-tr.png)
 
 | Sürüm | Durum | Getirdiği |
 | --- | --- | --- |
@@ -154,7 +155,7 @@ Bütün araçlar internet olmadan çalışır ve belgeler hiçbir servise gönde
 | V1.5.3 | Tamamlandı | Güncelleyenlerde de yeni kısayol simgesi |
 | V1.5.4 | Tamamlandı | Güvenlik güncellemeleri ve daha güçlü belge koruması |
 | V2.0.0-alpha.1 | Ön sürüm yayında | Metin değiştirme, ekleme ve silme; sayfalarla aynı ekranda |
-| V2.0.0-alpha.2 | Geliştiriliyor | Görsel ekleme, değiştirme, taşıma, kırpma ve silme |
+| V2.0.0-alpha.2 | Ön sürüm yayında | Görsel ekleme, değiştirme, taşıma, kırpma ve silme |
 | V2 | Geliştiriliyor | Ardından PDF’den Office’e dönüşüm |
 | V3 | Planlanıyor | Çeviri ve dijital imza |
 | V4 | Planlanıyor | İnternetsiz çalışan yapay zekâ |

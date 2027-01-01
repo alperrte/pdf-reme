@@ -5,7 +5,9 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/) düzenini izler;
 
 ## [Yayınlanmadı]
 
-2.0.0-alpha.2 ön sürümü için hazırlanıyor: **Düzenle** sayfasında görsel düzenleme.
+## [2.0.0-alpha.2] - 2027-01-01
+
+Ön sürüm: **Düzenle** sayfasında görsel düzenleme.
 
 ### Eklendi
 
@@ -412,7 +414,8 @@ Bilinen sınırlamalar ve ölçümler: [docs/benchmarks/v1.2.md](docs/benchmarks
 İlk kararlı sürüm: PDF görüntüleme, sayfa düzenleme, birleştirme, bölme, dönüştürme, sıkıştırma,
 şifreleme ve yerel kütüphane.
 
-[Yayınlanmadı]: https://github.com/alperrte/pdf-reme/compare/v2.0.0-alpha.1...HEAD
+[Yayınlanmadı]: https://github.com/alperrte/pdf-reme/compare/v2.0.0-alpha.2...HEAD
+[2.0.0-alpha.2]: https://github.com/alperrte/pdf-reme/compare/v2.0.0-alpha.1...v2.0.0-alpha.2
 [2.0.0-alpha.1]: https://github.com/alperrte/pdf-reme/compare/v1.5.4...v2.0.0-alpha.1
 [1.5.4]: https://github.com/alperrte/pdf-reme/compare/v1.5.3...v1.5.4
 [1.5.3]: https://github.com/alperrte/pdf-reme/compare/v1.5.2...v1.5.3

@@ -21,7 +21,7 @@
 
 <p align="center">
   <a href="https://github.com/alperrte/pdf-reme/releases/latest"><img src="https://img.shields.io/github/v/release/alperrte/pdf-reme?label=stable&amp;color=1F52E0" alt="Latest stable version" /></a>
-  <a href="https://github.com/alperrte/pdf-reme/releases/tag/v2.0.0-alpha.1"><img src="https://img.shields.io/badge/preview-v2.0.0--alpha.1-E3242B" alt="Preview: v2.0.0-alpha.1" /></a>
+  <a href="https://github.com/alperrte/pdf-reme/releases/tag/v2.0.0-alpha.2"><img src="https://img.shields.io/badge/preview-v2.0.0--alpha.2-E3242B" alt="Preview: v2.0.0-alpha.2" /></a>
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011%20x64-1F52E0" alt="Windows 10 and 11, 64-bit" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-E3242B" alt="Apache License 2.0" /></a>
 </p>
@@ -29,7 +29,7 @@
 | | Version | Who is it for? |
 | --- | --- | --- |
 | **Stable** | [V1.5.4](https://github.com/alperrte/pdf-reme/releases/latest) | Everyday work |
-| **Preview** | [V2.0.0-alpha.1](https://github.com/alperrte/pdf-reme/releases/tag/v2.0.0-alpha.1) | Trying the [new PDF editor](#v2-preview-the-pdf-editor); installs separately |
+| **Preview** | [V2.0.0-alpha.2](https://github.com/alperrte/pdf-reme/releases/tag/v2.0.0-alpha.2) | Trying the [new PDF editor](#v2-preview-the-pdf-editor); installs separately |
 
 ## V1.5.4: security and document protection
 
@@ -83,24 +83,25 @@ Turkish and English interface, light and dark theme, three text sizes.
 - Your source file never changes; every result is a new file.
 - Compression gains depend on the document. PDFs with photos and scans shrink a lot, text-heavy ones only a little.
 - Encrypted and digitally signed PDFs are not compressed.
-- In the stable version, editing works on pages; changing the text inside a document is part of the V2 preview.
+- In the stable version, editing works on pages; changing the text and images inside a document is part of the V2 preview.
 
 Measurements and limits: [V1.5](docs/benchmarks/v1.5.md) · [V1.4](docs/benchmarks/v1.4.md) · [Bates](docs/benchmarks/v1.3.md) · [Scan enhancement](docs/benchmarks/v1.2.md) · [Compression](docs/benchmarks/v1.1.md) (in Turkish)
 
 ## V2 preview: the PDF editor
 
-![V2 edit screen: page panel, text added to the page and its format properties](docs/images/edit-v2-en.webp)
+![V2 edit screen: a photo selected on the page, with size, position and action controls on the right](docs/images/edit-v2-en.webp)
 
-V2.0.0-alpha.1 is for trying things out and sending feedback; use the stable version for everyday work.
+V2.0.0-alpha.2 is for trying things out and sending feedback; use the stable version for everyday work.
 
-**[Setup.exe](https://github.com/alperrte/pdf-reme/releases/download/v2.0.0-alpha.1/PDF-REME-v2.0.0-alpha.1-Setup.exe)** · **[Portable.zip](https://github.com/alperrte/pdf-reme/releases/download/v2.0.0-alpha.1/PDF-REME-v2.0.0-alpha.1-Portable.zip)** · [SHA256SUMS.txt](https://github.com/alperrte/pdf-reme/releases/download/v2.0.0-alpha.1/SHA256SUMS.txt) · [Release notes](https://github.com/alperrte/pdf-reme/releases/tag/v2.0.0-alpha.1)
+**[Setup.exe](https://github.com/alperrte/pdf-reme/releases/download/v2.0.0-alpha.2/PDF-REME-v2.0.0-alpha.2-Setup.exe)** · **[Portable.zip](https://github.com/alperrte/pdf-reme/releases/download/v2.0.0-alpha.2/PDF-REME-v2.0.0-alpha.2-Portable.zip)** · [SHA256SUMS.txt](https://github.com/alperrte/pdf-reme/releases/download/v2.0.0-alpha.2/SHA256SUMS.txt) · [Release notes](https://github.com/alperrte/pdf-reme/releases/tag/v2.0.0-alpha.2)
 
 - **Change or delete text in place:** select text, type over it and see the result before you apply it.
+- **Images:** select an image to move, resize, rotate, crop, replace or delete it; add PNG, JPEG, WebP, BMP or TIFF files and export images. Other uses of the same logo stay unchanged.
 - **New text:** click the page and type; choose the font, size, color, bold and italic. Added text is real text that you can search and copy.
-- **Pages on the same screen:** reorder, rotate, delete, duplicate and add pages next to text editing, with one undo history for everything.
+- **Pages on the same screen:** reorder, rotate, delete, duplicate and add pages next to text and image editing, with one undo history for everything.
 - **Installs separately:** it is called “PDF-REME Preview” and leaves your stable version, library and settings alone. The stable version does not offer you previews.
 
-Limits: longer text does not wrap to the next line, and an edit that does not fit is not applied. Text in some fonts cannot be edited. Images cannot be edited yet. Deleting text is not secure redaction.
+Limits: longer text does not wrap to the next line, and an edit that does not fit is not applied. Text in some fonts cannot be edited. Some actions are off for images drawn with a transparency mask or a complex clip. Deleting and cropping are not secure redaction.
 
 It needs the same system as the stable version: 64-bit Windows 10 or 11. Send your feedback on [GitHub Issues](https://github.com/alperrte/pdf-reme/issues).
 
@@ -138,7 +139,7 @@ Every tool works without the internet, and documents are not sent to any service
 
 ## Roadmap
 
-![Roadmap: V1 complete; V2 PDF editor in development with its first preview out; V3 translation and digital signatures, V4 local AI planned](docs/images/roadmap-en.png)
+![Roadmap: V1 complete; V2 PDF editor in development with its second preview out; V3 translation and digital signatures, V4 local AI planned](docs/images/roadmap-en.png)
 
 | Version | Status | What it brings |
 | --- | --- | --- |
@@ -154,7 +155,7 @@ Every tool works without the internet, and documents are not sent to any service
 | V1.5.3 | Complete | The new shortcut icon, also after an update |
 | V1.5.4 | Complete | Security updates and stronger document protection |
 | V2.0.0-alpha.1 | Preview available | Change, add and delete text, on the same screen as pages |
-| V2.0.0-alpha.2 | In development | Add, replace, move, crop and delete images |
+| V2.0.0-alpha.2 | Preview available | Add, replace, move, crop and delete images |
 | V2 | In development | PDF to Office conversion comes next |
 | V3 | Planned | Translation and digital signatures |
 | V4 | Planned | AI that works offline |

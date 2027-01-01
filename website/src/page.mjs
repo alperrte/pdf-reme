@@ -269,7 +269,7 @@ function history({ site, history: releases, text }) {
     <div class="chart">
       <p class="note" id="history-chart">${copy.chart}</p>
       <div role="tablist" aria-labelledby="history-chart">${list(releases, (release, i) => `
-        <button type="button" role="tab" id="tab-${id(release)}" aria-controls="panel-${id(release)}" aria-selected="${i === latest}"${i === latest ? '' : ' tabindex="-1"'} style="--share:${(release.setupSize / largest).toFixed(3)}"><i><b>${megabytes(lang, release.setupSize)}</b></i><span>${release.version.replace('-', '<br>')}</span></button>`)}
+        <button type="button" role="tab" id="tab-${id(release)}" aria-controls="panel-${id(release)}" aria-selected="${i === latest}"${i === latest ? '' : ' tabindex="-1"'} style="--share:${(release.setupSize / largest).toFixed(3)}"><i><b>${megabytes(lang, release.setupSize)}</b></i><span>${release.version.replace(/-(.+)/, '<br><small>$1</small>')}</span></button>`)}
       </div>
     </div>
     <div class="panels">${list(releases, (release, i) => {
