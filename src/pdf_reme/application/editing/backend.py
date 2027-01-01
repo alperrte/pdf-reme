@@ -5,6 +5,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
+from pdf_reme.application.editing.images import (
+    ExportMode,
+    ImageChange,
+    ImageDescription,
+    ImagePlacement,
+    NewImage,
+    PageImage,
+)
 from pdf_reme.application.editing.new_text import (
     NewText,
     PlacedText,
@@ -92,6 +100,54 @@ class DocumentEditor(Protocol):
         check_cancelled: CancelCheck,
     ) -> PreparedEdit:
         """Sayfaya eklenmiş metinlerin yerine `texts`; `prepare_text` gibi."""
+
+    def images(
+        self, content: PageContent, check_cancelled: CancelCheck
+    ) -> tuple[PageImage, ...]:
+        """`content.images` sırasıyla."""
+
+    def describe_image(
+        self, content: PageContent, index: int, check_cancelled: CancelCheck
+    ) -> ImageDescription:
+        """`index`, `content.images` içindeki yerdir."""
+
+    def load_image(self, source: Path | bytes) -> NewImage:
+        """Okunamayan veya çok büyük görsel EditRefusedError verir."""
+
+    def copy_image(
+        self, content: PageContent, index: int, check_cancelled: CancelCheck
+    ) -> NewImage:
+        """Sayfa sonradan değişse de kullanılabilen kopya."""
+
+    def export_image(
+        self,
+        content: PageContent,
+        index: int,
+        mode: ExportMode,
+        target: Path,
+        check_cancelled: CancelCheck,
+    ) -> None:
+        """Biçimi hedefin uzantısı belirler. Hedef varsa FileExistsError."""
+
+    def prepare_image(
+        self,
+        content: PageContent,
+        index: int,
+        change: ImageChange | None,
+        allows_covering: bool,
+        check_cancelled: CancelCheck,
+    ) -> PreparedEdit:
+        """`change` yoksa görsel silinir; `prepare_text` gibi."""
+
+    def prepare_new_image(
+        self,
+        page: PageId,
+        image: NewImage,
+        placement: ImagePlacement,
+        allows_covering: bool,
+        check_cancelled: CancelCheck,
+    ) -> PreparedEdit:
+        """Sayfanın var olan içeriğinin üstüne; sayfadaki son görsel olur."""
 
     def commit(self, edit: PreparedEdit) -> PageReference:
         """Son hazırlanan değişikliği uygular; sayfanın yeni sürümünü verir."""

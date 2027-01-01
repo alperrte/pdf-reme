@@ -29,8 +29,12 @@ from pdf_reme.infrastructure.pdf.content.page_content_reader import (
 )
 from pdf_reme.infrastructure.pdf.editing.content_patch import Patch
 from pdf_reme.infrastructure.pdf.editing.pixel_area import PixelArea
-from pdf_reme.infrastructure.pdf.editing.scope_writer import ContentScope
+from pdf_reme.infrastructure.pdf.editing.scope_writer import (
+    Additions,
+    ContentScope,
+)
 from pdf_reme.infrastructure.pdf.editing.working_document import (
+    PageObjects,
     WorkingDocument,
 )
 from pdf_reme.infrastructure.pdf.fonts.font_reader import Font, read_font
@@ -50,6 +54,7 @@ INK = 8
 _ROUNDED_PART = 3
 _WHITE = 255
 _INVISIBLE = TextRenderingMode.INVISIBLE
+_NOTHING: Additions = {}
 
 _FontKey = tuple[FormPath, ResourceReference]
 
@@ -109,6 +114,10 @@ class PageView:
         self._folder.cleanup()
 
     @property
+    def document(self) -> WorkingDocument:
+        return self._document
+
+    @property
     def page(self) -> Object:
         return self._document.pdf.pages[0].obj
 
@@ -131,11 +140,15 @@ class PageView:
             for glyph in self.content.glyphs
             if glyph.source in commands
         }
-        scope = self._scope(next(iter(commands)).form_path)
+        images = {image.source for image in self.content.images}
+        path = next(iter(commands)).form_path
+        scope = self.scope(path)
         patches = [
             Patch(
                 command.span,
-                b" %d Tr %s %d Tr "
+                b" "
+                if command in images
+                else b" %d Tr %s %d Tr "
                 % (
                     _INVISIBLE,
                     # Metin iki akışa bölünemez; sınır bir boşluktur.
@@ -145,16 +158,35 @@ class PageView:
             )
             for command in commands
         ]
+
+        return self.changed(path, patches)
+
+    def changed(
+        self,
+        path: FormPath,
+        patches: Sequence[Patch],
+        additions: Additions = _NOTHING,
+    ) -> np.ndarray:
+        """Sayfanın, yalnızca bu çizim için değiştirilmiş hali."""
+        return self._drawn(
+            lambda: self.scope(path).write(patches, additions)
+        )
+
+    def replaced(self, objects: PageObjects) -> np.ndarray:
+        """Aynı boydaki sayfanın `objects` ile çizilmiş hali."""
+        return self._drawn(lambda: self._document.put(0, objects))
+
+    def _drawn(self, change: Callable[[], None]) -> np.ndarray:
         original = self._document.objects(self.content.page)
-        hidden = self._new_path()
+        target = self._new_path()
 
         try:
-            scope.write(patches, {})
-            self._document.pdf.save(hidden)
+            change()
+            self._document.pdf.save(target)
         finally:
             self._document.put(0, original)
 
-        return self._rendered(hidden)
+        return self._rendered(target)
 
     def pixels(self, points: np.ndarray) -> np.ndarray:
         """Kullanıcı uzayındaki noktaların piksel koordinatları."""
@@ -293,7 +325,7 @@ class PageView:
         key = glyph.source.form_path, reference
 
         if key not in self._fonts:
-            value = self._scope(key[0]).find(reference)
+            value = self.scope(key[0]).find(reference)
             font = value and read_font(value, self._budget)
             self._fonts[key] = (
                 (value, font) if isinstance(font, Font) else None
@@ -301,7 +333,7 @@ class PageView:
 
         return self._fonts[key]
 
-    def _scope(self, path: FormPath) -> ContentScope:
+    def scope(self, path: FormPath) -> ContentScope:
         if path not in self._scopes:
             self._scopes[path] = ContentScope(
                 self._document, self.content, path

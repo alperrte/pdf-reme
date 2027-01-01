@@ -188,8 +188,8 @@ def write_added_texts(
         return base
 
     layouts = [measure_new_text(text) for text in texts]
-    streams = _stream_objects(base.contents)
-    opening, closing = _isolation(streams, check_cancelled)
+    streams = stream_objects(base.contents)
+    opening, closing = isolation(streams, check_cancelled)
     resources = dictionary(base.resources)
     names, fonts = _embedded_fonts(document, resources, layouts)
     new_stream = document.new_stream
@@ -259,14 +259,14 @@ def _is_writable(character: str) -> bool:
     return character.isprintable() or unicodedata.category(character) == "Zs"
 
 
-def _stream_objects(contents: Object | None) -> list[Object]:
+def stream_objects(contents: Object | None) -> list[Object]:
     if contents is None:
         return []
 
     return list(contents) if isinstance(contents, Array) else [contents]
 
 
-def _isolation(
+def isolation(
     streams: Sequence[Object], check_cancelled: Callable[[], None]
 ) -> tuple[bytes, bytes]:
     """Temel içeriğin önüne ve arkasına yazılacaklar: ardından gelen metin

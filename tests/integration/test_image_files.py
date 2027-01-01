@@ -1,0 +1,378 @@
+"""Dosyadan okunan ve dosyaya yazılan görseller."""
+
+from io import BytesIO
+
+import numpy as np
+import pikepdf
+import pytest
+from PIL import Image, ImageCms
+
+from pdf_reme.application.editing.images import (
+    ExportMode,
+    ImageFormat,
+    ImagePlacement,
+)
+from pdf_reme.application.editing.refusal import (
+    EditRefusalReason,
+    EditRefusedError,
+)
+from pdf_reme.domain.document.editability import EditabilityReason
+from pdf_reme.domain.document.geometry import Box, Matrix
+from tests.integration.editing_samples import open_session, write_document
+from tests.integration.image_samples import (
+    BLUE,
+    GREEN,
+    RED,
+    YELLOW,
+    change,
+    color_at,
+    file_bytes,
+    image_object,
+    is_near,
+    jpeg_object,
+    picture_page,
+    quarters,
+    render,
+    rgba_page,
+    select,
+    soft_mask,
+)
+from tests.integration.test_image_resources import (
+    stencil_document,
+    triangle_document,
+)
+
+WHITE = (255, 255, 255)
+PLACE = ImagePlacement(Matrix(200, 0, 0, 200, 100, 400))
+
+
+@pytest.fixture
+def blank(tmp_path):
+    return write_document(tmp_path / "blank.pdf", picture_page())
+
+
+def inserted(source, data, place=PLACE):
+    """Eklenmiş görsel, kaydedilen dosya ve sayfadaki görünümü."""
+    result = source.with_name("inserted.pdf")
+
+    with open_session(source) as session:
+        image = session.load_image(data)
+        session.insert_image(0, image, place)
+        session.save_as(result)
+
+    with pikepdf.open(result) as pdf:
+        (stream,) = pdf.pages[0].obj.Resources.XObject.values()
+        entries = dict(stream.items())
+        raw = stream.read_raw_bytes()
+
+        if "/SMask" in entries:
+            entries["/SMask"] = entries["/SMask"].read_bytes()
+
+    return image, entries, raw, render(result)
+
+
+@pytest.mark.parametrize("kind", ["PNG", "WEBP", "BMP", "TIFF"])
+def test_formats_without_loss(blank, kind):
+    options = {"lossless": True} if kind == "WEBP" else {}
+    image, _, _, pixels = inserted(
+        blank, file_bytes(quarters(), kind, **options)
+    )
+
+    assert image.format.value.upper() == kind
+    assert color_at(pixels, 110, 590) == RED
+    assert color_at(pixels, 290, 590) == GREEN
+    assert color_at(pixels, 110, 410) == BLUE
+
+
+@pytest.mark.parametrize("progressive", [False, True])
+def test_jpeg_data_is_embedded_as_it_is(blank, progressive):
+    picture = Image.effect_noise((300, 200), 60).convert("RGB")
+    exif = Image.Exif()
+    exif[0x010E] = "Gizli açıklama"
+    data = file_bytes(
+        picture,
+        "JPEG",
+        quality=85,
+        progressive=progressive,
+        exif=exif,
+        comment=b"not",
+    )
+    image, entries, raw, _ = inserted(blank, data)
+
+    assert image.format is ImageFormat.JPEG
+    assert entries["/Filter"] == "/DCTDecode"
+    # Pikseller yeniden sıkıştırılmaz, kişisel üst veri taşınmaz.
+    assert b"Gizli" not in raw
+    assert b"not" not in raw[:200]
+    assert raw.endswith(data[-4000:])
+    with Image.open(BytesIO(raw)) as found, Image.open(BytesIO(data)) as old:
+        assert np.array_equal(np.asarray(found), np.asarray(old))
+
+
+def test_data_after_the_first_picture_is_dropped(blank):
+    data = file_bytes(quarters(), "JPEG")
+    _, _, raw, _ = inserted(blank, data + b"ikinci resim" * 50)
+
+    assert raw.endswith(b"\xff\xd9")
+
+
+@pytest.mark.parametrize("orientation", range(1, 9))
+def test_camera_orientation(blank, orientation):
+    """Telefonun yan kaydettiği fotoğraf doğru yönde görünür."""
+    exif = Image.Exif()
+    exif[0x0112] = orientation
+    stored = quarters(size=64).resize((64, 32))
+    data = file_bytes(stored, "JPEG", exif=exif, quality=95)
+    image, _, _, pixels = inserted(blank, data)
+
+    with Image.open(BytesIO(data)) as opened:
+        from PIL import ImageOps
+
+        shown = ImageOps.exif_transpose(opened)
+
+    assert (image.width, image.height) == shown.size
+    assert (image.picture.width, image.picture.height) == shown.size
+
+    for x, y in ((0.1, 0.1), (0.9, 0.1), (0.1, 0.9), (0.9, 0.9)):
+        wanted = shown.getpixel((int(shown.width * x), int(shown.height * y)))
+        assert is_near(color_at(pixels, 100 + 200 * x, 600 - 200 * y), wanted)
+
+
+def test_cropping_a_turned_photo(blank):
+    exif = Image.Exif()
+    exif[0x0112] = 6
+    data = file_bytes(quarters(), "JPEG", exif=exif, quality=95)
+    _, _, _, pixels = inserted(
+        blank, data, ImagePlacement(PLACE.matrix, Box(0, 0.5, 0.5, 1))
+    )
+
+    # 90° dönen görselin sol üstünde, saklanan halin sol altı durur.
+    assert is_near(color_at(pixels, 110, 590), BLUE)
+    assert is_near(color_at(pixels, 290, 590), WHITE)
+
+
+def test_partial_transparency_is_kept(blank):
+    picture = quarters().convert("RGBA")
+    picture.putalpha(128)
+    image, entries, _, pixels = inserted(blank, file_bytes(picture))
+
+    assert image.has_transparency
+    assert set(entries["/SMask"][1:40]) == {128}
+    half = tuple((value + 255) // 2 for value in RED)
+    assert is_near(color_at(pixels, 110, 590), half, 3)
+
+
+def test_an_opaque_alpha_channel_is_not_stored(blank):
+    image, entries, _, _ = inserted(
+        blank, file_bytes(quarters().convert("RGBA"))
+    )
+
+    assert not image.has_transparency
+    assert "/SMask" not in entries
+
+
+def test_a_palette_picture_with_a_transparent_color(blank):
+    picture = quarters().quantize(4, dither=Image.Dither.NONE)
+    clear = picture.getpixel((0, 0))
+    _, _, _, pixels = inserted(
+        blank, file_bytes(picture, transparency=clear)
+    )
+
+    assert is_near(color_at(pixels, 110, 590), WHITE)
+    assert is_near(color_at(pixels, 290, 590), GREEN)
+
+
+def test_sixteen_bit_gray(blank):
+    values = np.full((20, 20), 0x8000, np.uint16)
+    _, _, _, pixels = inserted(blank, file_bytes(Image.fromarray(values)))
+
+    assert is_near(color_at(pixels, 200, 500), (128, 128, 128), 2)
+
+
+def test_cmyk_jpeg(blank):
+    data = file_bytes(quarters().convert("CMYK"), "JPEG", quality=95)
+    _, entries, _, pixels = inserted(blank, data)
+
+    assert entries["/ColorSpace"] == "/DeviceCMYK"
+    assert is_near(color_at(pixels, 110, 590), RED, 60)
+
+
+def test_a_color_profile_is_kept(blank):
+    """sRGB dışındaki profiller gömülür."""
+    profile = (
+        ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB"))
+        .tobytes()
+        .replace(*(name.encode("utf-16-be") for name in ("sRGB", "aRGB")))
+        .replace(b"sRGB built-in", b"aRGB built-in")
+    )
+    _, entries, _, pixels = inserted(
+        blank, file_bytes(quarters(), icc_profile=profile)
+    )
+
+    assert entries["/ColorSpace"][0] == "/ICCBased"
+    assert is_near(color_at(pixels, 110, 590), RED, 3)
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        b"",
+        b"metin",
+        file_bytes(quarters())[:-60],
+        file_bytes(quarters(), "GIF"),
+        b"\x89PNG\r\n\x1a\n" + b"\0" * 40,
+    ],
+)
+def test_unusable_files(blank, data):
+    with open_session(blank) as session:
+        with pytest.raises(EditRefusedError) as refused:
+            session.load_image(data)
+
+        assert refused.value.reasons == {EditRefusalReason.IMAGE_UNREADABLE}
+
+
+def test_missing_and_huge_files(blank, tmp_path):
+    bomb = Image.new("1", (30_000, 30_000))
+
+    with open_session(blank) as session:
+        for source, reason in (
+            (tmp_path / "yok.png", EditRefusalReason.IMAGE_UNREADABLE),
+            (file_bytes(bomb), EditRefusalReason.IMAGE_TOO_LARGE),
+        ):
+            with pytest.raises(EditRefusedError) as refused:
+                session.load_image(source)
+
+            assert refused.value.reasons == {reason}
+
+
+def test_the_same_file_is_stored_once(blank, tmp_path):
+    with open_session(blank) as session:
+        for number in range(3):
+            session.insert_image(
+                0,
+                session.load_image(file_bytes(quarters())),
+                ImagePlacement(
+                    Matrix(100, 0, 0, 100, 60 + 120 * number, 300)
+                ),
+            )
+
+        session.save_as(tmp_path / "result.pdf")
+
+    with pikepdf.open(tmp_path / "result.pdf") as pdf:
+        objects = pdf.pages[0].obj.Resources.XObject
+        assert len({item.objgen for item in objects.values()}) == 1
+
+
+def exported(session, tmp_path, mode, name, index=0):
+    target = tmp_path / name
+    session.export_image(select(session, index), mode, target)
+
+    with Image.open(target) as image:
+        image.load()
+
+    return image
+
+
+def test_the_original_jpeg_is_written_unchanged(tmp_path):
+    with pikepdf.new() as pdf:
+        item = jpeg_object(pdf, quarters())
+        data = item.read_raw_bytes()
+        picture_page(("Im0", item, (100, 0, 0, 100, 100, 400)))(pdf)
+        pdf.save(tmp_path / "source.pdf")
+
+    with open_session(tmp_path / "source.pdf") as session:
+        # Kırpılmış alan özgün görselde durur.
+        change(session, crop=Box(0, 0.5, 0.5, 1))
+        exported(session, tmp_path, ExportMode.ORIGINAL, "photo.jpg")
+        assert (tmp_path / "photo.jpg").read_bytes() == data
+
+        whole = exported(session, tmp_path, ExportMode.ORIGINAL, "photo.png")
+        assert whole.size == (40, 40)
+
+        visible = exported(session, tmp_path, ExportMode.VISIBLE, "part.png")
+        assert visible.size == (20, 20)
+        assert is_near(visible.convert("RGB").getpixel((10, 10)), RED)
+
+
+def test_the_visible_picture_is_turned_like_the_page(tmp_path):
+    """Dönmüş sayfadaki aynalanmış görsel, ekranda göründüğü yöndedir."""
+    source = write_document(
+        tmp_path / "source.pdf",
+        picture_page(
+            ("Im0", quarters(), (-100, 0, 0, 100, 200, 400)), rotation=90
+        ),
+    )
+
+    with open_session(source) as session:
+        image = exported(session, tmp_path, ExportMode.VISIBLE, "a.png")
+        found = [
+            image.convert("RGB").getpixel(point)
+            for point in ((2, 2), (37, 2), (2, 37), (37, 37))
+        ]
+
+    # Ekran görüntüsünden: aynalanınca YEŞİL KIRMIZI / SARI MAVİ, sonra 90°.
+    assert found == [YELLOW, GREEN, BLUE, RED]
+
+
+def test_exported_transparency(tmp_path):
+    source = write_document(tmp_path / "source.pdf", rgba_page())
+
+    with open_session(source) as session:
+        png = exported(session, tmp_path, ExportMode.ORIGINAL, "a.png")
+        assert png.mode == "RGBA"
+        assert png.getpixel((1, 5))[:3] == RED
+        jpeg = exported(session, tmp_path, ExportMode.ORIGINAL, "a.jpg")
+        assert jpeg.mode == "RGB"
+
+
+def test_an_exported_stencil_has_its_color(tmp_path):
+    with open_session(stencil_document(tmp_path / "s.pdf")) as session:
+        image = exported(session, tmp_path, ExportMode.ORIGINAL, "a.png")
+
+    assert is_near(image.getpixel((2, 2)), (26, 153, 64, 255), 2)
+    assert image.getpixel((12, 2))[3] == 0
+
+
+def test_a_shaped_frame_cannot_be_exported_as_seen(tmp_path):
+    with open_session(triangle_document(tmp_path / "s.pdf")) as session:
+        exported(session, tmp_path, ExportMode.ORIGINAL, "a.png")
+
+        with pytest.raises(EditRefusedError) as refused:
+            exported(session, tmp_path, ExportMode.VISIBLE, "b.png")
+
+        assert refused.value.reasons == {EditabilityReason.COMPLEX_CLIP}
+
+    assert not (tmp_path / "b.png").exists()
+
+
+def test_exporting_never_overwrites(tmp_path):
+    source = write_document(tmp_path / "source.pdf", rgba_page())
+    target = tmp_path / "a.png"
+    target.write_bytes(b"eski")
+
+    with open_session(source) as session, pytest.raises(FileExistsError):
+        session.export_image(select(session), ExportMode.ORIGINAL, target)
+
+    assert target.read_bytes() == b"eski"
+    assert {item.name for item in tmp_path.iterdir()} == {
+        "source.pdf",
+        "a.png",
+    }
+
+
+def test_unreadable_data_blocks_only_what_needs_it(tmp_path):
+    """Çözülemeyen görsel taşınabilir, silinebilir; kaydedilemez."""
+
+    def build(pdf):
+        item = image_object(pdf, quarters(), SMask=soft_mask(pdf, quarters()))
+        item.write(b"bozuk", filter=pikepdf.Name.JPXDecode)
+        picture_page(("Im0", item, (100, 0, 0, 100, 100, 400)))(pdf)
+
+    source = write_document(tmp_path / "source.pdf", build)
+
+    with open_session(source) as session:
+        with pytest.raises(EditRefusedError):
+            exported(session, tmp_path, ExportMode.ORIGINAL, "a.png")
+
+        assert not (tmp_path / "a.png").exists()
+        session.change_image(select(session), None)

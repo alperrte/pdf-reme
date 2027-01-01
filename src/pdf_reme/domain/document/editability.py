@@ -32,6 +32,16 @@ class EditabilityReason(str, Enum):
     DUPLICATED_TEXT = "duplicated_text"
     # Kapalı olan veya görünürlüğü belirlenemeyen katman (OCG).
     HIDDEN_LAYER = "hidden_layer"
+
+    # Görseli etkiler.
+    # Grafik durumundaki yumuşak maske; yeri görselden bağımsızdır.
+    SOFT_MASK_STATE = "soft_mask_state"
+    # Saydam çizilen veya karıştırılan görselin görünümü arkasına bağlıdır.
+    BLENDED_IMAGE = "blended_image"
+    # Dikdörtgen olmayan kırpma yolu.
+    COMPLEX_CLIP = "complex_clip"
+    # Çözülemeyen veya bozuk görsel verisi.
+    UNREADABLE_IMAGE = "unreadable_image"
     # Seçimi etkiler.
     EMPTY_SELECTION = "empty_selection"
     AMBIGUOUS_SELECTION = "ambiguous_selection"

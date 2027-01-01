@@ -53,9 +53,13 @@ class ContentScope:
         self.resources, self._owner = self._resources_of(path)
         self._streams = [decoded_stream(stream) for stream in self._stream_objects()]
 
+    @property
+    def streams(self) -> ContentStreams:
+        return ContentStreams(self._streams)
+
     def source_bytes(self, span: ContentSpan) -> tuple[bytes, ...]:
         """Komutun özgün baytları; geçtiği her akış için bir parça."""
-        return ContentStreams(self._streams).pieces(span)
+        return self.streams.pieces(span)
 
     def find(self, reference: ResourceReference) -> Object | None:
         """Kaynak bu içerikte adıyla kullanılabiliyorsa kendisi. Üst içerikten
@@ -89,9 +93,9 @@ class ContentScope:
                 self._document, self._content, self._path[:depth]
             )
             drawn = self._forms[self._path[: depth + 1]].source.instruction
-            levels.append((ContentStreams(outer._streams), drawn))
+            levels.append((outer.streams, drawn))
 
-        levels.append((ContentStreams(self._streams), instruction))
+        levels.append((self.streams, instruction))
 
         return fill_operators(levels, budget)
 

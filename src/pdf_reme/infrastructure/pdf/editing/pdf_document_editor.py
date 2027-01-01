@@ -9,7 +9,7 @@ Oturum boyunca sayfa ağaçları değiştirilmez: sıra oturumdadır, sayfalara
 numarasıyla ulaşılır. Eklenen her PDF kendi belgesi olarak açık kalır."""
 
 from collections import deque
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, replace
 from hashlib import file_digest
@@ -26,6 +26,14 @@ from pdf_reme.application.editing.backend import (
     CancelCheck,
     PageChange,
     PreparedEdit,
+)
+from pdf_reme.application.editing.images import (
+    ExportMode,
+    ImageChange,
+    ImageDescription,
+    ImagePlacement,
+    NewImage,
+    PageImage,
 )
 from pdf_reme.application.editing.new_text import (
     NewText,
@@ -70,6 +78,25 @@ from pdf_reme.infrastructure.pdf.editing.added_text_check import (
     check_added_texts,
 )
 from pdf_reme.infrastructure.pdf.editing.edit_check import check_text_edit
+from pdf_reme.infrastructure.pdf.editing.image_access import (
+    copy_image,
+    describe_image,
+    ensure_change_allowed,
+    ensure_visible_size,
+    stored_image,
+    write_image,
+)
+from pdf_reme.infrastructure.pdf.editing.image_edit_check import (
+    ExpectedImage,
+    check_image_edit,
+)
+from pdf_reme.infrastructure.pdf.editing.image_writer import (
+    change_image,
+    delete_image,
+    insert_image,
+    page_images,
+)
+from pdf_reme.infrastructure.pdf.editing.new_image import load_image
 from pdf_reme.infrastructure.pdf.editing.page_extract import (
     extract_page_object,
     imported,
@@ -417,6 +444,185 @@ class PdfDocumentEditor:
             return attempt.prepared(
                 PdfPageState(objects, before.rotate, before.base, tuple(texts)),
                 new,
+            )
+
+    def images(
+        self, content: PageContent, check_cancelled: CancelCheck
+    ) -> tuple[PageImage, ...]:
+        return page_images(
+            self._page(content.page.index).document, content, check_cancelled
+        )
+
+    def describe_image(
+        self, content: PageContent, index: int, check_cancelled: CancelCheck
+    ) -> ImageDescription:
+        return describe_image(
+            self._page(content.page.index).document,
+            content,
+            index,
+            check_cancelled,
+        )
+
+    def load_image(self, source: Path | bytes) -> NewImage:
+        return load_image(source)
+
+    def copy_image(
+        self, content: PageContent, index: int, check_cancelled: CancelCheck
+    ) -> NewImage:
+        return copy_image(
+            self._page(content.page.index).document,
+            content,
+            index,
+            check_cancelled,
+        )
+
+    def export_image(
+        self,
+        content: PageContent,
+        index: int,
+        mode: ExportMode,
+        target: Path,
+        check_cancelled: CancelCheck,
+    ) -> None:
+        document = self._page(content.page.index).document
+        publisher = OutputPublisher()
+        publisher.ensure_absent(target)
+        candidate = self._new_path()
+
+        try:
+            write_image(
+                document,
+                content,
+                index,
+                mode,
+                target.suffix.lower(),
+                candidate,
+                check_cancelled,
+            )
+            check_cancelled()
+            publisher.publish(candidate, target, sha256=_digest(candidate))
+        finally:
+            _discard(candidate)
+
+    def prepare_image(
+        self,
+        content: PageContent,
+        index: int,
+        change: ImageChange | None,
+        allows_covering: bool,
+        check_cancelled: CancelCheck,
+    ) -> PreparedEdit:
+        document = self._text_page(content.page.index).document
+        ensure_change_allowed(document, content, index, change, check_cancelled)
+
+        def write(base: PageContent) -> ExpectedImage | None:
+            image = base.images[index]
+
+            if change is None:
+                delete_image(document, base, image)
+                return None
+
+            expected = stored_image(
+                document, change.replacement, change.placement
+            )
+            change_image(
+                document,
+                base,
+                image,
+                expected.placement,
+                expected.data,
+                check_cancelled,
+            )
+
+            return expected
+
+        return self._prepared_image(
+            content.page, index, write, allows_covering, check_cancelled
+        )
+
+    def prepare_new_image(
+        self,
+        page: PageId,
+        image: NewImage,
+        placement: ImagePlacement,
+        allows_covering: bool,
+        check_cancelled: CancelCheck,
+    ) -> PreparedEdit:
+        document = self._text_page(page).document
+        reference = document.page_reference(page)
+        ensure_visible_size(placement)
+
+        def write(_: PageContent) -> ExpectedImage:
+            expected = stored_image(document, image, placement)
+            document.put(
+                page,
+                insert_image(
+                    document,
+                    document.objects(reference),
+                    expected.data,
+                    expected.placement,
+                    expected.color,
+                    check_cancelled,
+                ),
+            )
+
+            return expected
+
+        return self._prepared_image(
+            reference, None, write, allows_covering, check_cancelled
+        )
+
+    def _prepared_image(
+        self,
+        reference: PageReference,
+        index: int | None,
+        write: Callable[[PageContent], ExpectedImage | None],
+        allows_covering: bool,
+        check_cancelled: CancelCheck,
+    ) -> PreparedEdit:
+        """Görsel, eklenen metinlerin altındaki içerikte değişir; metinler
+        sonra yeniden yazılır."""
+        page = reference.index
+        record = self._pages[page]
+        document, before = record.document, record.current
+        current = self._current_extract(page).path
+
+        with self._attempt(page) as attempt:
+            old = attempt.extract(before.base) if before.texts else current
+            expected = write(
+                read_page_content(
+                    document, reference, check_cancelled=check_cancelled
+                )
+            )
+            base = objects = document.objects(reference)
+            new = extract = attempt.extract(base)
+            check_image_edit(
+                old,
+                new,
+                index,
+                expected,
+                allows_covering=allows_covering,
+                check_cancelled=check_cancelled,
+            )
+
+            if before.texts:
+                objects = write_added_texts(
+                    document,
+                    base,
+                    before.texts,
+                    check_cancelled=check_cancelled,
+                )
+                extract = attempt.extract(objects)
+                check_added_texts(
+                    new,
+                    extract,
+                    before.texts,
+                    check_cancelled=check_cancelled,
+                )
+
+            return attempt.prepared(
+                PdfPageState(objects, before.rotate, base, before.texts),
+                extract,
             )
 
     def commit(self, edit: PreparedEdit) -> PageReference:

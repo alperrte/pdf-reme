@@ -155,7 +155,9 @@ def image_decision(content: PageContent, image: ImageOccurrence) -> Decision:
     if image not in content.images:
         raise StaleReferenceError("Görsel sayfanın güncel içeriğine ait değil.")
 
-    reasons = page_decision(content, EditAction.EDIT_IMAGE).reasons
+    reasons = (
+        page_decision(content, EditAction.EDIT_IMAGE).reasons | image.reasons
+    )
 
     if image.is_doubtful:
         reasons |= {EditabilityReason.DAMAGED_CONTENT}

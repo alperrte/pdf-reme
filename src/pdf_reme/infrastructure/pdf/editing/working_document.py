@@ -1,7 +1,7 @@
 """Düzenlenen belge: kaynağın bellekteki, sürümlü kopyası."""
 
 import zlib
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -15,6 +15,11 @@ from pdf_reme.application.editing.refusal import (
 )
 from pdf_reme.domain.document.source import PageReference
 from pdf_reme.infrastructure.pdf.document_source import FileFingerprint
+from pdf_reme.infrastructure.pdf.editing.new_image import (
+    FileImage,
+    ImageSamples,
+    icc_dictionary,
+)
 from pdf_reme.infrastructure.pdf.fonts.embedding import FontFile
 from pdf_reme.infrastructure.pdf.fonts.substitution import embed
 from pdf_reme.infrastructure.pdf.opened_document import OpenedDocument
@@ -37,6 +42,12 @@ class PageObjects:
     resources: Object | None
 
 
+@dataclass(frozen=True, slots=True)
+class _SharedObject:
+    value: Object
+    streams: tuple[Stream, ...]
+
+
 @dataclass(slots=True)
 class _Budget:
     """Oturumun belgelere eklediği verinin toplamı."""
@@ -55,6 +66,8 @@ class WorkingDocument(OpenedDocument):
         self._revisions: dict[int, int] = {}
         self._budget = _Budget()
         self._recorded: list[Stream] | None = None
+        # Aynı font veya görsel ikinci kez eklenince belge büyümez.
+        self._shared: dict[Hashable, _SharedObject] = {}
 
     @property
     def pdf(self) -> pikepdf.Pdf:
@@ -106,6 +119,10 @@ class WorkingDocument(OpenedDocument):
             ),
         )
 
+    def page_entries(self) -> Iterator[tuple[int, Object]]:
+        for number, page in self._pages.items():
+            yield number, page.obj
+
     def forget_page(self, number: int) -> None:
         del self._pages[number]
 
@@ -126,9 +143,18 @@ class WorkingDocument(OpenedDocument):
 
     def release(self, streams: Iterable[Stream]) -> None:
         """Hiçbir sayfa halinin kullanmadığı verileri bellekten atar."""
+        released = set()
+
         for stream in streams:
             self._budget.used -= len(stream.read_raw_bytes())
             stream.write(b"")
+            released.add(stream.objgen)
+
+        self._shared = {
+            key: shared
+            for key, shared in self._shared.items()
+            if released.isdisjoint(item.objgen for item in shared.streams)
+        }
 
     def new_stream(self, data: bytes) -> Stream:
         stream = self.pdf.make_stream(
@@ -140,11 +166,54 @@ class WorkingDocument(OpenedDocument):
 
     def new_font(self, font: FontFile, characters: Mapping[int, str]) -> Object:
         """Yalnızca verilen harfleri taşıyan paketli font."""
-        embedded = embed(self.pdf, font, characters)
-        descriptor = embedded.DescendantFonts[0].FontDescriptor
-        self._store(descriptor.FontFile2)
 
-        return embedded
+        def create() -> _SharedObject:
+            embedded = embed(self.pdf, font, characters)
+            descriptor = embedded.DescendantFonts[0].FontDescriptor
+
+            return _SharedObject(embedded, (descriptor.FontFile2,))
+
+        return self._share((font, frozenset(characters.items())), create)
+
+    def new_image(self, image: FileImage) -> Object:
+        def create() -> _SharedObject:
+            streams = [self._samples(image.samples)]
+
+            if image.mask is not None:
+                streams.append(self._samples(image.mask))
+                streams[0].SMask = streams[1]
+
+            if image.samples.profile is not None:
+                profile = self.pdf.make_stream(
+                    image.samples.profile, icc_dictionary(image.samples)
+                )
+                streams.append(profile)
+                streams[0].ColorSpace = Array([Name.ICCBased, profile])
+
+            return _SharedObject(streams[0], tuple(streams))
+
+        return self._share(image.digest, create)
+
+    def copied_image(self, owner: "WorkingDocument", image: Stream) -> Object:
+        """Açık olan `owner` belgesindeki görselin bu belgedeki karşılığı.
+
+        qpdf aynı nesneyi ikinci kez kopyalamaz, ilk kopyayı verir. Bu yüzden
+        kopya `release` ile boşaltılmaz."""
+        if owner is self:
+            return image
+
+        key = owner._document_id, image.objgen
+
+        if key not in self._shared:
+            copy = self.pdf.copy_foreign(image)
+            self._shared[key] = _SharedObject(copy, ())
+            mask = copy.get("/SMask")
+            self._spend(copy)
+
+            if isinstance(mask, Stream):
+                self._spend(mask)
+
+        return self._shared[key].value
 
     def commit(self, index: int) -> PageReference:
         """Sayfanın eski referanslarını geçersiz kılar."""
@@ -155,11 +224,28 @@ class WorkingDocument(OpenedDocument):
     def _add_page(self, number: int, page: Dictionary) -> None:
         self._pages[number] = pikepdf.Page(self.pdf.make_indirect(page))
 
-    def _store(self, stream: Stream) -> None:
-        self._budget.used += len(stream.read_raw_bytes())
+    def _samples(self, samples: ImageSamples) -> Stream:
+        return self.pdf.make_stream(samples.data, samples.dictionary())
 
+    def _share(
+        self, key: Hashable, create: Callable[[], _SharedObject]
+    ) -> Object:
+        if key not in self._shared:
+            self._shared[key] = shared = create()
+
+            for stream in shared.streams:
+                self._store(stream)
+
+        return self._shared[key].value
+
+    def _store(self, stream: Stream) -> None:
         if self._recorded is not None:
             self._recorded.append(stream)
+
+        self._spend(stream)
+
+    def _spend(self, stream: Stream) -> None:
+        self._budget.used += len(stream.read_raw_bytes())
 
         if self._budget.used > _NEW_OBJECT_BYTES:
             raise EditRefusedError(EditRefusalReason.SESSION_FULL)

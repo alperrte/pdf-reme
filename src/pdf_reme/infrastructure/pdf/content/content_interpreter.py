@@ -572,14 +572,20 @@ class ContentInterpreter:
 
         return reasons
 
-    def _form_reasons(self, form: Stream) -> frozenset[EditabilityReason]:
-        """Formun içindeki her harfi etkileyen işaret, katman ve etiket."""
+    def _object_reasons(self, value: Stream) -> frozenset[EditabilityReason]:
+        """Açık işaretler ve nesnenin kendi katmanı."""
         reasons = self._marks.reasons
 
-        if "/OC" in form and not self._collector.layers.is_visible(
-            form.get("/OC")
+        if "/OC" in value and not self._collector.layers.is_visible(
+            value.get("/OC")
         ):
             reasons |= HIDDEN_LAYER
+
+        return reasons
+
+    def _form_reasons(self, form: Stream) -> frozenset[EditabilityReason]:
+        """Formun içindeki her harfi etkileyen işaret, katman ve etiket."""
+        reasons = self._object_reasons(form)
 
         if "/StructParent" in form:
             reasons |= self._collector.structure.object_reasons(form)
@@ -612,13 +618,17 @@ class ContentInterpreter:
         )
 
         if subtype == Name.Image:
-            self._draw_image(reference)
+            self._draw_image(reference, self._object_reasons(value))
         elif subtype == Name.Form:
             self._draw_form(reference, value)
         else:
             self._report(ContentIssueKind.UNSUPPORTED_XOBJECT)
 
-    def _draw_image(self, reference: ResourceReference | None) -> None:
+    def _draw_image(
+        self,
+        reference: ResourceReference | None,
+        reasons: frozenset[EditabilityReason] | None = None,
+    ) -> None:
         if self._state.ctm is None:
             self._report(ContentIssueKind.INVALID_GEOMETRY)
             return
@@ -630,6 +640,11 @@ class ContentInterpreter:
                 self._state.ctm,
                 self._state.is_clipped,
                 self._is_doubtful,
+                (self._marks.reasons if reasons is None else reasons)
+                & HIDDEN_LAYER,
+                self._state.is_blended,
+                self._state.has_soft_mask,
+                self._state.fill_color,
             )
         )
 

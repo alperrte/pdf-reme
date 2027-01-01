@@ -42,6 +42,14 @@ class PageDocument:
     page: Object
 
 
+@dataclass(frozen=True, slots=True)
+class ContentChange:
+    edited: tuple[Instruction, ...]
+    written: tuple[Instruction, ...]
+    # Değişen içeriğin yeni halinde kullanılan kaynaklar.
+    resources: Object | None
+
+
 def is_rest_unchanged(
     old: PageDocument,
     new: PageDocument,
@@ -51,12 +59,35 @@ def is_rest_unchanged(
     *,
     may_change_color: bool = False,
 ) -> bool:
-    """Tek sayfalık iki belgede `path` içeriğindeki `edited` komutlarından
-    başka her şey aynı mı?
+    """`content_change` gibi; komutların yerine yalnızca yazı komutları, izin
+    varsa dolgu rengi komutları da gelebilir."""
+    change = content_change(old, new, path, edited, check_cancelled)
 
-    Komutların yerine yalnızca yazı komutları, izin varsa dolgu rengi
-    komutları da gelebilir. Yeni kaynak eklenmiş olabilir; eskilerin hepsi
-    aynıdır."""
+    if change is None:
+        return False
+
+    allowed: frozenset[str] = frozenset().union(
+        *(_TEXT_OPERATORS.get(item.operator, ()) for item in change.edited)
+    )
+
+    if may_change_color:
+        allowed |= _FILL_OPERATORS
+
+    return {item.operator for item in change.written} <= allowed and all(
+        item.operator in _TEXT_OPERATORS for item in change.edited
+    )
+
+
+def content_change(
+    old: PageDocument,
+    new: PageDocument,
+    path: FormPath,
+    edited: Collection[int],
+    check_cancelled: Callable[[], None],
+) -> ContentChange | None:
+    """Tek sayfalık iki belgede `path` içeriğindeki `edited` komutlarından
+    başka bir şey değişmişse None. Yeni kaynak eklenmiş olabilir; eskilerin
+    hepsi aynıdır."""
     comparison = GraphComparison(check_cancelled)
     budgets = [
         ContentBudget(ContentLimits(), check_cancelled) for _ in range(2)
@@ -69,27 +100,27 @@ def is_rest_unchanged(
             old.page, new.page, frozenset({_CONTENTS, _RESOURCES})
         )
     ):
-        return False
+        return None
 
     streams = [_page_streams(side.page) for side in (old, new)]
     resources = [side.page.get(_RESOURCES) for side in (old, new)]
 
     for call in path:
         if not comparison.keeps_resources(*resources):
-            return False
+            return None
 
         found = _replaced(*streams, {call}, budgets)
 
         if found is None:
-            return False
+            return None
 
         (instruction,), written = found
 
         if [item.operator for item in (instruction, *written)] != [_DRAW] * 2:
-            return False
+            return None
 
         forms = [
-            _form(source, item.operands)
+            drawn_object(source, item.operands)
             for source, item in zip(
                 resources, (instruction, *written), strict=True
             )
@@ -98,7 +129,7 @@ def is_rest_unchanged(
         if None in forms or not comparison.same_entries(
             *forms, _FORM_COPY_KEYS
         ):
-            return False
+            return None
 
         streams = [ContentStreams([decoded_stream(form)]) for form in forms]
         resources = [
@@ -109,19 +140,9 @@ def is_rest_unchanged(
     found = _replaced(*streams, edited, budgets)
 
     if found is None or not comparison.keeps_resources(*resources):
-        return False
+        return None
 
-    instructions, written = found
-    allowed: frozenset[str] = frozenset().union(
-        *(_TEXT_OPERATORS.get(item.operator, ()) for item in instructions)
-    )
-
-    if may_change_color:
-        allowed |= _FILL_OPERATORS
-
-    return {item.operator for item in written} <= allowed and all(
-        item.operator in _TEXT_OPERATORS for item in instructions
-    )
+    return ContentChange(*map(tuple, found), resources[1])
 
 
 def _replaced(
@@ -218,7 +239,7 @@ def _page_streams(page: Object) -> ContentStreams:
     )
 
 
-def _form(
+def drawn_object(
     resources: Object | None, operands: tuple[Operand, ...]
 ) -> Stream | None:
     objects = (
@@ -228,6 +249,6 @@ def _form(
     if not isinstance(objects, Dictionary) or not isinstance(operands[0], str):
         return None
 
-    form = objects.get(operands[0])
+    drawn = objects.get(operands[0])
 
-    return form if isinstance(form, Stream) else None
+    return drawn if isinstance(drawn, Stream) else None

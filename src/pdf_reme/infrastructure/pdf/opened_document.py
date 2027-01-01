@@ -105,6 +105,10 @@ class OpenedDocument:
             self._pdf = None
 
     @property
+    def is_closed(self) -> bool:
+        return self._pdf is None
+
+    @property
     def source(self) -> Path:
         return self._source
 

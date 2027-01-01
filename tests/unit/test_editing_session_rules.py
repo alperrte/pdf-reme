@@ -40,6 +40,9 @@ class _Editor:
 
         return PageContent(reference, _GEOMETRY)
 
+    def images(self, content, check_cancelled):
+        return ()
+
     def restore(self, states):
         for index in states:
             self.revisions[index] += 1
