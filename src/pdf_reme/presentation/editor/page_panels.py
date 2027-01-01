@@ -1,14 +1,16 @@
 """Sayfa işlemleri: soldaki şerit, düzenleme ızgarası ve sağdaki panel."""
 
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 
 from PySide6.QtCore import QSize, Qt, Signal
-from PySide6.QtGui import QKeySequence
+from PySide6.QtGui import QIntValidator, QKeySequence
 from PySide6.QtWidgets import (
     QFrame,
     QGridLayout,
     QHBoxLayout,
+    QLineEdit,
     QMenu,
     QVBoxLayout,
     QWidget,
@@ -42,6 +44,9 @@ _FACT_WIDTH = 136
 _LISTED_POSITIONS = 8
 _POINTS_PER_INCH, _MM_PER_INCH = 72, 25.4
 _QUARTER_TURN = 90
+_LAST_POSITION = sys.maxsize
+_GRID_SCALES = (0.65, 0.8, 1.0, 1.35, 1.8, 2.4)
+_POSITION_FIELD = QSize(56, 30)
 
 
 @dataclass(frozen=True)
@@ -52,6 +57,8 @@ class PageActions:
     rotate: Callable[[int], object]
     # Öne (-1) veya arkaya (1).
     nudge: Callable[[int], object]
+    # İlk seçili sayfanın yeni sırası, sıfırdan; belgeyi aşarsa sona.
+    move_to: Callable[[int], object]
     duplicate: Action
     delete: Action
     add_blank: Action
@@ -63,6 +70,9 @@ def fill_page_menu(menu: QMenu, actions: PageActions) -> None:
         ("edit.page.rotate_left", lambda: actions.rotate(-_QUARTER_TURN)),
         ("edit.page.rotate_right", lambda: actions.rotate(_QUARTER_TURN)),
         ("edit.page.duplicate", actions.duplicate),
+        ("", None),
+        ("edit.page.move_first", lambda: actions.move_to(0)),
+        ("edit.page.move_last", lambda: actions.move_to(_LAST_POSITION)),
         ("", None),
         ("edit.page.add_blank_after", actions.add_blank),
         ("edit.page.add_pdf_after", actions.add_from_pdf),
@@ -197,6 +207,18 @@ class PageGrid(QFrame):
             thumbnail=_GRID_THUMBNAIL,
             is_grid=True,
         )
+        self._scale = _GRID_SCALES.index(1.0)
+        self._smaller = ToolButton(
+            "fa5s.search-minus",
+            "edit.pages.smaller",
+            lambda: self.step_size(-1),
+        )
+        self._larger = ToolButton(
+            "fa5s.search-plus",
+            "edit.pages.larger",
+            lambda: self.step_size(1),
+        )
+        self.pages.zoom_requested.connect(self.step_size)
         self._count = value_label("editorHead")
         self._clear = ToolButton(
             "fa5s.times",
@@ -219,6 +241,8 @@ class PageGrid(QFrame):
         )
         head.addWidget(self._clear)
         head.addStretch()
+        head.addWidget(self._smaller)
+        head.addWidget(self._larger)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -233,6 +257,17 @@ class PageGrid(QFrame):
             else tr("edit.pages.total", count=total)
         )
         self._clear.setVisible(bool(selected))
+
+    def step_size(self, step: int) -> None:
+        """Küçük resimleri bir kademe büyütür (1) veya küçültür (-1)."""
+        last = len(_GRID_SCALES) - 1
+        self._scale = max(0, min(last, self._scale + step))
+        scale = _GRID_SCALES[self._scale]
+        margin = _GRID_CELL - _GRID_THUMBNAIL
+        thumbnail = _GRID_THUMBNAIL * scale
+        self.pages.set_sizes(thumbnail + margin, thumbnail)
+        self._smaller.setEnabled(self._scale > 0)
+        self._larger.setEnabled(self._scale < last)
 
     def refresh(self) -> None:
         refresh_controls(self)
@@ -272,8 +307,31 @@ class PagePanel(QFrame):
         column.addLayout(self._facts)
         column.addSpacing(16)
 
-        for title, buttons in _panel_groups(actions):
-            _add_group(column, title, buttons)
+        self._position = QLineEdit()
+        self._position.setObjectName("editorPageField")
+        self._position.setFixedSize(_POSITION_FIELD)
+        self._position.returnPressed.connect(self._move)
+        self._move_to = actions.move_to
+        self._move_button = ToolButton(
+            "fa5s.arrow-right",
+            "edit.page.move_to",
+            self._move,
+            is_labelled=True,
+        )
+        place = QHBoxLayout()
+        place.setSpacing(8)
+        place.addWidget(Caption("edit.page.move_to_position"))
+        place.addWidget(self._position)
+        place.addWidget(self._move_button)
+        place.addStretch()
+
+        for title, *rows in _panel_groups(actions):
+            _add_group(
+                column,
+                title,
+                rows,
+                place if title == "edit.page.move" else None,
+            )
 
         column.addStretch()
 
@@ -299,6 +357,13 @@ class PagePanel(QFrame):
             else _selection_facts(rows)
         )
 
+        self._position.setValidator(
+            QIntValidator(1, state.page_count, self._position)
+        )
+
+        if not self._position.hasFocus():
+            self._position.setText(str(rows[0] + 1))
+
         for index, (label, value) in enumerate(self._rows):
             is_used = index < len(facts)
             label.setVisible(is_used)
@@ -319,6 +384,11 @@ class PagePanel(QFrame):
     def refresh(self) -> None:
         self.setFixedWidth(panel_width())
         refresh_controls(self)
+        self._position.setAccessibleName(tr("edit.page.move_to_position"))
+
+    def _move(self) -> None:
+        if self._position.hasAcceptableInput():
+            self._move_to(int(self._position.text()) - 1)
 
 
 def _fill_add_menu(menu: QMenu, actions: PageActions) -> None:
@@ -328,7 +398,7 @@ def _fill_add_menu(menu: QMenu, actions: PageActions) -> None:
 
 def _panel_groups(
     actions: PageActions,
-) -> list[tuple[str, tuple[ToolButton, ToolButton]]]:
+) -> list[tuple[str | tuple[ToolButton, ToolButton], ...]]:
     def button(
         icon: str, key: str, tip: str, action: Action, *, danger: bool = False
     ) -> ToolButton:
@@ -378,6 +448,20 @@ def _panel_groups(
                     lambda: actions.nudge(1),
                 ),
             ),
+            (
+                button(
+                    "fa5s.angle-double-up",
+                    "edit.page.first",
+                    "edit.page.move_first",
+                    lambda: actions.move_to(0),
+                ),
+                button(
+                    "fa5s.angle-double-down",
+                    "edit.page.last",
+                    "edit.page.move_last",
+                    lambda: actions.move_to(_LAST_POSITION),
+                ),
+            ),
         ),
         (
             "edit.page.selection",
@@ -418,17 +502,27 @@ def _panel_groups(
 
 
 def _add_group(
-    column: QVBoxLayout, title: str, buttons: tuple[ToolButton, ToolButton]
+    column: QVBoxLayout,
+    title: str,
+    rows: list[tuple[ToolButton, ToolButton]],
+    last: QHBoxLayout | None = None,
 ) -> None:
     column.addWidget(Caption(title))
     column.addSpacing(4)
-    row = QHBoxLayout()
-    row.setSpacing(4)
 
-    for button in buttons:
-        row.addWidget(button, 1)
+    for buttons in rows:
+        row = QHBoxLayout()
+        row.setSpacing(4)
 
-    column.addLayout(row)
+        for button in buttons:
+            row.addWidget(button, 1)
+
+        column.addLayout(row)
+
+    if last is not None:
+        column.addSpacing(6)
+        column.addLayout(last)
+
     column.addSpacing(14)
 
 

@@ -132,6 +132,7 @@ class EditorWorkspace(QWidget):
         actions = PageActions(
             rotate=self.rotate,
             nudge=self.nudge,
+            move_to=self.move_to,
             duplicate=self.duplicate,
             delete=self.delete_pages,
             add_blank=self.add_blank,
