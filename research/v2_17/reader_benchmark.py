@@ -55,10 +55,11 @@ def memory() -> tuple[float, float]:
     return counters.WorkingSetSize / _MB, counters.PeakWorkingSetSize / _MB
 
 
-def page_stream(kind: str) -> bytes:
+def page_stream(kind: str, title: str = "") -> bytes:
+    """`title`, son satırın yerine üstte 24 puntoyla yazılır."""
     lines = [b"BT /F1 2 Tf 2 TL 10 2000 Td"]
 
-    for line in range(_LETTERS // _PER_LINE):
+    for line in range(_LETTERS // _PER_LINE - bool(title)):
         letters = bytes(
             _ALPHABET[(line + place) % len(_ALPHABET)]
             for place in range(_PER_LINE)
@@ -74,15 +75,18 @@ def page_stream(kind: str) -> bytes:
         else:
             lines += [b"(%c) Tj" % letter for letter in letters] + [b"T*"]
 
+    if title:
+        lines.append(b"/F1 24 Tf 1 0 0 1 10 2040 Tm (%b) Tj" % title.encode())
+
     return b"\n".join([*lines, b"ET"])
 
 
-def write_page(path: Path, kind: str) -> None:
+def write_page(path: Path, kind: str, title: str = "") -> None:
     import pikepdf
 
     with pikepdf.new() as pdf:
         page = pdf.add_blank_page(page_size=(612, 2100))
-        page.Contents = pdf.make_stream(page_stream(kind))
+        page.Contents = pdf.make_stream(page_stream(kind, title))
         page.Resources = pikepdf.Dictionary(
             Font=pikepdf.Dictionary(
                 F1=pikepdf.Dictionary(

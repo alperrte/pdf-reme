@@ -2,6 +2,7 @@
 uzayındadır (`PageGeometry.to_display`)."""
 
 import math
+from array import array
 from collections.abc import Callable, Iterable
 from functools import cached_property
 from itertools import groupby
@@ -20,6 +21,7 @@ from pdf_reme.application.document_layout.model import (
 )
 from pdf_reme.application.document_layout.placement import (
     PlacedGlyph,
+    PlacedGlyphs,
     place_glyphs,
     remove_overprints,
 )
@@ -32,7 +34,6 @@ from pdf_reme.application.document_layout.search import (
 from pdf_reme.domain.document.geometry import Box, Point, Quad
 from pdf_reme.domain.document.page_content import PageContent
 from pdf_reme.domain.document.selection import (
-    GlyphKey,
     TextSelection,
     glyph_key,
 )
@@ -42,6 +43,8 @@ from pdf_reme.domain.document.text import Glyph
 # birlikte kesilen satırlar ise hafif eğik taranmış gibi biraz ayrılabilir.
 _LINE_ANGLE = 0.1
 _FRAME_ANGLE = 2.0
+# Hiçbir satırda olmayan harfin satırı.
+_NO_LINE = -1
 # Açı kümelerinin sınırı, sık görülen dik yönlerden uzakta dursun.
 _ANGLE_SEAM = 45.0
 _QUARTER_TURN = 90.0
@@ -58,7 +61,10 @@ class PageLayout:
         self.blocks = blocks
         # `lines` ile aynı sırada.
         self._angles = angles
-        self._placed = {glyph_key(item.glyph): item for item in placed}
+        self._placed = PlacedGlyphs(placed)
+        self._numbers = {
+            glyph_key(item.glyph): number for number, item in enumerate(placed)
+        }
         self._hidden = hidden
 
     @cached_property
@@ -84,9 +90,17 @@ class PageLayout:
         if glyph is None:
             return None
 
-        word = self._words_by_glyph.get(glyph_key(glyph))
+        line, _ = self._place(glyph)
+        key = glyph_key(glyph)
 
-        return None if word is None else TextSelection(word.glyphs)
+        return next(
+            (
+                TextSelection(word.glyphs)
+                for word in self.lines[line].words
+                if any(glyph_key(own) == key for own in word.glyphs)
+            ),
+            None,
+        )
 
     def select_range(self, start: Point, end: Point) -> TextSelection | None:
         """İki noktadaki harfler ve aralarındakiler; aynı satırda değillerse
@@ -96,7 +110,7 @@ class PageLayout:
         if None in ends:
             return None
 
-        first, last = (self._positions[glyph_key(glyph)] for glyph in ends)
+        first, last = map(self._place, ends)
 
         if first[0] != last[0]:
             return None
@@ -117,10 +131,10 @@ class PageLayout:
     def with_word_space(self, selection: TextSelection) -> TextSelection:
         """Seçim silinince geride kalacak fazla boşlukla birlikte seçim."""
         first, last = selection.glyphs[0], selection.glyphs[-1]
-        line, start = self._positions.get(glyph_key(first), (None, 0))
-        same_line, end = self._positions.get(glyph_key(last), (None, 0))
+        line, start = self._place(first)
+        same_line, end = self._place(last)
 
-        if line is None or line != same_line:
+        if line == _NO_LINE or line != same_line:
             return selection
 
         glyphs = self.lines[line].glyphs
@@ -138,7 +152,7 @@ class PageLayout:
         return TextSelection((*selection.glyphs, after))
 
     def _is_space(self, glyph: Glyph) -> bool:
-        return self._placed[glyph_key(glyph)].is_space
+        return self._placed[self._numbers[glyph_key(glyph)]].is_space
 
     def find(self, text: str) -> tuple[TextSelection, ...]:
         """Bütün geçişler; ekranda yukarıdan aşağıya, aynı yükseklikte soldan
@@ -171,9 +185,9 @@ class PageLayout:
         """Her satır parçası için bir alan; dik yazıda `Box`, dönükte yazıyla
         dönen `Quad`. Görünmeyen harfin alanı yoktur."""
         shown = [
-            (self._positions[key][0], self._placed[key])
-            for key in map(glyph_key, selection.glyphs)
-            if key in self._positions
+            (line, self._placed[self._numbers[glyph_key(glyph)]])
+            for glyph in selection.glyphs
+            if (line := self._place(glyph)[0]) != _NO_LINE
         ]
 
         return tuple(
@@ -184,28 +198,39 @@ class PageLayout:
     @cached_property
     def _index(self) -> HitIndex:
         return HitIndex(
-            [
-                self._placed[glyph_key(glyph)]
-                for line in self.lines
-                for glyph in line.glyphs
-            ]
+            self._placed,
+            array(
+                "i",
+                (
+                    self._numbers[glyph_key(glyph)]
+                    for line in self.lines
+                    for glyph in line.glyphs
+                ),
+            ),
         )
 
-    @cached_property
-    def _positions(self) -> dict[GlyphKey, tuple[int, int]]:
-        return {
-            glyph_key(glyph): (number, at)
-            for number, line in enumerate(self.lines)
-            for at, glyph in enumerate(line.glyphs)
-        }
+    def _place(self, glyph: Glyph) -> tuple[int, int]:
+        """Harfin satırı ve satırdaki sırası; satırda değilse _NO_LINE."""
+        number = self._numbers.get(glyph_key(glyph))
+
+        if number is None:
+            return _NO_LINE, 0
+
+        lines, offsets = self._places
+
+        return lines[number], offsets[number]
 
     @cached_property
-    def _words_by_glyph(self) -> dict[GlyphKey, LayoutWord]:
-        return {
-            glyph_key(glyph): word
-            for word in self.words
-            for glyph in word.glyphs
-        }
+    def _places(self) -> tuple[array[int], array[int]]:
+        lines = array("i", [_NO_LINE]) * len(self._placed)
+        offsets = array("i", [0]) * len(self._placed)
+
+        for number, line in enumerate(self.lines):
+            for at, glyph in enumerate(line.glyphs):
+                own = self._numbers[glyph_key(glyph)]
+                lines[own], offsets[own] = number, at
+
+        return lines, offsets
 
     @cached_property
     def _texts(self) -> list[LineText]:
@@ -218,7 +243,9 @@ class PageLayout:
         )
 
     def _bounds(self, glyphs: Iterable[Glyph]) -> Box:
-        return _box([self._placed[glyph_key(glyph)] for glyph in glyphs])
+        return _box(
+            [self._placed[self._numbers[glyph_key(glyph)]] for glyph in glyphs]
+        )
 
 
 def analyze_layout(

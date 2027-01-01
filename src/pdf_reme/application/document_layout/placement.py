@@ -1,6 +1,7 @@
 """Harflerin ekran uzayındaki yeri, görünürlüğü ve üst üste çizilenleri."""
 
 import math
+from array import array
 from collections.abc import Callable, Iterable
 from typing import NamedTuple
 
@@ -45,6 +46,32 @@ class PlacedGlyph(NamedTuple):
     # font yüksekliği ona en yakın ölçüdür.
     size: float
     is_space: bool
+
+
+class PlacedGlyphs:
+    """Yerleşmiş harfler, sayıları tek dizide: 200.000 harf ayrı nesneler
+    olarak 100 MiB'den fazla tutar."""
+
+    _WIDTH = len(PlacedGlyph._fields) - 1
+
+    def __init__(self, items: Iterable[PlacedGlyph]) -> None:
+        self._glyphs: list[Glyph] = []
+        self._values = array("d")
+
+        for item in items:
+            self._glyphs.append(item.glyph)
+            self._values.extend(item[1:])
+
+    def __len__(self) -> int:
+        return len(self._glyphs)
+
+    def __getitem__(self, number: int) -> PlacedGlyph:
+        at = number * self._WIDTH
+        order, *values, is_space = self._values[at : at + self._WIDTH]
+
+        return PlacedGlyph(
+            self._glyphs[number], int(order), *values, bool(is_space)
+        )
 
 
 def place_glyphs(

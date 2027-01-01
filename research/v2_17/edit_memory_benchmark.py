@@ -2,9 +2,10 @@
 
     python research/v2_17/edit_memory_benchmark.py TUR kod1/src [kod2/src …]
 
-200.000 harfli sayfa okunur, üç harfi değiştirilir, geri alınır ve kaydedilir.
+200.000 harfli sayfa okunur, başlığı değiştirilir, geri alınır ve kaydedilir.
 Her ölçüm yeni bir süreçtedir; bellek, belge açılmadan öncekine eklenendir
-(MiB). Kaydedilen sayfanın harfleri de özetlenir."""
+(MiB). Kaydedilen sayfanın harfleri de özetlenir. Süreçler birlikte koşar;
+süreler yaklaşıktır."""
 
 import gc
 import json
@@ -12,6 +13,7 @@ import os
 import statistics
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
@@ -21,15 +23,9 @@ sys.path.insert(0, str(Path(__file__).parent))
 from reader_benchmark import digest_of, memory, write_page
 
 _KINDS = ("long", "separate")
-_ROW = 100
-
-
-def _middle(glyph: object) -> object:
-    from pdf_reme.domain.document.geometry import Point
-
-    corner, _, far, _ = glyph.quad.corners
-
-    return Point((corner.x + far.x) / 2, (corner.y + far.y) / 2)
+_WORKERS = 4
+# Gövdenin harfleri denetimin ölçemeyeceği kadar küçük; başlık düzenlenir.
+_TITLE = "Edited title"
 
 
 def _measure(path: Path) -> dict[str, object]:
@@ -56,13 +52,10 @@ def _measure(path: Path) -> dict[str, object]:
         page = session.page(session.order[0])
         note("oku", started)
 
-        glyphs = page.layout.lines[_ROW].glyphs
-        selection = page.layout.select_range(
-            _middle(glyphs[10]), _middle(glyphs[12])
-        )
-        del page, glyphs
+        (selection,) = page.layout.find(_TITLE)
+        del page
         started = perf_counter()
-        session.replace(selection, selection.text[::-1])
+        session.replace(selection, _TITLE[::-1])
         note("düzenle", started)
 
         output = path.with_name("output.pdf")
@@ -90,7 +83,7 @@ def _measure(path: Path) -> dict[str, object]:
 def _run(source: str, kind: str) -> dict[str, object]:
     with TemporaryDirectory(prefix="pdf-reme-v2-") as folder:
         path = Path(folder) / f"{kind}.pdf"
-        write_page(path, kind)
+        write_page(path, kind, _TITLE)
         done = subprocess.run(
             [sys.executable, __file__, "--measure", str(path)],
             check=False,
@@ -106,14 +99,17 @@ def _run(source: str, kind: str) -> dict[str, object]:
 
 
 def main(rounds: int, sources: list[str]) -> None:
-    for kind in _KINDS:
-        results = {source: [] for source in sources}
+    with ThreadPoolExecutor(_WORKERS) as pool:
+        results = {
+            (kind, source): [
+                pool.submit(_run, source, kind) for _ in range(rounds)
+            ]
+            for kind in _KINDS
+            for source in sources
+        }
 
-        for _ in range(rounds):
-            for source in sources:
-                results[source].append(_run(source, kind))
-
-        for source, runs in results.items():
+        for (kind, source), started in results.items():
+            runs = [run.result() for run in started]
             print(kind, Path(source).parent.name or "çalışma", flush=True)
 
             for name, value in runs[0].items():
