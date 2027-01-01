@@ -447,10 +447,14 @@ def test_a_jpeg_2000_photo_in_srgb_is_exported_as_it_is(tmp_path):
     assert (tmp_path / "a.jp2").read_bytes() == data
 
 
-def test_a_photo_with_a_broken_profile_is_still_exported(tmp_path):
+@pytest.mark.parametrize("fault", ["unreadable", "too-large"])
+def test_a_photo_with_a_broken_profile_is_still_exported(tmp_path, fault):
     with pikepdf.new() as pdf:
-        profile = pdf.make_stream(b"", N=3)
-        profile.write(b"bozuk", filter=Name.FlateDecode)
+        profile = pdf.make_stream(bytes(17_000_000), N=3)
+
+        if fault == "unreadable":
+            profile.write(b"bozuk", filter=Name.FlateDecode)
+
         item = jpeg_object(
             pdf, quarters(), ColorSpace=Array([Name.ICCBased, profile])
         )

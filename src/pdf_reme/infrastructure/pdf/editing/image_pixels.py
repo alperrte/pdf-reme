@@ -99,10 +99,13 @@ _PLAIN_SPACES = (
 )
 _FILE_SPACES = (None, Name.DeviceGray, Name.DeviceRGB)
 _PLAIN_COMPONENTS = (1, 3)
+_SRGB_COMPONENTS = 3
 _JPEG_START = b"\xff\xd8"
 _PROFILE_MARK = b"ICC_PROFILE\0"
 _PROFILE_SECTION = b"\xff\xe2"
 _PROFILE_PART_BYTES = 65_519
+# Bölüm numarası bir bayttır.
+_MAX_PROFILE_BYTES = 255 * _PROFILE_PART_BYTES
 _READ_ERRORS = (
     pikepdf.PdfError,
     OSError,
@@ -199,10 +202,12 @@ class DocumentImage:
     def _has_file_colors(self) -> bool:
         profile = _profile_of(self.stream)
 
-        if profile is not None:
-            return is_srgb(profile)
+        space = self.stream.get("/ColorSpace")
 
-        return self.stream.get("/ColorSpace") in _FILE_SPACES
+        if profile is not None:
+            return space[1].get("/N") == _SRGB_COMPONENTS and is_srgb(profile)
+
+        return space in _FILE_SPACES
 
     @property
     def _has_plain_colors(self) -> bool:
@@ -556,6 +561,7 @@ def _with_profile(data: bytes, stream: Stream) -> bytes:
 
     if (
         profile is None
+        or len(profile) > _MAX_PROFILE_BYTES
         or _PROFILE_MARK in data
         or not data.startswith(_JPEG_START)
     ):
