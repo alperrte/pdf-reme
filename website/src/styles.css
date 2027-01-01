@@ -195,6 +195,7 @@ td .icon { margin-right: 1rem; vertical-align: -.25em; }
 .chart i { position: relative; align-self: end; width: min(3.25rem, 72%); height: calc((100% - 2rem) * var(--share)); border-radius: 5px 5px 0 0; background: #a5b3d1; transition: background-color .2s; }
 .chart b { position: absolute; inset: auto 0 calc(100% + .35rem); font-style: normal; font-weight: 600; text-align: center; }
 .chart span { display: grid; justify-content: center; align-content: start; width: 100%; padding-top: .6rem; white-space: nowrap; border-top: 1px solid var(--line); }
+.chart small { font-size: .75em; letter-spacing: -.02em; }
 .chart [role=tab]:hover { color: var(--ink); }
 .chart [role=tab]:hover i { background: #7d90bb; }
 .chart [aria-selected=true], .chart [aria-selected=true]:hover { color: var(--cobalt); }
@@ -310,7 +311,8 @@ footer nav a { display: inline-grid; align-items: center; min-height: 2.75rem; }
 @media (max-width: 429px) {
   .chart [role=tablist] { margin-inline: -.75rem; }
   .chart [role=tab] { font-size: .75rem; letter-spacing: -.04em; }
-  .chart span { padding-top: .5rem; line-height: 1.1; writing-mode: vertical-rl; justify-content: start; align-content: center; }
+  .chart span { padding-top: .5rem; line-height: 1; writing-mode: vertical-rl; justify-content: start; align-content: center; }
+  .chart small { letter-spacing: -.05em; }
   .chart [aria-selected=true] span { font-weight: 600; }
 }
 
