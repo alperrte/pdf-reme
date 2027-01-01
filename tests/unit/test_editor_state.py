@@ -20,7 +20,10 @@ from pdf_reme.domain.document.refusal import DocumentRefusalReason
 from pdf_reme.domain.document.source import PageReference
 from pdf_reme.presentation import i18n
 from pdf_reme.presentation.editor.document_state import position_note
-from pdf_reme.presentation.editor.messages import refusal_key
+from pdf_reme.presentation.editor.messages import (
+    image_refusal_key,
+    refusal_key,
+)
 
 TRANSLATIONS = (
     Path(i18n.__file__).parents[1] / "resources" / "translations"
@@ -73,6 +76,7 @@ def test_every_origin_has_a_text(kind, texts):
 )
 def test_every_refusal_is_explained(reason, texts):
     assert texts[refusal_key(frozenset({reason}))]
+    assert texts[image_refusal_key(frozenset({reason}))]
 
 
 def test_every_page_and_document_problem_is_explained(texts):

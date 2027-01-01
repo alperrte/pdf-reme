@@ -73,8 +73,10 @@ def test_another_use_on_the_page_keeps_the_data(tmp_path):
             (
                 "Im1",
                 quarters(BLUE),
-                b"q 90 0 0 90 400 100 cm /Im1 Do Q "
-                b"q 90 0 0 90 100 100 cm /Im0 Do Q",
+                (
+                    b"q 90 0 0 90 400 100 cm /Im1 Do Q "
+                    b"q 90 0 0 90 100 100 cm /Im0 Do Q"
+                ),
             ),
         ),
     )

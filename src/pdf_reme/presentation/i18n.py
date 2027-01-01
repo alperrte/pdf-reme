@@ -3,6 +3,8 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, Signal
 
+from pdf_reme.shared.app_identity import IDENTITY
+
 TRANSLATIONS_DIR = (
     Path(__file__).resolve().parents[1]
     / "resources"
@@ -15,6 +17,9 @@ SUPPORTED_LANGUAGES = (
 )
 
 DEFAULT_LANGUAGE = "tr"
+
+# Metinlerde çalışan uygulamanın adı; ön sürümde "PDF-REME Preview" olur.
+_APP_FIELD = "{app}"
 
 
 class LanguageManager(QObject):
@@ -60,11 +65,16 @@ class LanguageManager(QObject):
 
             return {}
 
-        return json.loads(
+        texts: dict[str, str] = json.loads(
             file_path.read_text(
                 encoding="utf-8"
             )
         )
+
+        return {
+            key: text.replace(_APP_FIELD, IDENTITY.name)
+            for key, text in texts.items()
+        }
 
     @property
     def current_language(self) -> str:
