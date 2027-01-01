@@ -29,10 +29,9 @@ LANGUAGES = ("tr", "en")
 DARK_SCREENS = ("dashboard", "edit")
 # Ekranda yalnızca nokta olarak görünür.
 SAMPLE_PASSWORD = "ornek-parola"
-# Düzenleyicinin görüntüsünde 2. sayfaya yazılan not.
-EDITED_PAGE = 1
-NOTE = {"tr": "Kontrol edildi: Ayşe Yılmaz", "en": "Checked by: Alice Young"}
-NOTE_POSITION = (0.5, 0.68)
+# Düzenleyicinin görüntüsünde seçilen fotoğraf: 1. sayfanın üstündeki kapak.
+EDITED_DOCUMENT = {"tr": "Vadi Raporu.pdf", "en": "Valley Report.pdf"}
+PHOTO_POSITION = (0.5, 0.28)
 EDITOR_TIMEOUT_SECONDS = 20
 
 
@@ -85,8 +84,6 @@ def _open_screens(window, samples: dict[str, Path], wanted: set[str]) -> None:
     for page, keys in inputs.items():
         if page in wanted:
             window._page(page)._add_paths(paths(*keys))
-    if "edit" in wanted:
-        window._page("edit")._open_source(str(samples["report"]))
     if "split" in wanted:
         window._page("split")._pages_input.setText("2-4")
     if "bates" in wanted:
@@ -97,12 +94,9 @@ def _open_screens(window, samples: dict[str, Path], wanted: set[str]) -> None:
         security._enc_confirm.setText(SAMPLE_PASSWORD)
 
 
-def _write_note(app, editor, text: str) -> None:
-    from PySide6.QtCore import QEvent, QPointF, Qt
-    from PySide6.QtGui import QKeyEvent
+def _select_photo(app, editor) -> None:
+    from PySide6.QtCore import QPointF, Qt
     from PySide6.QtTest import QTest
-
-    from pdf_reme.presentation.editor.page_view import Tool
 
     def finish_work() -> None:
         end = time.monotonic() + EDITOR_TIMEOUT_SECONDS
@@ -111,28 +105,23 @@ def _write_note(app, editor, text: str) -> None:
         _pump(app, SETTLE_SECONDS)
 
     finish_work()
-    editor.workspace._show_position(EDITED_PAGE)
-    editor.workspace.choose_tool(Tool.ADD)
-    finish_work()
     view = editor.workspace.view
-    page = view._page_rect(EDITED_PAGE)
-    x, y = NOTE_POSITION
+    page = view._page_rect(0)
+    x, y = PHOTO_POSITION
     place = QPointF(page.x() + page.width() * x, page.y() + page.height() * y)
     QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=place.toPoint())
-    for letter in text:
-        app.sendEvent(view.input, QKeyEvent(
-            QEvent.Type.KeyPress, 0, Qt.KeyboardModifier.NoModifier, letter
-        ))
     finish_work()
+    if not editor.workspace.images.has_selection:
+        raise SystemExit("Fotoğraf seçilemedi")
 
 
 def _capture(language: str, theme: str, wanted: set[str], home: Path) -> None:
     """Tek dil ve tema için ekranları çeker; ayrı bir süreçte çalışır."""
     from PIL import Image
-    from PySide6.QtCore import QSettings
+    from PySide6.QtCore import QLocale, QSettings
     from PySide6.QtGui import QFontDatabase
     from PySide6.QtWidgets import QApplication
-    from screenshot_samples import build_samples
+    from screenshot_samples import build_field_report, build_samples
 
     from pdf_reme.presentation.app_info import APP_VERSION
     from pdf_reme.shared import semver
@@ -144,6 +133,8 @@ def _capture(language: str, theme: str, wanted: set[str], home: Path) -> None:
         QSettings.Format.IniFormat, QSettings.Scope.UserScope, str(home / "settings")
     )
 
+    # Sayı alanları sistemin değil, görüntünün dilinde yazılır.
+    QLocale.setDefault(QLocale(language))
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
     app.setOrganizationName("PDF-REME-SCREENSHOTS")
@@ -183,7 +174,10 @@ def _capture(language: str, theme: str, wanted: set[str], home: Path) -> None:
     _pump(app, LONG_SETTLE_SECONDS)
     if "edit" in wanted:
         window.show_page("edit")
-        _write_note(app, window._page("edit"), NOTE[language])
+        report = documents / EDITED_DOCUMENT[language]
+        build_field_report(report, language)
+        window._page("edit")._open_source(str(report))
+        _select_photo(app, window._page("edit"))
 
     is_preview = semver.require(APP_VERSION).is_prerelease
     target = (PREVIEW_OUTPUT if is_preview else OUTPUT) / language

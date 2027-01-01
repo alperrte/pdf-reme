@@ -62,11 +62,19 @@ def test_readme_names_both_versions_and_links_the_preview(path):
 
 
 @pytest.mark.parametrize("path", _PAGES)
-def test_only_the_published_and_the_next_preview_are_mentioned(path):
+def test_only_published_previews_and_the_next_one_are_mentioned(path):
     mentioned = set(_ANY_PREVIEW.findall(_text(path)))
+    published = {e["version"] for e in _release("history") if e.get("preview")}
 
     assert PREVIEW["version"] in mentioned
-    assert mentioned <= {PREVIEW["version"], APP_VERSION}
+    assert mentioned <= published | {APP_VERSION}
+
+
+@pytest.mark.parametrize("path", ["README.md", "README.en.md"])
+def test_readme_links_only_the_latest_preview(path):
+    linked = re.findall(r"/releases/(?:tag|download)/v([^/)\"\s]+)", _text(path))
+
+    assert {v for v in linked if "-" in v} == {PREVIEW["version"]}
 
 
 @pytest.mark.parametrize("path", _PAGES)
