@@ -131,6 +131,8 @@ class PageView(QAbstractScrollArea):
     menu_requested = Signal(object, object)
     # Sağa ve yukarı kayma, punto.
     image_nudged = Signal(float, float)
+    # Seçili görselin yeri uygulanmadan tıklanan başka görsel.
+    next_image_chosen = Signal(object, int)
     image_deleted = Signal()
     image_applied = Signal()
 
@@ -178,6 +180,9 @@ class PageView(QAbstractScrollArea):
         self._drag_start = QPointF()
         self._drag_page: PageId | None = None
         self._drag_origin: object = None
+        # Değişen sayfa okunmadan tıklanan yer; okununca oradaki görsel
+        # seçilir.
+        self._early_press: tuple[SessionPage, Point] | None = None
         self._is_space_held = False
         self._is_caret_shown = True
 
@@ -200,13 +205,32 @@ class PageView(QAbstractScrollArea):
         self._images, self._sources, self._texts = images, sources, texts
         images.image_ready.connect(self._update_view)
         sources.ready.connect(self._request_pages)
-        texts.ready.connect(self._update_view)
+        texts.ready.connect(self._on_texts_ready)
+
+    def _on_texts_ready(self) -> None:
+        self._update_view()
+
+        if self._early_press is None:
+            return
+
+        page, spot = self._early_press
+
+        if self._texts.find(page) is None:
+            return
+
+        self._early_press = None
+        place = self._place_of(page)
+        word, index = self._targets(page, place.rect, place.map(spot))
+
+        if word is None and index is not None:
+            self.image_layer.chosen.emit(page.id, index)
 
     def set_state(self, state: DocumentState) -> None:
         if self._state is not None:
             self._previous = self._shown_before(state)
 
         self._state = state
+        self._early_press = None
         self._hover = None
         self._current = min(self._current, state.page_count - 1)
         self._lay_out()
@@ -931,16 +955,20 @@ class PageView(QAbstractScrollArea):
     def mousePressEvent(self, event: object) -> None:
         self.setFocus(Qt.FocusReason.MouseFocusReason)
         point = event.position()
+        self._early_press = None
 
         if self._pans(event.button()):
             self._start_drag(_Drag.PAN, event.globalPosition())
             self.viewport().setCursor(Qt.CursorShape.ClosedHandCursor)
             return
 
-        if self.is_locked or self._state is None:
+        if self._state is None:
             return
 
-        if event.button() == Qt.MouseButton.RightButton:
+        if self.is_locked:
+            if event.button() == Qt.MouseButton.LeftButton:
+                self._choose_next_image(point)
+        elif event.button() == Qt.MouseButton.RightButton:
             self._open_menu(point)
         elif event.button() == Qt.MouseButton.LeftButton:
             if self._draft is not None:
@@ -983,10 +1011,32 @@ class PageView(QAbstractScrollArea):
             self._start_image_drag(place, point)
             return True
 
-        if is_open:
+        if is_open and not self._choose_next_image(point):
             self.commit_requested.emit()
 
         return is_open
+
+    def _choose_next_image(self, point: QPointF) -> bool:
+        draft = self.image_layer.draft
+        position = self._position_at(point)
+
+        if draft is None or draft.is_waiting or position is None:
+            return False
+
+        page = self._state.page_at(position)
+        place = PagePlace(page, self._page_rect(position))
+        word, index = self._targets(page, place.rect, point)
+
+        if (
+            word is not None
+            or index is None
+            or (page.id == draft.page.id and index == draft.selection.index)
+        ):
+            return False
+
+        self.next_image_chosen.emit(page.id, index)
+
+        return True
 
     def _start_image_drag(
         self, place: PagePlace, point: QPointF, *, is_new: bool = False
@@ -1024,6 +1074,9 @@ class PageView(QAbstractScrollArea):
             if word is None and image is not None:
                 self._press_image(PagePlace(page, rect), point, image)
                 return
+
+            if self._texts.find(page) is None:
+                self._early_press = page, PagePlace(page, rect).spot(point)
 
             if word:
                 self._start_drag(_Drag.SELECT, point)

@@ -18,6 +18,7 @@ from pdf_reme.application.compression.errors import (
     CompressionError,
     CompressionErrorReason,
 )
+from pdf_reme.infrastructure.pdf.drawable_images import is_drawable
 from pdf_reme.infrastructure.pdf.page_drawing import draw_page
 from pdf_reme.infrastructure.pdf.pdf_source import (
     open_compressible_source,
@@ -100,7 +101,9 @@ def open_document(path: Path) -> Iterator[QPdfDocument]:
     # tutamaç bu yüzden burada açılıp kapatılır.
     file = QFile(str(path))
 
-    if not file.open(QIODevice.OpenModeFlag.ReadOnly):
+    if not is_drawable(path) or not file.open(
+        QIODevice.OpenModeFlag.ReadOnly
+    ):
         raise raster_unavailable("PDF görüntüye çevrilemedi.")
 
     document = QPdfDocument()

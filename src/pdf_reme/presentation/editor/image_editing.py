@@ -3,6 +3,7 @@
 Seçili görselin her değişikliği kendiliğinden, tek adımda uygulanır. Kırpma,
 değiştirme ve ekleme ise "Uygula" denene kadar taslaktır."""
 
+from collections import deque
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -16,7 +17,7 @@ from PySide6.QtCore import (
     QTimer,
     Signal,
 )
-from PySide6.QtGui import QGuiApplication, QImage
+from PySide6.QtGui import QColorSpace, QGuiApplication, QImage
 
 from pdf_reme.application.editing.image_layout import (
     Alignment,
@@ -46,7 +47,11 @@ from pdf_reme.application.editing.images import (
 )
 from pdf_reme.application.editing.pages import PageId
 from pdf_reme.application.editing.refusal import EditRefusedError
-from pdf_reme.application.editing.session import CancelCheck, EditingSession
+from pdf_reme.application.editing.session import (
+    AnalyzedPage,
+    CancelCheck,
+    EditingSession,
+)
 from pdf_reme.domain.document.geometry import Box, Point
 from pdf_reme.presentation.editor.controls import tr
 from pdf_reme.presentation.editor.document_state import DocumentState
@@ -77,7 +82,11 @@ from pdf_reme.presentation.editor.messages import (
 )
 from pdf_reme.presentation.editor.page_images import PageImages
 from pdf_reme.presentation.editor.page_view import PageView, Tool
-from pdf_reme.presentation.editor.session_worker import SessionWorker, Work
+from pdf_reme.presentation.editor.session_worker import (
+    Job,
+    SessionWorker,
+    Work,
+)
 from pdf_reme.presentation.widgets.app_dialog import AppDialog
 
 _PREVIEW_DELAY_MS = 250
@@ -86,6 +95,7 @@ _SETTLE_DELAY_MS = 400
 _DESCRIBE, _PREVIEW = "describe_image", "preview_image"
 _COPY_GAP = 12
 _MIN_SIDE = 4
+_SRGB = QColorSpace.NamedColorSpace.SRgb
 # Değeri kopyanın kendisine özeldir: panodaki, başka bir pencerede kopyalanan
 # görsel olabilir.
 _COPIED_FORMAT = "application/x-pdf-reme-image"
@@ -106,7 +116,8 @@ class ImageEditing(QObject):
     finish_dropped = Signal()
     tool_requested = Signal(object)
     failed = Signal(object)
-    exported = Signal(object)
+    # Yazılan dosya ve kaybı.
+    exported = Signal(object, object)
 
     def __init__(
         self,
@@ -133,6 +144,11 @@ class ImageEditing(QObject):
         self._is_pending = False
         self._then: Then | None = None
         self._is_committing = False
+        # Uygulanırken veya seçim değişirken istenen işler; bitince sırayla
+        # yapılır.
+        self._later: deque[Then] = deque()
+        # Tıklanan başka görselin okunması; bitince o seçilir.
+        self._reading: Job | None = None
         # Yeri seçilmeyi bekleyen yeni görsel.
         self._carried: NewImage | None = None
         self._copied: tuple[PageId, NewImage, ImagePlacement] | None = None
@@ -144,6 +160,7 @@ class ImageEditing(QObject):
 
         layer = self._layer
         layer.chosen.connect(self.select)
+        view.next_image_chosen.connect(self._choose_next)
         layer.dragged.connect(self._on_dragged)
         layer.dropped.connect(self._on_dropped)
         layer.placed.connect(self._place_carried)
@@ -255,22 +272,82 @@ class ImageEditing(QObject):
         self._forget()
 
         if page_id is not None:
-            page = self._state.pages[page_id]
             image = self._view.analysis_of(page_id).images[index]
-            placement = in_space(image.placement, page.geometry.to_display)
-            self._show(
-                ImageDraft(
-                    page=page,
-                    placement=placement,
-                    selection=ImageSelection(page.reference, index),
-                    original=placement,
-                    image=image,
-                )
-            )
-            self._describe(self._draft)
+            self._show_selected(page_id, index, image)
 
         if had_selection or page_id is not None:
             self.changed.emit()
+
+    def _choose_next(self, page_id: PageId, index: int) -> None:
+        """Yer değişikliği uygulanmadan tıklanan başka görsel, uygulanınca
+        seçilir."""
+        if self._view.is_locked and not self._is_committing:
+            return
+
+        def choose() -> None:
+            self._choose_next(page_id, index)
+
+        if self._waits(choose):
+            return
+
+        self._view.abort_drag()
+
+        if not self.has_changes:
+            self._read_and_select(page_id, index)
+        elif self._draft.error is not None:
+            self.attention_needed.emit()
+        else:
+            self._later.appendleft(choose)
+            self._commit()
+
+    def _read_and_select(self, page_id: PageId, index: int) -> None:
+        """Okunana kadar eski görsel seçili kalır; verilen komutlar yenisini
+        bekler."""
+        page = self._state.pages[page_id]
+
+        def show(content: AnalyzedPage) -> None:
+            self._reading = None
+
+            # Bu arada sürüklenen eski görselin değişikliği kaybolmaz.
+            if self.has_changes:
+                self._choose_next(page_id, index)
+                return
+
+            self._forget()
+            self._show_selected(page_id, index, content.images[index])
+            self.changed.emit()
+            self._do_later()
+
+        def failed(_error: Exception) -> None:
+            # Değişiklik uygulandı; okunamaması yalnızca seçimi engeller.
+            self._reading = None
+            self._later.clear()
+            self.finish_dropped.emit()
+
+        self._reading = self._worker.submit(
+            lambda session, check: session.page(
+                page.id, check_cancelled=check
+            ),
+            show,
+            failed,
+            lane=_DESCRIBE,
+        )
+
+    def _show_selected(
+        self, page_id: PageId, index: int, image: PageImage
+    ) -> None:
+        page = self._state.pages[page_id]
+        placement = in_space(image.placement, page.geometry.to_display)
+        self._show(
+            ImageDraft(
+                page=page,
+                placement=placement,
+                selection=ImageSelection(page.reference, index),
+                original=placement,
+                image=image,
+            )
+        )
+        self._describe(self._draft)
 
     def _describe(self, draft: ImageDraft) -> None:
         selection = draft.selection
@@ -354,13 +431,19 @@ class ImageEditing(QObject):
 
     def nudge(self, x: float, y: float) -> None:
         """Ekrandaki yönde, punto."""
-        if self.mode is DraftMode.CROP:
+        self._in_turn(lambda: self._nudge(x, y))
+
+    def _nudge(self, x: float, y: float) -> None:
+        if self._draft is None or self.mode is DraftMode.CROP:
             return
 
         unit = self._user_unit
-        self._transform(lambda placement: moved(placement, x / unit, y / unit))
+        self._place(lambda placement: moved(placement, x / unit, y / unit))
 
     def _on_geometry(self, name: str, points: float) -> None:
+        self._in_turn(lambda: self._set_geometry(name, points))
+
+    def _set_geometry(self, name: str, points: float) -> None:
         if self._draft is None:
             return
 
@@ -368,10 +451,10 @@ class ImageEditing(QObject):
         box = self._draft.placement.outline.bounds
 
         if name == "x":
-            self._transform(lambda one: moved(one, value - box.left, 0))
+            self._place(lambda one: moved(one, value - box.left, 0))
         elif name == "y":
             top = self._draft.page.geometry.display_size[1] - value
-            self._transform(lambda one: moved(one, 0, top - box.top))
+            self._place(lambda one: moved(one, 0, top - box.top))
         else:
             self._resize(name, max(value, _MIN_SIDE))
 
@@ -391,13 +474,26 @@ class ImageEditing(QObject):
         elif self.mode is DraftMode.REPLACE:
             self._draft.fit = FitMode.FREE
 
-        self._transform(lambda placement: with_size(placement, *size))
+        self._place(lambda placement: with_size(placement, *size))
 
     @property
     def _user_unit(self) -> float:
         return self._draft.page.geometry.user_unit
 
     def _transform(
+        self, change: Callable[[ImagePlacement], ImagePlacement]
+    ) -> None:
+        self._in_turn(lambda: self._place(change))
+
+    def _in_turn(self, action: Then) -> None:
+        """Yer değişikliği uygulama sürerken de yapılır; yalnızca sırada iş
+        varken veya seçim değişirken bekler."""
+        if self._later or self.is_choosing:
+            self._later.append(action)
+        else:
+            action()
+
+    def _place(
         self, change: Callable[[ImagePlacement], ImagePlacement]
     ) -> None:
         draft = self._draft
@@ -443,7 +539,11 @@ class ImageEditing(QObject):
         if draft is None or self._is_committing:
             return
 
-        if self._layer.is_dragging or self._worker.is_busy:
+        if (
+            self._layer.is_dragging
+            or self._worker.is_busy
+            or self.is_choosing
+        ):
             self._timer.start(_SETTLE_DELAY_MS)
         elif draft.mode is not DraftMode.SELECTED:
             self._ask()
@@ -454,6 +554,9 @@ class ImageEditing(QObject):
     # Kırpma ve değiştirme
 
     def start_crop(self) -> None:
+        if self._waits(self.start_crop):
+            return
+
         if self._is_idle and self._draft.allows(ImageAction.CROP):
             self._draft.mode = DraftMode.CROP
             self._message = ""
@@ -465,6 +568,9 @@ class ImageEditing(QObject):
         self._on_placed()
 
     def pick_replacement(self) -> None:
+        if self._waits(self.pick_replacement):
+            return
+
         if not self._is_idle or not self._draft.allows(ImageAction.REPLACE):
             return
 
@@ -494,6 +600,28 @@ class ImageEditing(QObject):
             )
 
         self._on_placed()
+
+    def _waits(self, action: Then) -> bool:
+        """Değişiklik uygulanıyorsa veya seçim değişiyorsa iş sıraya girer ve
+        True döner."""
+        must_wait = self._is_committing or self.is_choosing
+
+        if must_wait:
+            self._later.append(action)
+
+        return must_wait
+
+    def _do_later(self) -> None:
+        while self._later and not (self._is_committing or self.is_choosing):
+            self._later.popleft()()
+
+    @property
+    def is_choosing(self) -> bool:
+        """Tıklanan başka görselin seçilmesi bekleniyor mu?"""
+        return (
+            self._reading is not None
+            and not self._reading.cancellation.is_cancelled
+        )
 
     @property
     def _is_idle(self) -> bool:
@@ -536,7 +664,7 @@ class ImageEditing(QObject):
     ) -> None:
         def load(session: EditingSession, _check: CancelCheck) -> NewImage:
             return session.load_image(
-                _png_bytes(source) if isinstance(source, QImage) else source
+                pixels_of(source) if isinstance(source, QImage) else source
             )
 
         def failed(error: Exception) -> None:
@@ -578,7 +706,7 @@ class ImageEditing(QObject):
     def duplicate(self) -> None:
         """Kopya, boş yer varsa hemen eklenir; yoksa yerini kullanıcı
         verir."""
-        if not self._can_copy():
+        if self._waits(self.duplicate) or not self._can_copy():
             return
 
         draft = self._draft
@@ -618,7 +746,7 @@ class ImageEditing(QObject):
         return not reasons
 
     def copy(self) -> None:
-        if not self._can_copy():
+        if self._waits(self.copy) or not self._can_copy():
             return
 
         draft = self._draft
@@ -692,6 +820,9 @@ class ImageEditing(QObject):
         )
 
     def export(self, mode: ExportMode) -> None:
+        if self._waits(lambda: self.export(mode)):
+            return
+
         if not self._is_idle or not self._draft.allows(ImageAction.EXPORT):
             return
 
@@ -724,7 +855,7 @@ class ImageEditing(QObject):
             lambda session, check: session.export_image(
                 selection, mode, target, check_cancelled=check
             ),
-            lambda _: self.exported.emit(target),
+            lambda losses: self.exported.emit(target, losses),
             self.failed.emit,
         )
 
@@ -781,6 +912,11 @@ class ImageEditing(QObject):
         if self._is_committing:
             return
 
+        if self.is_choosing:
+            # Sıradaki değişiklikler de uygulanır.
+            self._later.append(lambda: self.finish(then))
+            return
+
         self._view.abort_drag()
 
         if draft is None or not draft.has_changes:
@@ -820,7 +956,7 @@ class ImageEditing(QObject):
         """Taslaktan seçime, seçimden boş sayfaya döner."""
         draft = self._draft
 
-        if draft is None or self._is_committing:
+        if draft is None or self._waits(self.cancel):
             return
 
         if draft.selection is None or not (
@@ -851,6 +987,9 @@ class ImageEditing(QObject):
         self._view.show_image(draft)
 
     def delete(self) -> None:
+        if self._waits(self.delete):
+            return
+
         draft = self._draft
 
         if self.mode is DraftMode.INSERT:
@@ -877,12 +1016,13 @@ class ImageEditing(QObject):
             elif draft.new_image is None:
                 self._keep_selected(draft, placement)
             else:
-                self._select_new(draft)
+                self._select_new(draft, placement)
 
         self._run(_commit_work(draft, is_consented), done)
 
     def _leave(self, then: Then | None) -> None:
         self._is_committing = False
+        self._later.clear()
         self.select(None)
 
         if then is not None:
@@ -917,10 +1057,14 @@ class ImageEditing(QObject):
             self._timer.start(_SETTLE_DELAY_MS)
 
         self.changed.emit()
+        self._do_later()
 
-    def _select_new(self, old: ImageDraft) -> None:
+    def _select_new(
+        self, old: ImageDraft, committed: ImagePlacement
+    ) -> None:
         """Eklenen veya değişen görselin belgedeki yeri okunur; o zamana kadar
-        önizlemesi görünür kalır."""
+        önizlemesi görünür kalır. Bu sırada yeniden taşındıysa o değişiklik
+        de uygulanacaktır."""
         page = self._state.pages[old.page.id]
         old.page = page
         index = old.selection.index if old.selection else None
@@ -943,10 +1087,11 @@ class ImageEditing(QObject):
             found, image, description = answer
             placement = in_space(image.placement, page.geometry.to_display)
             self._message = ""
+            is_moved = old.placement != committed
             self._show(
                 ImageDraft(
                     page=page,
-                    placement=placement,
+                    placement=old.placement if is_moved else placement,
                     selection=ImageSelection(page.reference, found),
                     original=placement,
                     image=image,
@@ -959,7 +1104,12 @@ class ImageEditing(QObject):
                 )
             )
             self._lift(self._draft)
+
+            if is_moved:
+                self._timer.start(_SETTLE_DELAY_MS)
+
             self.changed.emit()
+            self._do_later()
 
         # Değişiklik uygulandı; okunamaması yalnızca seçimi kaldırır.
         self._run_change(read, show, lambda _: self._leave(None))
@@ -971,6 +1121,7 @@ class ImageEditing(QObject):
 
     def _on_refused(self, error: Exception) -> None:
         self._is_committing = False
+        self._later.clear()
         draft = self._draft
         self._message = explain_image(error)
 
@@ -997,6 +1148,11 @@ class ImageEditing(QObject):
         self._layer.forget_aim()
 
     def _forget(self) -> None:
+        if self._reading is not None:
+            # Sıradaki işler artık seçilmeyecek görsel içindi.
+            self._reading = None
+            self._later.clear()
+
         self._view.abort_drag()
         self._timer.stop()
         self._worker.cancel_lanes(_DESCRIBE)
@@ -1004,6 +1160,21 @@ class ImageEditing(QObject):
         self._drop_pending()
         self._message = ""
         self._show(None)
+
+
+def pixels_of(image: QImage) -> Picture | bytes:
+    """Panodaki görsel. Renk profili veya gri tonu olan, bunları da taşıyan
+    PNG'ye çevrilir."""
+    space = image.colorSpace()
+
+    if image.isGrayscale() or (
+        space.isValid() and space != QColorSpace(_SRGB)
+    ):
+        return _png_bytes(image)
+
+    pixels = image.convertToFormat(QImage.Format.Format_RGBA8888)
+
+    return Picture(pixels.width(), pixels.height(), bytes(pixels.constBits()))
 
 
 def _png_bytes(image: QImage) -> bytes:

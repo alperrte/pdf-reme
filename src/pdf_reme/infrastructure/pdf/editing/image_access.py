@@ -12,6 +12,7 @@ from pdf_reme.application.editing.editability import image_decision
 from pdf_reme.application.editing.images import (
     MIN_IMAGE_SIDE,
     UNIT_SQUARE,
+    ExportLoss,
     ExportMode,
     ImageAction,
     ImageChange,
@@ -83,7 +84,7 @@ _DECODED = frozenset(
 _UNREPRODUCED = frozenset({Reason.COMPLEX_CLIP, Reason.SOFT_MASK_STATE})
 
 
-@dataclass(frozen=True, slots=True, eq=False)
+@dataclass(frozen=True, slots=True, eq=False, weakref_slot=True)
 class CopiedImage:
     """`NewImage.payload`: belgedeki bir görselin kopyası."""
 
@@ -326,22 +327,25 @@ def write_image(
     suffix: str,
     target: Path,
     check_cancelled: CancelCheck,
-) -> None:
+) -> frozenset[ExportLoss]:
     """`target` yeni bir geçici dosyadır; biçimi `suffix` belirler."""
     if suffix not in WRITTEN_FORMATS:
         raise ValueError(f"Bu uzantıyla görsel yazılamaz: {suffix}")
 
+    image = _exported_image(document, content, index, check_cancelled)
+
     if mode is ExportMode.ORIGINAL:
-        image = _exported_image(document, content, index, check_cancelled)
         original = image.original_data()
 
         if original is not None and suffix in _ORIGINAL_SUFFIXES[original[1]]:
             target.write_bytes(original[0])
-            return
+            return frozenset()
 
     pixels = image_pixels(document, content, index, mode, check_cancelled)
     check_cancelled()
     encode(pixels, suffix, target)
+
+    return image.losses
 
 
 def image_pixels(

@@ -31,6 +31,8 @@ MAX_IMAGE_PIXELS = 64_000_000
 MAX_IMAGE_BYTES = 128 * 1024 * 1024
 # Önizlemede ve sürüklerken gösterilen resmin en uzun kenarı.
 PICTURE_SIDE = 1024
+# Küçültmeden önceki kaba ön küçültme payı; `Image.thumbnail` ile aynı.
+_REDUCING_GAP = 2.0
 _MAX_PROFILE_BYTES = 4 * 1024 * 1024
 # Renk kanalı başına denenen değerler ve gözle ayrılmayan fark.
 _LEVELS = (0, 51, 102, 153, 204, 255)
@@ -148,7 +150,10 @@ class FileImage:
     digest: bytes
 
 
-def load_image(source: Path | bytes) -> NewImage:
+def load_image(source: Path | bytes | Picture) -> NewImage:
+    if isinstance(source, Picture):
+        return _from_picture(source)
+
     data = _read(source)
 
     try:
@@ -164,6 +169,30 @@ def load_image(source: Path | bytes) -> NewImage:
         raise EditRefusedError(EditRefusalReason.IMAGE_TOO_LARGE) from error
     except _READ_ERRORS as error:
         raise EditRefusedError(EditRefusalReason.IMAGE_UNREADABLE) from error
+
+
+def _from_picture(picture: Picture) -> NewImage:
+    """Dosyası olmayan pikseller."""
+    size = picture.width, picture.height
+
+    if size[0] * size[1] > MAX_IMAGE_PIXELS:
+        raise EditRefusedError(EditRefusalReason.IMAGE_TOO_LARGE)
+
+    image = Image.frombuffer("RGBA", size, picture.data, "raw", "RGBA", 0, 1)
+    color, alpha = _separated(image)
+    samples, mask = _lossless(color, alpha, None)
+
+    if len(samples.data) > MAX_IMAGE_BYTES:
+        raise EditRefusedError(EditRefusalReason.IMAGE_TOO_LARGE)
+
+    return NewImage(
+        *size,
+        ImageFormat.PNG,
+        mask is not None,
+        _picture(color, alpha, 1),
+        Matrix.identity(),
+        FileImage(samples, mask, sha256(picture.data).digest()),
+    )
 
 
 def _read(source: Path | bytes) -> bytes:
@@ -205,12 +234,11 @@ def _loaded(data: bytes, image: Image.Image) -> NewImage:
             is_inverted=image.mode == "CMYK" and adobe,
             profile=_matching(profile, image.mode),
         )
-        color, alpha = image, None
+        color, alpha, mask = image, None, None
     else:
         color, alpha = _separated(image)
-        samples = _png_samples(color, _matching(profile, color.mode))
+        samples, mask = _lossless(color, alpha, profile)
 
-    mask = alpha and _png_samples(alpha, None)
     matrix = _ORIENTATIONS.get(orientation, _ORIENTATIONS[1])
     is_turned = not matrix.a
 
@@ -222,6 +250,15 @@ def _loaded(data: bytes, image: Image.Image) -> NewImage:
         _picture(color, alpha, orientation),
         matrix,
         FileImage(samples, mask, sha256(data).digest()),
+    )
+
+
+def _lossless(
+    color: Image.Image, alpha: Image.Image | None, profile: bytes | None
+) -> tuple[ImageSamples, ImageSamples | None]:
+    return (
+        _png_samples(color, _matching(profile, color.mode)),
+        alpha and _png_samples(alpha, None),
     )
 
 
@@ -290,15 +327,16 @@ def _separated(image: Image.Image) -> tuple[Image.Image, Image.Image | None]:
     if image.mode in {"CMYK", "YCbCr", "LAB", "HSV"}:
         return image.convert("RGB"), None
 
-    rgba = image.convert("RGBA")
+    rgba = image if image.mode == "RGBA" else image.convert("RGBA")
     alpha = rgba.getchannel("A")
     is_gray = image.mode in {"1", "L", "LA", "La"}
+
+    if alpha.getextrema() == (255, 255):
+        alpha = None
+
     color = rgba.convert("RGB")
 
-    return (
-        color.getchannel("R") if is_gray else color,
-        None if alpha.getextrema() == (255, 255) else alpha,
-    )
+    return color.getchannel("R") if is_gray else color, alpha
 
 
 def _hidden_gray(image: Image.Image) -> Image.Image | None:
@@ -330,12 +368,11 @@ def _eight_bit(image: Image.Image) -> Image.Image:
 def _png_samples(image: Image.Image, profile: bytes | None) -> ImageSamples:
     """PNG'nin satır süzgeçleri, PDF'in 15 numaralı öngörücüsüyle aynıdır."""
     output = BytesIO()
-    plain = Image.new(image.mode, image.size)
-    plain.paste(image)
-    plain.save(output, "PNG")
+    # Üst bilgiler ayrı bölümlerde kalır, yalnızca pikseller alınır.
+    image.save(output, "PNG", icc_profile=None)
 
     return ImageSamples(
-        b"".join(_png_chunks(output.getvalue(), b"IDAT")),
+        b"".join(_png_chunks(output.getbuffer(), b"IDAT")),
         image.width,
         image.height,
         image.mode,
@@ -345,7 +382,7 @@ def _png_samples(image: Image.Image, profile: bytes | None) -> ImageSamples:
     )
 
 
-def _png_chunks(data: bytes, wanted: bytes) -> Iterator[bytes]:
+def _png_chunks(data: memoryview, wanted: bytes) -> Iterator[memoryview]:
     position = _PNG_SIGNATURE_BYTES
 
     while position < len(data):
@@ -414,10 +451,12 @@ def _picture(
 
 
 def _reduced(image: Image.Image) -> Image.Image:
-    small = image.copy()
-    small.thumbnail((PICTURE_SIDE, PICTURE_SIDE))
+    scale = min(1.0, PICTURE_SIDE / max(image.size))
 
-    return small
+    return image.resize(
+        tuple(max(1, round(side * scale)) for side in image.size),
+        reducing_gap=_REDUCING_GAP,
+    )
 
 
 def _transposed(image: Image.Image, orientation: int) -> Image.Image:

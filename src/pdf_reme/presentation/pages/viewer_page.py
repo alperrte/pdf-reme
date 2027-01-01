@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from pdf_reme.presentation.backend_gateway import OperationError
+from pdf_reme.presentation.backend_gateway import OperationError, can_draw
 from pdf_reme.presentation.document_icons import document_icon
 from pdf_reme.presentation.encrypted_pdf_resolver import EncryptedPdfResolver
 from pdf_reme.presentation.i18n import get_language_manager
@@ -246,9 +246,10 @@ class ViewerPage(QWidget):
 
             return
 
-        error = self._document.load(resolved)
-
-        if error != QPdfDocument.Error.None_:
+        if (
+            not can_draw(Path(resolved))
+            or self._document.load(resolved) != QPdfDocument.Error.None_
+        ):
             AppDialog.inform(
                 self,
                 title=self._language_manager.tr("viewer.load_error_title"),

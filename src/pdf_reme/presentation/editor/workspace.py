@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
 from pdf_reme.application.compression.cancellation import (
     CompressionCancelled,
 )
-from pdf_reme.application.editing.images import ImageAction
+from pdf_reme.application.editing.images import ExportLoss, ImageAction
 from pdf_reme.application.editing.pages import HistoryStep, PageId, PageKind
 from pdf_reme.application.editing.session import EditingSession
 from pdf_reme.domain.document.page_content import ContentIssueKind
@@ -649,7 +649,11 @@ class EditorWorkspace(QWidget):
                 self.text.cancel()
         elif self.images.is_drafting:
             self.images.cancel()
-        elif self._state.can_undo or self.images.has_changes:
+        elif (
+            self._state.can_undo
+            or self.images.has_changes
+            or self.images.is_choosing
+        ):
             self._run(self._undo)
 
     def redo(self) -> None:
@@ -1082,9 +1086,20 @@ class EditorWorkspace(QWidget):
             tr("edit.notice.saved", name=saved.path.name), actions
         )
 
-    def _show_exported(self, path: Path) -> None:
+    def _show_exported(
+        self, path: Path, losses: frozenset[ExportLoss]
+    ) -> None:
         self.notice.show_text(
-            tr("edit.notice.exported", name=path.name),
+            ". ".join(
+                (
+                    tr("edit.notice.exported", name=path.name),
+                    *(
+                        tr(f"edit.notice.lost_{loss.value}")
+                        for loss in ExportLoss
+                        if loss in losses
+                    ),
+                )
+            ),
             [("common.show_in_folder", lambda: self._reveal(path))],
         )
 

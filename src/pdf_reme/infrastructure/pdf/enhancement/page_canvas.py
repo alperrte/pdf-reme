@@ -19,6 +19,7 @@ from pdf_reme.application.enhancement.result import (
     SkipReason,
 )
 from pdf_reme.application.pdf_analysis import ImageEncoding
+from pdf_reme.infrastructure.pdf.drawable_images import is_data_drawable
 from pdf_reme.infrastructure.pdf.enhancement.image_encoder import (
     SourceCoding,
 )
@@ -554,6 +555,9 @@ def _draw_pdf(
 
 @contextmanager
 def _opened(data: bytes) -> Iterator[QPdfDocument]:
+    if not is_data_drawable(data):
+        raise PageSkipped(SkipReason.UNREADABLE)
+
     document = QPdfDocument()
     # `source`, belge kapanana kadar yaşamalıdır.
     source = QByteArray(data)

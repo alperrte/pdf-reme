@@ -130,6 +130,7 @@ class EditorApp:
             and (
                 workspace.text._pending
                 or workspace.images._is_pending
+                or workspace.images.is_choosing
                 or workspace.images._timer.isActive()
             )
         )

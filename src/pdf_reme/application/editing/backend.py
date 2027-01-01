@@ -1,11 +1,13 @@
 """Düzenleme oturumunun belgeyi değiştiren tarafa bakan arayüzü."""
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
 from pdf_reme.application.editing.images import (
+    ExportLoss,
     ExportMode,
     ImageChange,
     ImageDescription,
@@ -112,7 +114,7 @@ class DocumentEditor(Protocol):
     ) -> ImageDescription:
         """`index`, `content.images` içindeki yerdir."""
 
-    def load_image(self, source: Path | bytes) -> NewImage:
+    def load_image(self, source: Path | bytes | Picture) -> NewImage:
         """Okunamayan veya çok büyük görsel EditRefusedError verir."""
 
     def copy_image(
@@ -132,7 +134,7 @@ class DocumentEditor(Protocol):
         mode: ExportMode,
         target: Path,
         check_cancelled: CancelCheck,
-    ) -> None:
+    ) -> frozenset[ExportLoss]:
         """Biçimi hedefin uzantısı belirler; yazılamayan uzantı ValueError,
         var olan hedef FileExistsError verir."""
 
@@ -187,6 +189,18 @@ class DocumentEditor(Protocol):
 
     def restore(self, states: Mapping[PageId, PageState]) -> None:
         """Doğrulanmış eski veya yeni hallere döner; sürümler yine artar."""
+
+    def release_unused(
+        self, changes: Iterable[PageChange], pages: Collection[PageId]
+    ) -> None:
+        """Ne geçmişte kalan `changes` hallerinin ne de `pages` sayfalarının
+        kullandığı verileri bellekten ve oturumun sınırından düşer."""
+
+    def sparing_unused(
+        self, changes: Iterable[PageChange], pages: Collection[PageId]
+    ) -> AbstractContextManager[None]:
+        """`release_unused` ile düşecek veriler bu sırada sınıra sayılmaz;
+        hiçbiri atılmaz."""
 
     def restore_all(self) -> None:
         """Kaynak sayfalar ilk hallerine döner, eklenenler atılır."""

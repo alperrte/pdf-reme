@@ -5,6 +5,7 @@ piksel çizilir. Çizimin örnekleri aynen verdiği testlerle doğrulanır."""
 
 import re
 from collections.abc import Callable, Iterator, Mapping
+from decimal import Decimal
 from itertools import count
 from math import ceil, hypot
 from pathlib import Path
@@ -18,6 +19,7 @@ from PySide6.QtGui import QImage
 
 from pdf_reme.application.editing.images import (
     UNIT_SQUARE,
+    ExportLoss,
     ImageFormat,
     ImagePlacement,
     Picture,
@@ -46,6 +48,7 @@ from pdf_reme.infrastructure.pdf.editing.scope_writer import (
 from pdf_reme.infrastructure.pdf.editing.working_document import (
     WorkingDocument,
 )
+from pdf_reme.infrastructure.pdf.jpx_header import sample_bits
 from pdf_reme.infrastructure.pdf.page_drawing import draw_page
 from pdf_reme.infrastructure.pdf.pdf_page_renderer import open_document
 
@@ -60,6 +63,8 @@ WRITTEN_FORMATS = {
 _JPEG_QUALITY = 95
 # Tek seferde çizilen en çok piksel; büyük görsel şeritler halinde okunur.
 _TILE_PIXELS = 16_000_000
+# Tek seferde kopyalanan en çok piksel.
+_COPIED_PIXELS = 1_000_000
 # PDF sayfasının kenar sınırı, punto.
 _MAX_PAGE_SIDE = 14_000
 _SAMPLE = (16, 16)
@@ -100,6 +105,13 @@ _PLAIN_SPACES = (
 _FILE_SPACES = (None, Name.DeviceGray, Name.DeviceRGB)
 _PLAIN_COMPONENTS = (1, 3)
 _SRGB_COMPONENTS = 3
+# Ekranın gri eğrisinden ayırt edilmeyen gama değerleri.
+_SCREEN_GAMMA = 2.2
+_SAME_GAMMA = 0.2
+_WRITTEN_BITS = 8
+_RGBA_BYTES = 4
+# Ekran renklerine çevrilince değişmeyen renk uzayları.
+_SCREEN_SPACES = (None, Name.DeviceGray, Name.DeviceRGB, Name.CalGray)
 _JPEG_START = b"\xff\xd8"
 _PROFILE_MARK = b"ICC_PROFILE\0"
 _PROFILE_SECTION = b"\xff\xe2"
@@ -199,15 +211,33 @@ class DocumentImage:
         return data, self.format
 
     @property
-    def _has_file_colors(self) -> bool:
-        profile = _profile_of(self.stream)
+    def losses(self) -> frozenset[ExportLoss]:
+        """Piksellerden yazılan dosyanın koruyamadıkları."""
+        losses = set()
 
+        if not _is_screen_space(self.stream.get("/ColorSpace")):
+            losses.add(ExportLoss.COLOR_SPACE)
+
+        if self._sample_bits > _WRITTEN_BITS:
+            losses.add(ExportLoss.BIT_DEPTH)
+
+        return frozenset(losses)
+
+    @property
+    def _sample_bits(self) -> int:
+        if self.format is ImageFormat.JPEG_2000:
+            # Derinlik belgede yazsa da geçerli olan dosyanınkidir.
+            return sample_bits(self.stream.read_raw_bytes())
+
+        bits = self.stream.get("/BitsPerComponent")
+
+        return bits if type(bits) is int else 0
+
+    @property
+    def _has_file_colors(self) -> bool:
         space = self.stream.get("/ColorSpace")
 
-        if profile is not None:
-            return space[1].get("/N") == _SRGB_COMPONENTS and is_srgb(profile)
-
-        return space in _FILE_SPACES
+        return space in _FILE_SPACES or _is_srgb(space) or _is_gray(space)
 
     @property
     def _has_plain_colors(self) -> bool:
@@ -280,7 +310,7 @@ class DocumentImage:
         )
         pixels = self.pixels(size, check_cancelled)
 
-        return Picture(*size, pixels.tobytes())
+        return as_picture(pixels)
 
     def _drawn(
         self,
@@ -295,7 +325,9 @@ class DocumentImage:
             (top, min(height, top + rows)) for top in range(0, height, rows)
         ]
         scale = min(1.0, _MAX_PAGE_SIDE / max(size))
-        result = Image.new("RGBA", size)
+        row_bytes = width * _RGBA_BYTES
+        samples = bytearray(row_bytes * height)
+        target = memoryview(samples)
 
         with (
             TemporaryDirectory(
@@ -328,16 +360,16 @@ class DocumentImage:
             with open_document(path) as document:
                 for index, (top, bottom) in enumerate(tiles):
                     check_cancelled()
-                    result.paste(
-                        _rgba(
-                            draw_page(
-                                document, index, QSize(width, bottom - top)
-                            )
-                        ),
-                        (0, top),
+                    # `constBits` görseli yaşatmaz; adı bu yüzden tutulur.
+                    tile = _rgba(
+                        draw_page(document, index, QSize(width, bottom - top))
+                    )
+                    target[top * row_bytes : bottom * row_bytes] = (
+                        tile.constBits()
                     )
 
-        return result
+        # Pikselleri kopyalamaz.
+        return Image.frombuffer("RGBA", size, samples, "raw", "RGBA", 0, 1)
 
     def _copied(self, pdf: Pdf, with_mask: bool) -> Object:
         image = pdf.copy_foreign(self.stream)
@@ -364,9 +396,8 @@ def as_visible(image: Image.Image, placement: ImagePlacement) -> Image.Image:
         round((1 - value) * image.height) for value in (crop.top, crop.bottom)
     )
     left, top = min(left, image.width - 1), min(top, image.height - 1)
-    cropped = image.crop(
-        (left, top, max(right, left + 1), max(bottom, top + 1))
-    )
+    box = left, top, max(right, left + 1), max(bottom, top + 1)
+    cropped = image if box == (0, 0, *image.size) else image.crop(box)
     width, height = cropped.size
     # Kırpılmış görselin birim vektörlerinin ekrandaki karşılıkları.
     axes = Matrix(
@@ -382,18 +413,37 @@ def as_visible(image: Image.Image, placement: ImagePlacement) -> Image.Image:
     return _transformed(cropped, axes)
 
 
+def as_picture(image: Image.Image) -> Picture:
+    # `tobytes` tamamı için bellekte iki kopya tutar; şeritler tutmaz.
+    row_bytes = image.width * _RGBA_BYTES
+    rows = max(1, _COPIED_PIXELS // image.width)
+    samples = bytearray(row_bytes * image.height)
+
+    for top in range(0, image.height, rows):
+        bottom = min(image.height, top + rows)
+        samples[top * row_bytes : bottom * row_bytes] = image.crop(
+            (0, top, image.width, bottom)
+        ).tobytes()
+
+    return Picture(*image.size, samples)
+
+
 def encode(image: Image.Image, suffix: str, target: Path) -> None:
+    is_opaque = image.getchannel("A").getextrema() == (255, 255)
+
+    if is_opaque:
+        image = image.convert("RGB")
+
     if suffix in JPEG_SUFFIXES:
         # JPEG saydamlık taşımaz.
-        page = Image.new("RGB", image.size, "white")
-        page.paste(image, mask=image.getchannel("A"))
-        page.save(target, "JPEG", quality=_JPEG_QUALITY, subsampling=0)
-        return
+        if not is_opaque:
+            page = Image.new("RGB", image.size, "white")
+            page.paste(image, mask=image.getchannel("A"))
+            image = page
 
-    is_opaque = image.getchannel("A").getextrema() == (255, 255)
-    (image.convert("RGB") if is_opaque else image).save(
-        target, WRITTEN_FORMATS[suffix]
-    )
+        image.save(target, "JPEG", quality=_JPEG_QUALITY, subsampling=0)
+    else:
+        image.save(target, WRITTEN_FORMATS[suffix])
 
 
 def _linear(matrix: Matrix) -> tuple[float, float, float, float]:
@@ -465,21 +515,11 @@ def _transformed(image: Image.Image, axes: Matrix) -> Image.Image:
     )
 
 
-def _rgba(image: QImage) -> Image.Image:
+def _rgba(image: QImage) -> QImage:
     if image.isNull():
         raise ValueError("Görsel çizilemedi.")
 
-    image = image.convertToFormat(QImage.Format.Format_RGBA8888)
-
-    return Image.frombuffer(
-        "RGBA",
-        (image.width(), image.height()),
-        image.constBits(),
-        "raw",
-        "RGBA",
-        image.bytesPerLine(),
-        1,
-    ).copy()
+    return image.convertToFormat(QImage.Format.Format_RGBA8888)
 
 
 def _inline_stream(
@@ -576,9 +616,48 @@ def _with_profile(data: bytes, stream: Stream) -> bytes:
     )
 
 
-def _profile_of(stream: Stream) -> bytes | None:
-    space = stream.get("/ColorSpace")
+def _is_screen_space(space: Object | None) -> bool:
+    if isinstance(space, Array) and len(space):
+        if space[0] == Name.Indexed:
+            return _is_screen_space(space[1])
 
+        return space[0] in _SCREEN_SPACES or _is_srgb(space)
+
+    return space in _SCREEN_SPACES
+
+
+def _is_srgb(space: Object | None) -> bool:
+    profile = _profile_in(space)
+
+    return (
+        profile is not None
+        and space[1].get("/N") == _SRGB_COMPONENTS
+        and is_srgb(profile)
+    )
+
+
+def _is_gray(space: Object | None) -> bool:
+    """Dosyadaki grinin ekranda göründüğü gibi görünen ayarlı gri."""
+    if (
+        not isinstance(space, Array)
+        or len(space) != 2
+        or space[0] != Name.CalGray
+    ):
+        return False
+
+    gamma = dictionary(space[1]).get("/Gamma", 1)
+
+    return (
+        isinstance(gamma, (int, float, Decimal))
+        and abs(float(gamma) - _SCREEN_GAMMA) <= _SAME_GAMMA
+    )
+
+
+def _profile_of(stream: Stream) -> bytes | None:
+    return _profile_in(stream.get("/ColorSpace"))
+
+
+def _profile_in(space: Object | None) -> bytes | None:
     if (
         not isinstance(space, Array)
         or len(space) != 2

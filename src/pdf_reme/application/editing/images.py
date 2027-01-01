@@ -47,6 +47,15 @@ class ExportMode(Enum):
     VISIBLE = "visible"
 
 
+class ExportLoss(Enum):
+    """Dışarı aktarılan dosyanın, belgedeki görselden eksiği."""
+
+    # Renkler ekranın renk uzayına çevrildi.
+    COLOR_SPACE = "color_space"
+    # Kanal başına 8 bitten fazlası yazılmadı.
+    BIT_DEPTH = "bit_depth"
+
+
 @dataclass(frozen=True, slots=True)
 class ImagePlacement:
     """Görselin sayfadaki yeri."""
@@ -86,7 +95,7 @@ class Picture:
 
     width: int
     height: int
-    data: bytes = field(repr=False)
+    data: bytes | bytearray = field(repr=False)
 
 
 @dataclass(frozen=True, slots=True)

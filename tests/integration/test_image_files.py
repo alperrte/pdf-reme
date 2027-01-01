@@ -9,9 +9,11 @@ from pikepdf import Array, Dictionary, Name
 from PIL import Image, ImageCms
 
 from pdf_reme.application.editing.images import (
+    ExportLoss,
     ExportMode,
     ImageFormat,
     ImagePlacement,
+    Picture,
 )
 from pdf_reme.application.editing.refusal import (
     EditRefusalReason,
@@ -466,6 +468,96 @@ def test_a_photo_with_a_broken_profile_is_still_exported(tmp_path, fault):
         exported(session, tmp_path, ExportMode.ORIGINAL, "a.jpg")
 
     assert (tmp_path / "a.jpg").read_bytes() == data
+
+
+def _losses(source, target, mode=ExportMode.ORIGINAL):
+    with open_session(source) as session:
+        return session.export_image(select(session), mode, target)
+
+
+def _cal_gray(gamma):
+    return Array(
+        [
+            Name.CalGray,
+            Dictionary(WhitePoint=Array([0.95, 1, 1.09]), Gamma=gamma),
+        ]
+    )
+
+
+def test_a_16_bit_gray_photo_is_exported_as_it_is(tmp_path):
+    """Dosyanın gri tonu sayfadakine yakınsa derinliği de korunur."""
+    steps = np.linspace(0, 65_535, 1_600).astype(np.uint16).reshape(40, 40)
+    deep = Image.fromarray(steps)
+    source, _ = _photo_page(
+        tmp_path, quarters().convert("L"), ColorSpace=_cal_gray(2.2)
+    )
+    data = file_bytes(deep, "JPEG2000")
+
+    with pikepdf.open(source, allow_overwriting_input=True) as pdf:
+        item = pdf.pages[0].obj.Resources.XObject.Im0
+        item.write(data, filter=Name.JPXDecode)
+        pdf.save(source)
+
+    assert _losses(source, tmp_path / "a.jp2") == set()
+    assert (tmp_path / "a.jp2").read_bytes() == data
+    # PNG 8 bitle yazılır; derinlik kaybı söylenir.
+    assert _losses(source, tmp_path / "a.png") == {ExportLoss.BIT_DEPTH}
+
+
+@pytest.mark.parametrize("bits", [8, 16])
+def test_what_a_raw_image_loses_is_told(tmp_path, bits):
+    samples = bytes(range(0, 256, 2))[:16] * (4 * bits // 8 * 2)
+
+    def build(pdf):
+        item = pdf.make_stream(
+            samples[: 4 * 4 * 3 * bits // 8],
+            Type=Name.XObject,
+            Subtype=Name.Image,
+            Width=4,
+            Height=4,
+            BitsPerComponent=bits,
+            ColorSpace=Name.DeviceRGB,
+        )
+        picture_page(("Im0", item, (100, 0, 0, 100, 100, 400)))(pdf)
+
+    source = write_document(tmp_path / "source.pdf", build)
+    expected = {ExportLoss.BIT_DEPTH} if bits == 16 else set()
+
+    for mode in ExportMode:
+        assert _losses(source, tmp_path / f"{mode.value}.png", mode) == (
+            expected
+        )
+
+
+def test_the_loss_of_the_color_space_is_told(tmp_path):
+    source, _ = _photo_page(tmp_path, quarters().convert("CMYK"))
+
+    for name in ("a.png", "a.jpg"):
+        assert _losses(source, tmp_path / name) == {ExportLoss.COLOR_SPACE}
+
+
+def test_a_copied_picture_is_inserted_without_loss(blank):
+    """Panodaki ham pikseller, aynı görselin PNG'si gibi eklenir."""
+    image = quarters(size=30).convert("RGBA")
+    image.putpixel((3, 4), (10, 20, 30, 128))
+    see_through = Picture(30, 30, image.tobytes())
+    plain = Picture(30, 30, quarters(size=30).convert("RGBA").tobytes())
+
+    with open_session(blank) as session:
+        session.insert_image(0, session.load_image(see_through), PLACE)
+        session.insert_image(
+            0,
+            session.load_image(plain),
+            ImagePlacement(Matrix(200, 0, 0, 200, 100, 100)),
+        )
+        session.save_as(blank.with_name("result.pdf"))
+
+    with pikepdf.open(blank.with_name("result.pdf")) as pdf:
+        first, second = pdf.pages[0].obj.Resources.XObject.values()
+        assert first.read_bytes() == image.convert("RGB").tobytes()
+        assert first.SMask.read_bytes() == image.getchannel("A").tobytes()
+        assert second.read_bytes() == quarters(size=30).tobytes()
+        assert "/SMask" not in second
 
 
 def test_the_file_format_follows_the_name(tmp_path):

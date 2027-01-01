@@ -307,6 +307,264 @@ def undo_then_close(app):
     assert b"56.69" in content
 
 
+SECOND = (80, 0, 0, 80, 400, 200)
+
+
+def test_a_click_right_after_a_nudge_selects_the_next_image(tmp_path):
+    run_in_app(click_after_nudge, tmp_path)
+
+
+def click_after_nudge(app):
+    """Tıklama, değişiklik beklerken, uygulanırken veya uygulandıktan hemen
+    sonra gelebilir."""
+    page = _open(
+        app,
+        picture_page(
+            ("Im0", quarters(), PLACE), ("Im1", quarters(size=20), SECOND)
+        ),
+    )
+    images = app.workspace.images
+
+    for step, delay in enumerate((0, 0.2, 0.35, 0.4, 0.45, 0.5, 0.6, 1), 1):
+        _select(app, page)
+        QTest.keyClick(app.view, Qt.Key.Key_Right)
+
+        if delay:
+            app.pause(delay)
+
+        app.click(_at(app, page, 440, 240))
+        app.settle()
+        assert images.has_selection, delay
+        assert images._draft.selection.index == 1, delay
+        assert _bounds(app, page)[0] == approx(100 + step, abs=0.1)
+        # Seçilen görsel hemen düzenlenebilir; öbürü yerinde kalır.
+        app.key(Qt.Key.Key_Up)
+        app.settle()
+        assert _bounds(app, page, 1)[1] == approx(200 + step, abs=0.1)
+        assert _bounds(app, page)[0] == approx(100 + step, abs=0.1)
+
+
+def test_commands_after_a_click_go_to_the_clicked_image(tmp_path):
+    run_in_app(command_the_clicked_image, tmp_path)
+
+
+def command_the_clicked_image(app):
+    """Komut, tıklanan görsel daha seçilmemişken verilir: eski görselin
+    değişikliği uygulanırken veya yenisi okunurken."""
+    from pdf_reme.application.editing.image_layout import Alignment
+
+    page = _open(
+        app,
+        picture_page(
+            ("Im0", quarters(), PLACE), ("Im1", quarters(size=20), SECOND)
+        ),
+    )
+    images = app.workspace.images
+    commands = (
+        lambda: app.key(Qt.Key.Key_Right),
+        lambda: images.turn(1),
+        lambda: images.flip(True),
+        lambda: images.align(Alignment.LEFT),
+        lambda: images._on_geometry("x", 300),
+        lambda: images._on_geometry("width", 60),
+        images.duplicate,
+        lambda: app.key(Qt.Key.Key_Delete),
+    )
+
+    for is_committing in (True, False):
+        for command in commands:
+            _select(app, page)
+            first, second = _bounds(app, page, 0), _bounds(app, page, 1)
+            unchanged = _images(app, page)[1].placement
+            app.key(Qt.Key.Key_Right)
+            images.finish(None)
+            assert images._is_committing
+
+            if is_committing:
+                app.click(_at(app, page, 440, 240))
+            else:
+                app.wait(lambda: not images._is_committing)
+                images._choose_next(page, 1)
+
+            # Yeni görsel daha seçilmedi.
+            assert images._draft.selection.index == 0
+            command()
+            app.settle()
+
+            # Eskisine yalnızca kendi kaydırması uygulanır.
+            shifted = (first[0] + 1, first[1], first[2] + 1, first[3])
+            assert _bounds(app, page, 0) == approx(shifted, abs=0.05)
+            others = _images(app, page)[1:]
+            assert [one.placement for one in others] != [unchanged]
+
+            images.select(None)
+
+            while app.state.can_undo:
+                app.workspace.undo()
+                app.settle()
+
+            assert _bounds(app, page, 1) == approx(second, abs=0.05)
+
+    # Geri alma, sırada bekleyen değişikliği de sayar.
+    _select(app, page)
+    images._choose_next(page, 1)
+    images.nudge(1, 0)
+    app.workspace.undo()
+    assert images.is_choosing
+    app.settle()
+    assert app.state.can_redo
+    assert _bounds(app, page, 1) == approx(second, abs=0.05)
+
+
+def test_a_click_waits_for_the_changed_page_to_be_read(tmp_path):
+    run_in_app(click_before_the_page_is_read, tmp_path)
+
+
+def click_before_the_page_is_read(app):
+    page = _open(
+        app,
+        picture_page(
+            ("Im0", quarters(), PLACE), ("Im1", quarters(size=20), SECOND)
+        ),
+    )
+    images = app.workspace.images
+
+    # Yalnızca son tıklama geçerlidir.
+    for spots, expected in (
+        (((440, 240),), 1),
+        (((440, 240), (30, 30)), None),
+    ):
+        _select(app, page)
+        app.key(Qt.Key.Key_Right)
+        images.finish(None)
+        # Sayfanın okunması, tıklamaya kadar bekletilir.
+        texts = app.view._texts
+        texts._read_next = lambda: None
+        app.wait(lambda: not images._is_committing)
+        assert app.view.analysis_of(page) is None
+
+        for spot in spots:
+            app.click(_at(app, page, *spot))
+
+        assert not images.has_selection
+        del texts._read_next
+        texts.restart()
+        _images(app, page)
+        app.settle()
+        chosen = images._draft and images._draft.selection.index
+        assert chosen == expected
+
+
+def test_the_next_image_may_be_on_another_page(tmp_path):
+    run_in_app(click_on_another_page, tmp_path)
+
+
+def click_on_another_page(app):
+    first = _open(
+        app,
+        picture_page(("Im0", quarters(), (200, 0, 0, 150, 100, 20))),
+        picture_page(("Im0", quarters(), (200, 0, 0, 150, 100, 680))),
+    )
+    second = app.go_to(1)
+    app.view.set_zoom(0.6)
+    app.settle()
+    _images(app, second)
+    bar = app.view.verticalScrollBar()
+    bar.setValue(bar.value() - app.view.viewport().height() // 2)
+    app.settle()
+    _select(app, first, 150, 60)
+    app.key(Qt.Key.Key_Right)
+    app.click(_at(app, second, 150, 760))
+    app.settle()
+    images = app.workspace.images
+    assert images.has_selection
+    assert images._draft.page.id == second
+    assert _bounds(app, first)[0] == approx(101, abs=0.1)
+
+
+def test_commands_given_while_an_image_is_applied_are_not_lost(tmp_path):
+    run_in_app(queue_image_commands, tmp_path)
+
+
+def queue_image_commands(app):
+    page = _open(app, picture_page(("Im0", quarters(), PLACE)))
+    images, workspace = app.workspace.images, app.workspace
+
+    def nudge():
+        """Değişikliği uygulanmaya başlamış halde bırakır."""
+        _select(app, page)
+        app.key(Qt.Key.Key_Right)
+        images.finish(None)
+        assert images._is_committing
+
+    nudge()
+    images.copy()
+    app.settle()
+    workspace.paste_image()
+    app.settle()
+    # Özgününün üstüne gelen kopya onay bekleyen bir taslaktır.
+    assert images.mode.name == "INSERT"
+    assert images.panel_view.pixels == (40, 40)
+    app.key(Qt.Key.Key_Escape)
+    app.settle()
+
+    nudge()
+    app.key(Qt.Key.Key_Escape)
+    app.settle()
+    assert not images.has_selection
+    assert _bounds(app, page)[0] == approx(102, abs=0.1)
+
+    nudge()
+    workspace.undo()
+    app.settle()
+    assert _bounds(app, page)[0] == approx(102, abs=0.1)
+    workspace.redo()
+    app.settle()
+    assert _bounds(app, page)[0] == approx(103, abs=0.1)
+
+    nudge()
+    images.start_crop()
+    app.settle()
+    assert images.mode.name == "CROP"
+    app.key(Qt.Key.Key_Escape)
+    app.key(Qt.Key.Key_Escape)
+    app.settle()
+
+    nudge()
+    images.delete()
+    app.settle()
+    assert not _images(app, page)
+    assert _commands(app) == 6
+
+
+def test_what_an_exported_file_lost_is_told(tmp_path):
+    run_in_app(export_with_loss, tmp_path)
+
+
+def export_with_loss(app):
+    from pdf_reme.application.editing.images import ExportMode
+    from pdf_reme.presentation.editor import image_editing
+    from pdf_reme.presentation.editor.controls import tr
+
+    page = _open(
+        app, picture_page(("Im0", quarters().convert("CMYK"), PLACE))
+    )
+    image_editing.pick_target = lambda *_: app.folder / "a.png"
+    _select(app, page)
+    app.workspace.images.export(ExportMode.ORIGINAL)
+    app.settle()
+    assert app.workspace.notice.isVisible()
+    assert tr("edit.notice.lost_color_space") in _notice_text(app)
+
+
+def _notice_text(app):
+    from PySide6.QtWidgets import QLabel
+
+    return " ".join(
+        label.text() for label in app.workspace.notice.findChildren(QLabel)
+    )
+
+
 def test_an_untouched_document_has_nothing_to_save(tmp_path):
     run_in_app(close_untouched, tmp_path)
 

@@ -26,6 +26,7 @@ from pdf_reme.application.editing.editability import (
 )
 from pdf_reme.application.editing.history import EditHistory
 from pdf_reme.application.editing.images import (
+    ExportLoss,
     ExportMode,
     ImageChange,
     ImageDescription,
@@ -356,7 +357,7 @@ class EditingSession:
 
             return editor.describe_image(content, image.index, check_cancelled)
 
-    def load_image(self, source: Path | bytes) -> NewImage:
+    def load_image(self, source: Path | bytes | Picture) -> NewImage:
         with self._operation() as editor:
             return editor.load_image(source)
 
@@ -390,11 +391,12 @@ class EditingSession:
         target: Path,
         *,
         check_cancelled: CancelCheck = _never_cancelled,
-    ) -> None:
+    ) -> frozenset[ExportLoss]:
         """Var olan hedef FileExistsError verir; hatada dosya kalmaz."""
         with self._operation() as editor:
             content = self._image_page(editor, image, check_cancelled)
-            editor.export_image(
+
+            return editor.export_image(
                 content, image.index, mode, target, check_cancelled
             )
 
@@ -594,6 +596,7 @@ class EditingSession:
             editor.restore_all()
             self._order = editor.source_order
             self._forget_changes()
+            self._release_unused(editor)
 
     def save_as(
         self,
@@ -688,8 +691,11 @@ class EditingSession:
             raise EditRefusedError(*decision.reasons)
 
         self._prepared = None
-        edit = editor.prepare_text(
-            content, selected, text, format, policy, check_cancelled
+        edit = self._within_budget(
+            editor,
+            lambda: editor.prepare_text(
+                content, selected, text, format, policy, check_cancelled
+            ),
         )
         self._prepared = key, edit
 
@@ -721,6 +727,7 @@ class EditingSession:
         content = self._image_page(editor, image, check_cancelled)
 
         return self._prepare(
+            editor,
             (image, change, allows_covering),
             lambda: editor.prepare_image(
                 content, image.index, change, allows_covering, check_cancelled
@@ -740,6 +747,7 @@ class EditingSession:
         page = editor.page_reference(page_id)
 
         return self._prepare(
+            editor,
             (page, image, placement, allows_covering),
             lambda: editor.prepare_new_image(
                 page_id, image, placement, allows_covering, check_cancelled
@@ -756,6 +764,7 @@ class EditingSession:
         self._require_page(page_id)
 
         return self._prepare(
+            editor,
             (editor.page_reference(page_id), texts),
             lambda: editor.prepare_added_texts(
                 page_id, texts, check_cancelled
@@ -770,17 +779,37 @@ class EditingSession:
         return tuple(placed.text for placed in editor.added_texts(page_id))
 
     def _prepare(
-        self, key: Hashable, prepare: Callable[[], PreparedEdit]
+        self,
+        editor: DocumentEditor,
+        key: Hashable,
+        prepare: Callable[[], PreparedEdit],
     ) -> PreparedEdit:
         """Önizlenen değişiklik uygulanırken yeniden hazırlanmaz."""
         if (edit := self._already_prepared(key)) is not None:
             return edit
 
         self._prepared = None
-        edit = prepare()
+        edit = self._within_budget(editor, prepare)
         self._prepared = key, edit
 
         return edit
+
+    def _within_budget(
+        self, editor: DocumentEditor, prepare: Callable[[], PreparedEdit]
+    ) -> PreparedEdit:
+        try:
+            return prepare()
+        except EditRefusedError as error:
+            if (
+                EditRefusalReason.SESSION_FULL not in error.reasons
+                or not self._history.undone
+            ):
+                raise
+
+        # Değişiklik uygulanınca yinelenecek adımlar silinecek; verileri o
+        # zamana kadar durur ama yeni değişikliğe engel olmaz.
+        with editor.sparing_unused(*self._reachable(self._history.done)):
+            return prepare()
 
     def _already_prepared(self, key: Hashable) -> PreparedEdit | None:
         if self._prepared is None or self._prepared[0] != key:
@@ -827,9 +856,31 @@ class EditingSession:
         order: tuple[PageId, ...],
         changes: tuple[PageChange, ...] = (),
     ) -> None:
-        self._history.add(_Step(pages, changes, self._order, order))
+        is_forgotten = self._history.add(
+            _Step(pages, changes, self._order, order)
+        )
         self._order = order
         self._forget_pages(change.page for change in changes)
+
+        if is_forgotten:
+            self._release_unused(self._usable_editor())
+
+    def _release_unused(self, editor: DocumentEditor) -> None:
+        history = self._history
+        editor.release_unused(
+            *self._reachable((*history.done, *history.undone))
+        )
+
+    def _reachable(
+        self, steps: tuple[_Step, ...]
+    ) -> tuple[list[PageChange], set[PageId]]:
+        """Adımların değişiklikleri ve gösterebileceği sayfalar."""
+        pages = set(self._order)
+
+        for step in steps:
+            pages.update(step.order_before, step.order_after)
+
+        return [change for step in steps for change in step.changes], pages
 
     def _restore(
         self,

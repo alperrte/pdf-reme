@@ -1,7 +1,14 @@
 """Düzenlenen belge: kaynağın bellekteki, sürümlü kopyası."""
 
 import zlib
-from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping
+from collections.abc import (
+    Callable,
+    Collection,
+    Hashable,
+    Iterable,
+    Iterator,
+    Mapping,
+)
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,10 +31,12 @@ from pdf_reme.infrastructure.pdf.fonts.embedding import FontFile
 from pdf_reme.infrastructure.pdf.fonts.substitution import embed
 from pdf_reme.infrastructure.pdf.opened_document import OpenedDocument
 
+ObjectNumber = tuple[int, int]
+
 _CONTENTS, _RESOURCES, _ROTATE = "/Contents", "/Resources", "/Rotate"
-# qpdf, geçmişten düşen veya geri alınan akışları belge kapanana kadar bellekte
-# tutar; bu yüzden geçmişin uzunluğu belleği tek başına sınırlamaz. Sıkışmış
-# bir sayfa içeriği genellikle 100 KiB altındadır: binlerce değişikliğe yeter.
+# Geri alınabilecek ve yinelenebilecek adımların verisi bellekte durur; büyük
+# görsellerde geçmişin uzunluğu belleği tek başına sınırlamaz. Sıkışmış bir
+# sayfa içeriği genellikle 100 KiB altındadır: binlerce değişikliğe yeter.
 _NEW_OBJECT_BYTES = 256 * 1024 * 1024
 
 
@@ -53,6 +62,8 @@ class _Budget:
     """Oturumun belgelere eklediği verinin toplamı."""
 
     used: int = 0
+    # Yakında atılacağı için sınıra sayılmayan.
+    spared: int = 0
 
 
 class WorkingDocument(OpenedDocument):
@@ -65,10 +76,13 @@ class WorkingDocument(OpenedDocument):
         super().__init__(source, pdf, fingerprint)
         self._revisions: dict[int, int] = {}
         self._budget = _Budget()
+        # Eklenen ve hâlâ bellekte duran verilerin bütçeden harcadığı.
+        self._added: dict[ObjectNumber, tuple[Stream, int]] = {}
+        self._last_original = pdf.make_indirect(Dictionary()).objgen[0]
         self._recorded: list[Stream] | None = None
         # Aynı font veya görsel ikinci kez eklenince belge büyümez.
         self._shared: dict[Hashable, _SharedObject] = {}
-        self._foreign: set[tuple[int, int]] = set()
+        self._foreign: set[ObjectNumber] = set()
         # Sözlükten çıkarılan adlar. Başka bir nesneye verilselerdi kayıt
         # denetimi özgün belgedeki adı yeni nesneyle karşılaştırırdı.
         self.retired_names: set[str] = set()
@@ -153,7 +167,11 @@ class WorkingDocument(OpenedDocument):
         released = set()
 
         for stream in streams:
-            self._budget.used -= len(stream.read_raw_bytes())
+            # Geçmişle birlikte atılmış olabilir.
+            if stream.objgen not in self._added:
+                continue
+
+            self._budget.used -= self._added.pop(stream.objgen)[1]
 
             if stream.objgen not in self._foreign:
                 stream.write(b"")
@@ -165,6 +183,63 @@ class WorkingDocument(OpenedDocument):
             for key, shared in self._shared.items()
             if released.isdisjoint(item.objgen for item in shared.streams)
         }
+
+    def release_unused(self, used: Collection[ObjectNumber]) -> None:
+        """`used` dışındaki eklenmiş verileri atar."""
+        self.release([stream for stream, _ in self._unused(used)])
+
+    @contextmanager
+    def sparing_unused(self, used: Collection[ObjectNumber]) -> Iterator[None]:
+        """`release_unused` ile atılacaklar bu sırada sınıra sayılmaz."""
+        size = sum(size for _, size in self._unused(used))
+        self._budget.spared += size
+
+        try:
+            yield
+        finally:
+            self._budget.spared -= size
+
+    def _unused(
+        self, used: Collection[ObjectNumber]
+    ) -> list[tuple[Stream, int]]:
+        return [
+            added for number, added in self._added.items() if number not in used
+        ]
+
+    def new_objects(self, *roots: Object | None) -> frozenset[ObjectNumber]:
+        """Köklerden ulaşılan, belgeye sonradan eklenmiş nesneler. Özgün
+        nesneler değiştirilmediği için yenilere götürmez."""
+        found: set[ObjectNumber] = set()
+        pending = list(roots)
+
+        while pending:
+            item = pending.pop()
+
+            if not isinstance(item, Object):
+                continue
+
+            if item.is_indirect:
+                if item.objgen[0] <= self._last_original or (
+                    item.objgen in found
+                ):
+                    continue
+
+                found.add(item.objgen)
+
+            if isinstance(item, Array):
+                pending.extend(item)
+            elif isinstance(item, Stream):
+                pending.extend(item.stream_dict.values())
+            elif isinstance(item, Dictionary):
+                pending.extend(item.values())
+
+        return frozenset(found)
+
+    def close(self) -> None:
+        """Belgenin eklediği veri de onunla gider."""
+        self._budget.used -= sum(size for _, size in self._added.values())
+        self._added.clear()
+        super().close()
 
     def new_stream(self, data: bytes) -> Stream:
         stream = self.pdf.make_stream(
@@ -249,9 +324,11 @@ class WorkingDocument(OpenedDocument):
         self._spend(stream)
 
     def _spend(self, stream: Stream) -> None:
-        self._budget.used += len(stream.read_raw_bytes())
+        size = len(stream.read_raw_bytes())
+        self._added[stream.objgen] = stream, size
+        self._budget.used += size
 
-        if self._budget.used > _NEW_OBJECT_BYTES:
+        if self._budget.used - self._budget.spared > _NEW_OBJECT_BYTES:
             raise EditRefusedError(EditRefusalReason.SESSION_FULL)
 
     def _revision(self, index: int) -> int:
