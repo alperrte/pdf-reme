@@ -117,16 +117,16 @@
   },
   "performance": {
     "title": "Opens faster and takes less space",
-    "text": "We compared 1.5.3 with 1.3.0, the last version before the big speed-up. Both were measured on the same day, on the same computer, with the same documents.",
+    "text": "We compared 1.5.4 with 1.3.0, the last version before the big speed-up. Both were measured on the same computer, with the same documents.",
     "old": "1.3.0",
-    "new": "1.5.3",
+    "new": "1.5.4",
     "rows": [
-      { "name": "Start-up time", "old": 10.89, "new": 1.82, "unit": "s" },
-      { "name": "Memory when idle", "old": 183, "new": 113, "unit": "MB" },
-      { "name": "Compressing 36 documents", "old": 44.5, "new": 35.9, "unit": "s" },
-      { "name": "Installer size", "old": 286, "new": 157, "unit": "MB" }
+      { "name": "Start-up time", "old": 10.89, "new": 1.68, "unit": "s" },
+      { "name": "Memory when idle", "old": 183, "new": 116, "unit": "MB" },
+      { "name": "Compressing 36 documents", "old": 47.6, "new": 38.9, "unit": "s" },
+      { "name": "Installer size", "old": 286, "new": 162, "unit": "MB" }
     ],
-    "note": "With its new libraries, 1.5.4 is a little larger: its installer is 162 MB. Measured on Windows 11 with 16 logical cores. Start-up time and memory are the median of the second and later starts, with the app run from its source code. The Balanced level made these 36 documents 59.5% smaller. Your result depends on your computer and your documents. Not everything got faster: in the 1.4.0 measurements, Bates numbering and scan enhancement were 7–8% slower than in 1.3.0.",
+    "note": "Measured on Windows 11 with 16 logical cores. Start-up time and memory are the median of the second and later starts, with the app run from its source code. The start-up time of 1.3.0 varies a lot from day to day: it took 39 seconds in the latest measurement, so the chart shows the lower value from the earlier one. The Balanced level made these 36 documents 59.5% smaller. Your result depends on your computer and your documents. Not everything got faster: in the 1.4.0 measurements, Bates numbering and scan enhancement were 7–8% slower than in 1.3.0.",
     "link": "All measurements"
   },
   "history": { "title": "PDF-REME, version by version",

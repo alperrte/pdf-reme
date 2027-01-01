@@ -251,7 +251,7 @@ function performance({ site, text }) {
     <p class="lead">${copy.text}</p>
   </div>
   <div class="bars">${list(copy.rows, (row) => `<div class="row"><h3>${row.name}</h3>${bar(row, 'old')}${bar(row, 'new')}</div>`)}</div>
-  <p class="note">${copy.note} <a href="https://github.com/${site.repository}/blob/main/docs/benchmarks/v1.5.md">${copy.link}</a></p>
+  <p class="note">${copy.note} <a href="https://github.com/${site.repository}/blob/main/docs/benchmarks/v1.5.4.md">${copy.link}</a></p>
 </section>`;
 }
 

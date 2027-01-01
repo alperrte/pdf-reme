@@ -117,16 +117,16 @@
   },
   "performance": {
     "title": "Daha hızlı açılır, daha az yer kaplar",
-    "text": "1.5.3’ü, büyük hızlanmadan önceki son sürüm olan 1.3.0 ile karşılaştırdık. İkisini de aynı gün, aynı bilgisayarda, aynı belgelerle ölçtük.",
+    "text": "1.5.4’ü, büyük hızlanmadan önceki son sürüm olan 1.3.0 ile karşılaştırdık. İkisini de aynı bilgisayarda, aynı belgelerle ölçtük.",
     "old": "1.3.0",
-    "new": "1.5.3",
+    "new": "1.5.4",
     "rows": [
-      { "name": "Açılış süresi", "old": 10.89, "new": 1.82, "unit": "sn" },
-      { "name": "Boştayken bellek", "old": 183, "new": 113, "unit": "MB" },
-      { "name": "36 belgeyi sıkıştırma", "old": 44.5, "new": 35.9, "unit": "sn" },
-      { "name": "Kurulum dosyası", "old": 286, "new": 157, "unit": "MB" }
+      { "name": "Açılış süresi", "old": 10.89, "new": 1.68, "unit": "sn" },
+      { "name": "Boştayken bellek", "old": 183, "new": 116, "unit": "MB" },
+      { "name": "36 belgeyi sıkıştırma", "old": 47.6, "new": 38.9, "unit": "sn" },
+      { "name": "Kurulum dosyası", "old": 286, "new": 162, "unit": "MB" }
     ],
-    "note": "1.5.4 yeni kütüphaneleriyle biraz daha büyüktür: kurulum dosyası 162 MB. Windows 11 ve 16 mantıksal çekirdekli bir bilgisayarda ölçüldü. Açılış ve bellek değerleri kaynak koddan çalıştırılan programın ikinci ve sonraki açılışlarının ortancasıdır. Dengeli seviye bu 36 belgeyi %59,5 küçülttü. Sizin sonucunuz bilgisayarınıza ve belgelerinize göre değişir. Her şey hızlanmadı: Bates numaralandırma ve tarama iyileştirme 1.4.0 ölçümünde 1.3.0’dan %7–8 yavaştı.",
+    "note": "Windows 11 ve 16 mantıksal çekirdekli bir bilgisayarda ölçüldü. Açılış ve bellek değerleri kaynak koddan çalıştırılan programın ikinci ve sonraki açılışlarının ortancasıdır. 1.3.0’ın açılışı günden güne çok değişiyor: son ölçümde 39 saniye sürdü, grafikte önceki ölçümün daha düşük değeri var. Dengeli seviye bu 36 belgeyi %59,5 küçülttü. Sizin sonucunuz bilgisayarınıza ve belgelerinize göre değişir. Her şey hızlanmadı: Bates numaralandırma ve tarama iyileştirme 1.4.0 ölçümünde 1.3.0’dan %7–8 yavaştı.",
     "link": "Ölçümlerin tamamı"
   },
   "history": { "title": "Sürüm sürüm PDF-REME",

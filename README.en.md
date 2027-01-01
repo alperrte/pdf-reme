@@ -85,7 +85,7 @@ Turkish and English interface, light and dark theme, three text sizes.
 - Encrypted and digitally signed PDFs are not compressed.
 - In the stable version, editing works on pages; changing the text and images inside a document is part of the V2 preview.
 
-Measurements and limits: [V1.5](docs/benchmarks/v1.5.md) · [V1.4](docs/benchmarks/v1.4.md) · [Bates](docs/benchmarks/v1.3.md) · [Scan enhancement](docs/benchmarks/v1.2.md) · [Compression](docs/benchmarks/v1.1.md) (in Turkish)
+Measurements and limits: [V1.5.4](docs/benchmarks/v1.5.4.md) · [V1.5.3](docs/benchmarks/v1.5.md) · [V1.4](docs/benchmarks/v1.4.md) · [Bates](docs/benchmarks/v1.3.md) · [Scan enhancement](docs/benchmarks/v1.2.md) · [Compression](docs/benchmarks/v1.1.md) (in Turkish)
 
 ## V2 preview: the PDF editor
 
