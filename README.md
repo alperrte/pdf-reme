@@ -85,7 +85,7 @@ Türkçe ve İngilizce arayüz, açık ve koyu tema, üç yazı boyutu.
 - Şifreli ve dijital imzalı PDF’ler sıkıştırılmaz.
 - Kararlı sürümde düzenleme sayfa tabanlıdır; belgedeki metni ve görselleri değiştirmek V2 ön sürümündedir.
 
-Ölçümler ve sınırlar: [V1.5](docs/benchmarks/v1.5.md) · [V1.4](docs/benchmarks/v1.4.md) · [Bates](docs/benchmarks/v1.3.md) · [Tarama iyileştirme](docs/benchmarks/v1.2.md) · [Sıkıştırma](docs/benchmarks/v1.1.md)
+Ölçümler ve sınırlar: [V1.5.4](docs/benchmarks/v1.5.4.md) · [V1.5.3](docs/benchmarks/v1.5.md) · [V1.4](docs/benchmarks/v1.4.md) · [Bates](docs/benchmarks/v1.3.md) · [Tarama iyileştirme](docs/benchmarks/v1.2.md) · [Sıkıştırma](docs/benchmarks/v1.1.md)
 
 ## V2 ön sürümü: PDF editörü
 
