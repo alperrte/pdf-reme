@@ -76,6 +76,9 @@ _DECODED = frozenset(
     {ImageAction.CROP, ImageAction.DUPLICATE, ImageAction.EXPORT}
 )
 
+# Dosyaya taşınamayan görünüm: dikdörtgen olmayan çerçeve ve sayfadaki maske.
+_UNREPRODUCED = frozenset({Reason.COMPLEX_CLIP, Reason.SOFT_MASK_STATE})
+
 
 @dataclass(frozen=True, slots=True, eq=False)
 class CopiedImage:
@@ -337,9 +340,8 @@ def write_image(
             document, content, occurrence, check_cancelled
         ).get(ImageAction.CROP, frozenset())
 
-        # Dikdörtgen olmayan çerçeve dosyaya taşınamaz.
-        if Reason.COMPLEX_CLIP in reasons:
-            raise EditRefusedError(Reason.COMPLEX_CLIP)
+        if reasons & _UNREPRODUCED:
+            raise EditRefusedError(*(reasons & _UNREPRODUCED))
 
         placement = page_images(document, content, check_cancelled)[
             index

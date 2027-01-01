@@ -9,6 +9,7 @@ from pikepdf import Array, Dictionary, Name
 from PIL import Image
 
 from pdf_reme.application.editing.images import (
+    ExportMode,
     ImageAction,
     ImageChange,
     ImagePlacement,
@@ -389,7 +390,7 @@ def test_a_clip_that_also_frames_text_stays(tmp_path):
     assert left >= 99 and bottom >= 399 and right <= 351 and top <= 551
 
 
-def test_a_soft_mask_state_only_allows_deleting(tmp_path):
+def test_a_soft_mask_state_allows_deleting_and_the_original(tmp_path):
     def build(pdf):
         group = make_form(
             pdf,
@@ -419,6 +420,17 @@ def test_a_soft_mask_state_only_allows_deleting(tmp_path):
             change(session, by=Matrix.translation(50, 0))
 
         assert refused.value.reasons == {EditabilityReason.SOFT_MASK_STATE}
+
+        # Maskenin gizlediği kısım "göründüğü gibi" diye kaydedilmez.
+        with pytest.raises(EditRefusedError) as refused:
+            session.export_image(
+                select(session), ExportMode.VISIBLE, tmp_path / "seen.png"
+            )
+
+        assert refused.value.reasons == {EditabilityReason.SOFT_MASK_STATE}
+        session.export_image(
+            select(session), ExportMode.ORIGINAL, tmp_path / "original.png"
+        )
         session.change_image(select(session), None)
         session.save_as(tmp_path / "result.pdf")
 
