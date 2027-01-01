@@ -37,6 +37,9 @@ from pdf_reme.infrastructure.pdf.structure_check import page_frame_difference
 from pdf_reme.infrastructure.pdf.syntax_check import has_new_syntax_problems
 
 _RENDER_DPI = 144
+# PDF'in izin verdiği en büyük sayfa (14400 pt) bu çözünürlükte karşılaştırılır;
+# sayfa denetimi de aynı sayfayı bu ayrıntıda görür.
+_MIN_RENDER_DPI = 20
 # qpdf kayıtta bunları kendisi yazar: xref ve dosya kimliği.
 _TRAILER_KEYS = frozenset(
     {
@@ -274,7 +277,11 @@ def _check_appearance(
     if expected.getAllText(0).text() != drawn.getAllText(index).text():
         _refuse(EditRefusalReason.TEXT_MISMATCH)
 
-    size = render_size(*visible_page_size(page), _RENDER_DPI)
+    size = render_size(
+        *visible_page_size(page),
+        _RENDER_DPI,
+        min_dpi=_MIN_RENDER_DPI,
+    )
 
     verified = render_page(expected, 0, size)
     # Büyük sayfada tek çizim saniyeler sürebilir.

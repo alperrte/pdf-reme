@@ -418,4 +418,3 @@ def color_spaces(
 
 def _draw(name: str) -> bytes:
     return b"%s Do" % name.encode()
-

@@ -5,7 +5,7 @@ from math import ceil, floor
 
 import numpy as np
 import pikepdf
-from pikepdf import Array, Dictionary, Name
+from pikepdf import Dictionary, Name
 from PIL import Image
 from PySide6.QtCore import QSize
 from PySide6.QtGui import QImage
@@ -222,7 +222,3 @@ def rgba_page(name="Im0", matrix=(200, 0, 0, 150, 100, 400)):
         picture_page((name, item, matrix))(pdf)
 
     return build
-
-
-def box_array(*values):
-    return Array(values)
