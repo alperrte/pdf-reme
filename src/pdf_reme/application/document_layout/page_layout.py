@@ -3,7 +3,7 @@ uzayındadır (`PageGeometry.to_display`)."""
 
 import math
 from array import array
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from functools import cached_property
 from itertools import groupby
 
@@ -31,6 +31,7 @@ from pdf_reme.application.document_layout.search import (
     normalized,
     searchable,
 )
+from pdf_reme.application.document_layout.text_search import PageText
 from pdf_reme.domain.document.geometry import Box, Point, Quad
 from pdf_reme.domain.document.page_content import PageContent
 from pdf_reme.domain.document.selection import (
@@ -48,6 +49,9 @@ _NO_LINE = -1
 # Açı kümelerinin sınırı, sık görülen dik yönlerden uzakta dursun.
 _ANGLE_SEAM = 45.0
 _QUARTER_TURN = 90.0
+# Görünmez yazı görünenden bu kadar çoksa sayfa taranmıştır ve metni odur;
+# daha azı, görünen yazının altındaki kopyası olabilir.
+_SCAN_SHARE = 2
 
 
 class PageLayout:
@@ -57,6 +61,7 @@ class PageLayout:
         angles: list[float],
         placed: list[PlacedGlyph],
         hidden: list[Glyph],
+        scanned: "PageLayout | None" = None,
     ) -> None:
         self.blocks = blocks
         # `lines` ile aynı sırada.
@@ -66,6 +71,8 @@ class PageLayout:
             glyph_key(item.glyph): number for number, item in enumerate(placed)
         }
         self._hidden = hidden
+        # Taranmış sayfanın görünmez metni: aranır ama seçilemez.
+        self._scanned = scanned
 
     @cached_property
     def lines(self) -> tuple[LayoutLine, ...]:
@@ -128,6 +135,109 @@ class PageLayout:
 
         return TextSelection(glyphs[inked[0] : inked[-1] + 1])
 
+    def select_between(self, start: Point, end: Point) -> TextSelection | None:
+        """İki nokta arasındaki harfler, okuma sırasında. Satırın veya sütunun
+        dışındaki nokta en yakın harfe uyar; iki nokta da harflerin dışında
+        kalıp aynı harfe uyuyorsa seçim yoktur."""
+        first, last = self._nearest(start), self._nearest(end)
+
+        if first is None or last is None:
+            return None
+
+        if first == last and not (self.glyph_at(start) or self.glyph_at(end)):
+            return None
+
+        (line, low), (other, high) = sorted((first, last))
+
+        return self._selected(
+            glyph
+            for number in range(line, other + 1)
+            for glyph in self.lines[number].glyphs[
+                low if number == line else 0 : high + 1
+                if number == other
+                else None
+            ]
+        )
+
+    def select_all(self) -> TextSelection | None:
+        return self._selected(
+            glyph for line in self.lines for glyph in line.glyphs
+        )
+
+    def line_of(self, selection: TextSelection) -> TextSelection:
+        """Seçimin başladığı satırın tamamı."""
+        line, _ = self._place(selection.glyphs[0])
+
+        return (
+            selection
+            if line == _NO_LINE
+            else TextSelection(self.lines[line].glyphs)
+        )
+
+    def lines_of(
+        self, selection: TextSelection
+    ) -> tuple[tuple[Glyph, ...], ...]:
+        """Seçimin harfleri, bulundukları satırlara ayrılmış."""
+        return tuple(self._by_line(selection.glyphs))
+
+    def _by_line(
+        self, glyphs: Iterable[Glyph]
+    ) -> Iterator[tuple[Glyph, ...]]:
+        for _, run in groupby(glyphs, key=lambda glyph: self._place(glyph)[0]):
+            yield tuple(run)
+
+    def _selected(self, glyphs: Iterable[Glyph]) -> TextSelection | None:
+        """Satırların başında ve sonunda çizilmiş boşluklar seçilmez."""
+        found: list[Glyph] = []
+
+        for line in self._by_line(glyphs):
+            inked = [
+                at for at, glyph in enumerate(line) if not self._is_space(glyph)
+            ]
+
+            if inked:
+                found += line[inked[0] : inked[-1] + 1]
+
+        return TextSelection(tuple(found)) if found else None
+
+    def _nearest(self, point: Point) -> tuple[int, int] | None:
+        """Noktaya en yakın satır ve satırdaki harf."""
+        hit = self.glyph_at(point)
+
+        if hit is not None:
+            return self._place(hit)
+
+        if not self.lines:
+            return None
+
+        block = min(
+            range(len(self.blocks)),
+            key=lambda number: _distance(self.blocks[number].box, point),
+        )
+        before = sum(len(item.lines) for item in self.blocks[:block])
+        line = min(
+            range(before, before + len(self.blocks[block].lines)),
+            key=lambda number: self._line_distance(number, point),
+        )
+        glyphs = self.lines[line].glyphs
+        offset = min(
+            range(len(glyphs)),
+            key=lambda at: _distance(self._bounds((glyphs[at],)), point),
+        )
+
+        return line, offset
+
+    def _line_distance(self, number: int, point: Point) -> tuple[float, float]:
+        """Önce satırlar arasındaki yönde: kısa satırın sonundan sonraki nokta
+        alttaki uzun satırın değil o satırındır."""
+        along, across = _gaps(self.lines[number].box, point)
+        angle = math.radians(self._angles[number])
+
+        if abs(math.sin(angle)) > abs(math.cos(angle)):
+            along, across = across, along
+
+        return across, along
+
     def with_word_space(self, selection: TextSelection) -> TextSelection:
         """Seçim silinince geride kalacak fazla boşlukla birlikte seçim."""
         first, last = selection.glyphs[0], selection.glyphs[-1]
@@ -170,6 +280,35 @@ class PageLayout:
         ]
 
         return tuple(TextSelection(glyphs) for glyphs in _on_screen(found))
+
+    @cached_property
+    def search_text(self) -> PageText:
+        scanned = self._scanned.blocks if self._scanned else ()
+
+        return PageText((*self.blocks, *scanned))
+
+    def match_boxes(self, start: int, end: int) -> tuple[Box | Quad, ...]:
+        """`search_text` içindeki geçişin alanları."""
+        glyphs = self.search_text.glyphs(start, end)
+
+        if not glyphs:
+            return ()
+
+        selection = TextSelection(glyphs)
+        scanned = self._scanned
+
+        return self.selection_box(selection) + (
+            scanned.selection_box(selection) if scanned else ()
+        )
+
+    def match_selection(self, start: int, end: int) -> TextSelection | None:
+        """Geçişin seçilebilir hali; görünmez metinde None."""
+        glyphs = self.search_text.glyphs(start, end)
+
+        if not glyphs or self._place(glyphs[0])[0] == _NO_LINE:
+            return None
+
+        return TextSelection(glyphs)
 
     def has_hidden_match(self, text: str) -> bool:
         """Görünmeyen yazıda da geçiyor mu? Öyleyse dosyadaki geçiş sayısı
@@ -251,11 +390,26 @@ class PageLayout:
 def analyze_layout(
     content: PageContent, check_cancelled: Callable[[], None] = lambda: None
 ) -> PageLayout:
-    visible, hidden = place_glyphs(content, check_cancelled)
+    visible, unseen, hidden = place_glyphs(content, check_cancelled)
+    scanned = (
+        _lay_out(unseen, [], check_cancelled)
+        if len(unseen) > len(visible) * _SCAN_SHARE
+        else None
+    )
+
+    return _lay_out(visible, hidden, check_cancelled, scanned)
+
+
+def _lay_out(
+    placed: list[PlacedGlyph],
+    hidden: list[Glyph],
+    check_cancelled: Callable[[], None],
+    scanned: PageLayout | None = None,
+) -> PageLayout:
     frames: list[tuple[float, list[tuple[Segment, float]], int]] = []
     kept: list[PlacedGlyph] = []
 
-    for frame in _by_angle(visible, _FRAME_ANGLE):
+    for frame in _by_angle(placed, _FRAME_ANGLE):
         segments: list[tuple[Segment, float]] = []
 
         for group in _by_angle(frame, _LINE_ANGLE):
@@ -284,7 +438,7 @@ def analyze_layout(
             blocks.append(_layout_block(block))
             angles += [angle_of[segment] for segment in block.segments]
 
-    return PageLayout(tuple(blocks), angles, kept, hidden)
+    return PageLayout(tuple(blocks), angles, kept, hidden, scanned)
 
 
 def _by_angle(
@@ -378,6 +532,18 @@ def _area(items: list[PlacedGlyph], angle: float) -> Box | Quad:
                 (min(us), max(vs)),
             )
         )
+    )
+
+
+def _distance(box: Box, point: Point) -> float:
+    return math.hypot(*_gaps(box, point))
+
+
+def _gaps(box: Box, point: Point) -> tuple[float, float]:
+    """Noktanın kutuya yatay ve dikey uzaklığı."""
+    return (
+        max(box.left - point.x, 0, point.x - box.right),
+        max(box.bottom - point.y, 0, point.y - box.top),
     )
 
 

@@ -13,6 +13,7 @@ from pdf_reme.application.document_layout.page_layout import (
     PageLayout,
     analyze_layout,
 )
+from pdf_reme.application.document_layout.text_search import has_unknown
 from pdf_reme.application.editing.backend import (
     CancelCheck,
     DocumentEditor,
@@ -99,6 +100,14 @@ class AnalyzedPage:
     layout: PageLayout
     # `content.images` sırasıyla.
     images: tuple[PageImage, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class SearchablePage:
+    # `PageLayout.search_text` ile aynıdır.
+    text: str
+    # Yanlışsa sayfada metni bilinmeyen yazı vardır; orada aranamaz.
+    is_complete: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -208,6 +217,26 @@ class EditingSession:
             self._require_page(page_id)
 
             return self._analyzed_page(editor, page_id, check_cancelled)
+
+    def page_text(
+        self, page_id: PageId, *, check_cancelled: CancelCheck = _never_cancelled
+    ) -> SearchablePage:
+        """Okunan sayfa bellekte tutulmaz: arama, ekrandaki sayfaları
+        bellekten atmaz."""
+        with self._operation() as editor:
+            self._require_page(page_id)
+            known = self._pages.get(page_id)
+
+            if known is not None:
+                return _searchable(known.content, known.layout)
+
+            content = editor.read_page(
+                editor.page_reference(page_id), check_cancelled
+            )
+
+            return _searchable(
+                content, analyze_layout(content, check_cancelled)
+            )
 
     def describe(self, page_id: PageId) -> SessionPage:
         with self._operation() as editor:
@@ -927,6 +956,17 @@ class EditingSession:
             > _CACHED_GLYPHS
         ):
             self._pages.popitem(last=False)
+
+
+def _searchable(content: PageContent, layout: PageLayout) -> SearchablePage:
+    text = layout.search_text.text
+
+    return SearchablePage(
+        text,
+        content.is_complete
+        and not content.unresolved_text
+        and not has_unknown(text),
+    )
 
 
 def _positions(

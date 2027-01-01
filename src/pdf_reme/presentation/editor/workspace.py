@@ -23,10 +23,19 @@ from pdf_reme.application.compression.cancellation import (
 )
 from pdf_reme.application.editing.images import ExportLoss, ImageAction
 from pdf_reme.application.editing.pages import HistoryStep, PageId, PageKind
-from pdf_reme.application.editing.session import EditingSession
+from pdf_reme.application.editing.session import (
+    AnalyzedPage,
+    CancelCheck,
+    EditingSession,
+)
 from pdf_reme.domain.document.page_content import ContentIssueKind
+from pdf_reme.domain.document.selection import TextSelection
 from pdf_reme.presentation import backend_gateway
 from pdf_reme.presentation.editor.controls import Action, new_menu, tr
+from pdf_reme.presentation.editor.document_search import (
+    DocumentSearch,
+    Match,
+)
 from pdf_reme.presentation.editor.document_state import (
     DocumentState,
     read_state,
@@ -51,11 +60,14 @@ from pdf_reme.presentation.editor.page_panels import (
 from pdf_reme.presentation.editor.page_requests import PageRequests
 from pdf_reme.presentation.editor.page_view import PageView, Tool
 from pdf_reme.presentation.editor.save_popover import SavePopover
+from pdf_reme.presentation.editor.search_bar import SearchBar, SearchResults
 from pdf_reme.presentation.editor.session_worker import (
     Job,
     SessionWorker,
     Work,
 )
+from pdf_reme.presentation.editor.shortcuts import Command, keys_of
+from pdf_reme.presentation.editor.shortcuts_window import ShortcutsWindow
 from pdf_reme.presentation.editor.status_bar import StatusBar
 from pdf_reme.presentation.editor.text_editing import TextEditing
 from pdf_reme.presentation.editor.text_panel import TextPanel, panel_width
@@ -67,6 +79,8 @@ _ZOOM_STEP = 1.15
 _OPENING_ZOOM = 0.7, 1.25
 _OPENING_MARGIN = 58
 _POINT_PIXELS = 96 / 72
+# Aranacak metin olarak alınan en uzun seçim.
+_LONGEST_QUERY = 200
 # Bundan dar pencerede özellik paneli açıkken sayfa şeridi daralır.
 _ROOMY = 1180
 
@@ -112,6 +126,7 @@ class EditorWorkspace(QWidget):
         self._waiting: deque[Action] = deque()
         self._is_managing = False
         self._is_panel_closed = False
+        self._lists_results = False
         self._folds_itself = False
         self._is_opening_zoom_set = False
 
@@ -122,14 +137,8 @@ class EditorWorkspace(QWidget):
             lambda session, page_id, _check: session.render_source(page_id),
             self,
         )
-        self._texts = PageRequests(
-            worker,
-            "analyze",
-            lambda session, page_id, check: session.page(
-                page_id, check_cancelled=check
-            ),
-            self,
-        )
+        self.search = DocumentSearch(worker, state, self)
+        self._texts = PageRequests(worker, "analyze", self._read_page, self)
         self._images.failed.connect(self._sources.forget)
 
         actions = PageActions(
@@ -150,6 +159,8 @@ class EditorWorkspace(QWidget):
         self.text_panel = TextPanel()
         self.image_panel = ImagePanel()
         self.page_panel = PagePanel(actions)
+        self.search_bar = SearchBar(self.search, state)
+        self.results = SearchResults(self.search)
         self.status = StatusBar()
         self._center = QStackedWidget()
         self._center.addWidget(self.view)
@@ -184,6 +195,7 @@ class EditorWorkspace(QWidget):
             pages.menu_requested.connect(self._show_page_menu)
 
         self.view.attach(self._images, self._sources, self._texts)
+        self.view.attach_search(self.search)
         self._connect()
         self._add_shortcuts()
 
@@ -197,16 +209,24 @@ class EditorWorkspace(QWidget):
             self.toolbar.allow_content(False)
 
     def _lay_out(self) -> None:
+        center = QVBoxLayout()
+        center.setSpacing(0)
+        center.addWidget(self.search_bar)
+        center.addWidget(self._center, 1)
         body = QHBoxLayout()
         body.setSpacing(0)
         body.addWidget(self.strip)
-        body.addWidget(self._center, 1)
-        body.addWidget(self.text_panel)
-        body.addWidget(self.image_panel)
-        body.addWidget(self.page_panel)
-        self.text_panel.hide()
-        self.image_panel.hide()
-        self.page_panel.hide()
+        body.addLayout(center, 1)
+        self.search_bar.hide()
+
+        for panel in (
+            self.results,
+            self.text_panel,
+            self.image_panel,
+            self.page_panel,
+        ):
+            body.addWidget(panel)
+            panel.hide()
 
         column = QVBoxLayout(self)
         column.setContentsMargins(0, 0, 0, 0)
@@ -232,6 +252,13 @@ class EditorWorkspace(QWidget):
         bar.fit_page_requested.connect(self.view.fit_page)
         bar.fit_width_requested.connect(self.view.fit_width)
         bar.save_requested.connect(self.save)
+        bar.search_requested.connect(self._toggle_search)
+        bar.help_requested.connect(self.show_shortcuts)
+        self.search_bar.close_requested.connect(self.close_search)
+        self.search_bar.list_toggled.connect(self._list_results)
+        self.results.close_requested.connect(
+            lambda: self._list_results(False)
+        )
 
         self.view.zoom_changed.connect(self._show_zoom)
         self.view.current_page_changed.connect(self._on_page_changed)
@@ -261,31 +288,46 @@ class EditorWorkspace(QWidget):
         self._worker.busy_changed.connect(self._on_busy)
 
     def _add_shortcuts(self) -> None:
-        keys = QKeySequence.StandardKey
+        """Öbür kısayollar yalnızca odaktaki tuvalde veya listede geçerlidir."""
+        for command, action in {
+            Command.OPEN: self.open_requested.emit,
+            Command.SAVE: self.save,
+            Command.SAVE_AS: self.save,
+            Command.HELP: self.show_shortcuts,
+            Command.UNDO: self.undo,
+            Command.REDO: self.redo,
+            Command.COPY: self.copy,
+            Command.PASTE: self.paste_image,
+            Command.DUPLICATE: self.images.duplicate,
+            Command.SELECT_ALL: self.select_all,
+            Command.FIND: self.find,
+            Command.FIND_NEXT: lambda: self._find_step(1),
+            Command.FIND_PREVIOUS: lambda: self._find_step(-1),
+            Command.ZOOM_IN: lambda: self._step_zoom(1),
+            Command.ZOOM_OUT: lambda: self._step_zoom(-1),
+            Command.FIT_PAGE: self.view.fit_page,
+            Command.PREVIOUS_PAGE: lambda: self._turn_page(-1),
+            Command.NEXT_PAGE: lambda: self._turn_page(1),
+            Command.ESCAPE: self._escape,
+        }.items():
+            for keys in keys_of(command):
+                QShortcut(
+                    QKeySequence(keys),
+                    self,
+                    action,
+                    context=Qt.ShortcutContext.WidgetWithChildrenShortcut,
+                )
 
-        for sequence, action in (
-            ("Ctrl+O", self.open_requested.emit),
-            ("Ctrl+S", self.save),
-            ("Ctrl+Shift+S", self.save),
-            (keys.Undo, self.undo),
-            ("Ctrl+Y", self.redo),
-            ("Ctrl+Shift+Z", self.redo),
-            (keys.Copy, self.copy),
-            (keys.Paste, self.paste_image),
-            ("Ctrl+D", self.images.duplicate),
-            (keys.SelectAll, self.select_all),
-            ("Ctrl++", lambda: self._step_zoom(1)),
-            ("Ctrl+=", lambda: self._step_zoom(1)),
-            ("Ctrl+-", lambda: self._step_zoom(-1)),
-            ("Ctrl+0", self.view.fit_page),
-            (Qt.Key.Key_Escape, self._escape),
-        ):
-            QShortcut(
-                QKeySequence(sequence),
-                self,
-                action,
-                context=Qt.ShortcutContext.WidgetWithChildrenShortcut,
-            )
+    def _read_page(
+        self, session: EditingSession, page_id: PageId, check: CancelCheck
+    ) -> AnalyzedPage:
+        page = session.page(page_id, check_cancelled=check)
+
+        if self.search.is_open:
+            # İşaretler çizilirken arayüzü bekletmesin.
+            _ = page.layout.search_text
+
+        return page
 
     @property
     def _model_selection(self) -> object:
@@ -322,6 +364,8 @@ class EditorWorkspace(QWidget):
             self.toolbar,
             self.strip,
             self.grid,
+            self.search_bar,
+            self.results,
             self.text_panel,
             self.image_panel,
             self.page_panel,
@@ -704,8 +748,11 @@ class EditorWorkspace(QWidget):
         self._show_tool()
         self.view.setFocus()
 
-    def manage_pages(self, is_managing: bool) -> None:
+    def manage_pages(
+        self, is_managing: bool, then: Action = lambda: None
+    ) -> None:
         if is_managing == self._is_managing:
+            then()
             return
 
         def switch() -> None:
@@ -725,6 +772,8 @@ class EditorWorkspace(QWidget):
                 )
             else:
                 self.view.setFocus()
+
+            then()
 
         self._switch(switch)
         self._show_tool()
@@ -752,7 +801,16 @@ class EditorWorkspace(QWidget):
 
         self._show_current()
 
+    def _turn_page(self, step: int) -> None:
+        position = self.view.current_position + step
+
+        if not self._is_managing and 0 <= position < self._state.page_count:
+            self._select_pages([self._state.order[position]])
+            self._show_position(position)
+
     def _show_current(self) -> None:
+        self.search.set_position(self.view.current_position)
+
         for pages in (self.strip.pages, self.grid.pages):
             pages.show_current(self._current_page)
 
@@ -785,6 +843,87 @@ class EditorWorkspace(QWidget):
         self.manage_pages(False)
         self._select_pages([self._state.order[position]])
         self._show_position(position)
+
+    # ------------------------------------------------------------------
+    # Arama ve yardım
+
+    def find(self) -> None:
+        """Seçili metin aranacak metin olur; açık aramada kutuya geçilir."""
+        selected = "" if self.text.is_drafting else self.text.selected_text
+
+        if len(selected) > _LONGEST_QUERY or "\n" in selected:
+            selected = ""
+
+        def show() -> None:
+            self.search.open()
+            self._show_panels()
+            self.search_bar.start(selected)
+
+        self.manage_pages(False, show)
+
+    def _toggle_search(self) -> None:
+        if self.search.is_open and not self._is_managing:
+            self.close_search()
+        else:
+            self.find()
+
+    def _find_step(self, direction: int) -> None:
+        if self.search.is_open and not self._is_managing:
+            self.search_bar.step(direction)
+        else:
+            self.find()
+
+    def close_search(self) -> None:
+        """Arama klavyeyle bırakılırsa bulunan geçiş seçilir; düzenlemeye
+        oradan devam edilir."""
+        had_focus = self._has_search_focus
+        match = self.search.active
+        self.search.close()
+        self._show_panels()
+
+        if had_focus:
+            self.view.setFocus()
+
+            if match is not None and self._can_select:
+                self._select_match(match)
+
+    @property
+    def _has_search_focus(self) -> bool:
+        focused = QApplication.focusWidget()
+
+        return self.search_bar.isAncestorOf(
+            focused
+        ) or self.results.isAncestorOf(focused)
+
+    @property
+    def _can_select(self) -> bool:
+        return (
+            self.view.tool is Tool.SELECT
+            and not self.is_busy
+            and not self.text.is_drafting
+            and not self.text.has_selection
+            and not self.images.has_selection
+        )
+
+    def _select_match(self, match: Match) -> None:
+        layout = self.view.text_of(match.page_id)
+        selection: TextSelection | None = (
+            layout.match_selection(*match.span) if layout else None
+        )
+
+        if selection is not None:
+            self.text.select(match.page_id, selection)
+
+    def _list_results(self, is_shown: bool | None = None) -> None:
+        if is_shown is None:
+            is_shown = self.search_bar.list_button.isChecked()
+
+        self.search_bar.list_button.setChecked(is_shown)
+        self._lists_results = is_shown
+        self._show_panels()
+
+    def show_shortcuts(self) -> None:
+        ShortcutsWindow(self).exec()
 
     # ------------------------------------------------------------------
     # Metin ve görseller
@@ -832,6 +971,8 @@ class EditorWorkspace(QWidget):
         if self.popover.isVisible():
             self.popover.hide()
             self.view.setFocus()
+        elif self._has_search_focus:
+            self.close_search()
         elif self.view.abort_drag():
             return
         elif self.text.is_drafting or self.text.has_selection:
@@ -842,6 +983,8 @@ class EditorWorkspace(QWidget):
             self.manage_pages(False)
         elif self.view.tool is not Tool.SELECT:
             self.choose_tool(Tool.SELECT)
+        elif self.search.is_open:
+            self.close_search()
 
     def _close_panel(self) -> None:
         """Yazılanlar kaybolmaz: panel kapanır, düzenleme sürer."""
@@ -897,9 +1040,17 @@ class EditorWorkspace(QWidget):
             self.page_panel.show_pages(self._state, rows)
 
         shows_content = shows_text or shows_image
+        is_searching = self.search.is_open and not self._is_managing
+        # Özellik paneli sonuç listesinin yerini alır.
+        shows_results = (
+            is_searching and self._lists_results and not shows_content
+        )
         self._make_room(shows_content)
+        self.toolbar.show_search(is_open=is_searching)
 
         for panel, is_shown in (
+            (self.search_bar, is_searching),
+            (self.results, shows_results),
             (self.text_panel, shows_text),
             (self.image_panel, shows_image),
             (self.page_panel, shows_pages),
@@ -912,7 +1063,9 @@ class EditorWorkspace(QWidget):
 
             panel.setVisible(is_shown)
 
-        self.view.set_right_inset(panel_width() if shows_content else 0)
+        self.view.set_right_inset(
+            panel_width() if shows_content or shows_results else 0
+        )
 
     def _make_room(self, shows_content: bool) -> None:
         """Dar pencerede özellik paneli açıkken sayfa şeridi daralır."""
@@ -1125,6 +1278,7 @@ class EditorWorkspace(QWidget):
             if row < self._state.page_count
         ]
         self._state = state
+        self.search.set_state(state)
         self.text.set_state(state)
         self.images.set_state(state)
 

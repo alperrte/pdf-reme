@@ -76,11 +76,13 @@ class PlacedGlyphs:
 
 def place_glyphs(
     content: PageContent, check_cancelled: Callable[[], None]
-) -> tuple[list[PlacedGlyph], list[Glyph]]:
-    """Görünen harfler ve görünmeyenler; ikisi de çizim sırasında."""
+) -> tuple[list[PlacedGlyph], list[PlacedGlyph], list[Glyph]]:
+    """Görünen harfler, görünmez yazılanlar ve ekranda olmayanların tamamı;
+    üçü de çizim sırasında. Görünmez yazı, taranmış sayfanın metnidir."""
     matrix = content.geometry.to_display
     width, height = content.geometry.display_size
     visible: list[PlacedGlyph] = []
+    unseen: list[PlacedGlyph] = []
     hidden: list[Glyph] = []
 
     for order, glyph in enumerate(content.glyphs):
@@ -89,17 +91,23 @@ def place_glyphs(
 
         placed = _place(glyph, order, matrix)
 
+        mode = glyph.style.rendering_mode
+
         if (
             placed is None
-            or glyph.style.rendering_mode in _UNSEEN_MODES
             or EditabilityReason.HIDDEN_LAYER in glyph.reasons
             or not _is_on_page(placed, width, height)
         ):
             hidden.append(glyph)
+        elif mode in _UNSEEN_MODES:
+            hidden.append(glyph)
+
+            if mode is TextRenderingMode.INVISIBLE:
+                unseen.append(placed)
         else:
             visible.append(placed)
 
-    return visible, hidden
+    return visible, unseen, hidden
 
 
 def _place(glyph: Glyph, order: int, matrix) -> PlacedGlyph | None:
