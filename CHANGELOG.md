@@ -20,6 +20,7 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/) düzenini izler;
 - **Hizalama çizgileri:** Sürüklerken sayfanın ortasına, kenarlarına ve yakındaki nesnelere hizalanır; Alt tuşu
   geçici olarak kapatır. Çizgiler PDF'e yazılmaz.
 - Görsel, metin ve sayfa değişiklikleri tek geçmişte geri alınır.
+- Dışarı aktarılan görselin renkleri ekran renklerine çevrildiyse veya renk derinliği azaldıysa bildirimde yazar.
 - Sayfayı istenen sıraya, en başa veya en sona taşıma; sayfa yönetiminde küçük resim boyutu.
 - Sayfadaki görsel ve sayfalar için sağ tık menüsü.
 
@@ -27,11 +28,17 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/) düzenini izler;
 
 - Bir görselin üstünü örten veya sayfa dışına taşan yerleşim uygulanmadan önce sorulur.
 - Dar pencerede araç çubuğunun yazıları kırpılmaz; düğmeler sığdığı kadar yer kaplar.
+- Büyük görselleri kopyalama, yapıştırma ve ekleme daha az bellek kullanır.
 - Silinen veya değiştirilen bir görselin verisi, başka yerde kullanılmıyorsa yeni dosyaya yazılmaz.
 
 ### Düzeltildi
 
 - Metin değişikliği uygulanırken verilen komutlar sessizce kaybolmaz; iş bitince sırayla çalışır.
+- Açılınca uygulamayı kapatabilecek hatalı JPEG 2000 görselli PDF'ler artık yüklenmez; nedeni yazılır. Açık belge ve
+  kaydedilmemiş değişiklikler etkilenmez.
+- Geri alınıp yinelenemeyecek hâle gelen değişiklikler düzenleme belleğini doldurmaz.
+- Ok tuşuyla kaydırılan görselin ardından başka görsele yapılan ilk tıklama kaybolmaz; görsel uygulanırken verilen
+  komutlar sırayla çalışır.
 - Aynı metni art arda değiştirmek dosyayı her seferinde büyütmez.
 - Ön sürümün güncelleme iletileri "PDF-REME Preview" adını kullanır.
 - Eklenmesi reddedilen imzalı bir PDF için imza uyarısı gösterilmez.
@@ -43,7 +50,7 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/) düzenini izler;
 - Yumuşak maske, karmaşık kırpma yolu veya özel renk karışımıyla çizilen bazı görsellerde işlemlerin bir bölümü
   kapalıdır; nedeni düğmenin ipucunda yazar.
 - Sayfada bir çerçeveyle (örneğin yuvarlak) kırpılmış bazı görseller çoğaltılamaz ve göründüğü gibi dışarı aktarılamaz.
-- Çok büyük görsellerle uzun süre çalışınca düzenleme belleği dolabilir; kaydedip dosyayı yeniden açmak yeterlidir.
+- Çok sayıda büyük görsel eklenince düzenleme belleği dolabilir; kaydedip dosyayı yeniden açmak yeterlidir.
 
 ## [2.0.0-alpha.1] - 2026-12-31
 

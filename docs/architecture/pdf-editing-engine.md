@@ -311,8 +311,10 @@ bir sayfa motoru ve ikinci bir geçmiş yoktur.
   nesneleri geri konur ve geçmiş değişmez.
 - **Geri alma:** Düzenleme eski akışları değiştirmez, yenilerini ekler; geri alma sayfayı eski nesnelere bağlar. Tam geri
   almada içerik ve kaynaklar bayt bayt ilk hâlidir. V1'in her adımda tam dosya yazan geçmişi kullanılmaz.
-- **Sınırlar:** Geçmiş 200 adımdır. Bir oturumun eklediği nesneler 256 MiB'yi aşarsa yeni düzenleme `session_full` ile
-  reddedilir; yapılanlar kaydedilebilir. Sayfa önbelleği 16 sayfa ve 200.000 harfle sınırlıdır.
+- **Sınırlar:** Geçmiş 200 adımdır. Geri alınabilecek ve yinelenebilecek adımların, bekleyen önizlemenin ve panodaki
+  görselin eklediği veriler 256 MiB'yi aşarsa yeni düzenleme `session_full` ile reddedilir; yapılanlar kaydedilebilir.
+  Ulaşılamaz hâle gelen adımın verisi bırakılır ve yeri geri verilir. Yeni düzenleme uygulanınca silinecek yinelenebilir
+  adımlar sınıra sayılmaz ama düzenleme uygulanana kadar durur; reddedilirse yinelenebilirler. Sayfa önbelleği 16 sayfa ve 200.000 harfle sınırlıdır.
 - **Kimlik:** Seçim `SourceReference` kullanır, nesne numarası kullanmaz.
 - **Geçersiz kılma:** Yalnızca düzenlenen sayfanın analizi yenilenir. Sayfa, istendiğinde analiz edilir.
 - **İş parçacığı:** Oturum tek bir işçi iş parçacığına aittir. Dışarıya yalnızca domain nesneleri çıkar. Süren işlemin
@@ -363,6 +365,8 @@ yerine beyaz kutu konmaz.
   piksel değişemez. Yeni görsel gerçekten görünür olmalıdır.
 - **Onaylanabilen sonuçlar:** Metnin veya başka bir görselin üstünü örtmek ve sayfa dışına taşmak, önizlemeyi gören
   kullanıcının kararıdır. Öteki retler onayla aşılamaz.
+- **Dışarı aktarma kaybı:** Özgün bayt, dosyada sayfadaki renkte görünüyorsa olduğu gibi yazılır; derinliği de korunur.
+  Pikselden yazılan dosyada sRGB'ye çevrilen renk alanı ve 8 bite inen derinlik `ExportLoss` ile kullanıcıya söylenir.
 - **Girdi görseli:** Piksel sayısı, boyutu ve biçimi çözülmeden önce denetlenir. JPEG baytları olduğu gibi
   gömülür; çekim yönü (EXIF) matrisle uygulanır. Öteki biçimler kayıpsız yazılır.
 
@@ -461,6 +465,12 @@ Ortak kod neyin yanlış olduğunu saptar; bunun engel olup olmadığına özell
 - Dosya, her hata yolunda hata çağırana ulaşmadan kapatılır. Kapanmış belge sayfa vermez.
 - Dosyanın bulunamaması, okuma izni, disk ve bellek sorunları "hasarlı" diye bildirilmez.
 - `OpenedDocument` tek iş parçacığında kullanılır.
+
+- **Çizilebilirlik (`drawable_images.py`):** PDFium, renk alanı kendisinden çok bileşen isteyen JPEG 2000 görselde hata
+  vermez, süreci kapatır; Python bunu yakalayamaz. Düzeltmesi PDFium'da yayımlandı ama kullanılan Qt sürümünde bulunduğu
+  doğrulanamadı. Bu yüzden belge, çizim kütüphanesine verilen **her yerde** önce denetlenir: düzenleyici, sayfa ve küçük
+  resimler, görüntüleyici, PDF'ten görsele çevirme, tarama iyileştirme ve eklenen PDF. Uyumsuz veya denetlenemeyen JPEG
+  2000 görseli olan belge yüklenmez. Yeni bir `QPdfDocument` yükleme yeri de bu denetimi çağırmalıdır.
 
 ## İçerik okuma (V2-02'de uygulandı)
 
