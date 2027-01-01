@@ -68,6 +68,7 @@ class WorkingDocument(OpenedDocument):
         self._recorded: list[Stream] | None = None
         # Aynı font veya görsel ikinci kez eklenince belge büyümez.
         self._shared: dict[Hashable, _SharedObject] = {}
+        self._foreign: set[tuple[int, int]] = set()
         # Sözlükten çıkarılan adlar. Başka bir nesneye verilselerdi kayıt
         # denetimi özgün belgedeki adı yeni nesneyle karşılaştırırdı.
         self.retired_names: set[str] = set()
@@ -145,12 +146,18 @@ class WorkingDocument(OpenedDocument):
             self._recorded = None
 
     def release(self, streams: Iterable[Stream]) -> None:
-        """Hiçbir sayfa halinin kullanmadığı verileri bellekten atar."""
+        """Hiçbir sayfa halinin kullanmadığı verileri bellekten atar.
+
+        qpdf aynı nesneyi başka belgeden ikinci kez kopyalamaz, ilk kopyayı
+        verir; bu yüzden onlar boşaltılmaz, yalnızca bütçeden düşülür."""
         released = set()
 
         for stream in streams:
             self._budget.used -= len(stream.read_raw_bytes())
-            stream.write(b"")
+
+            if stream.objgen not in self._foreign:
+                stream.write(b"")
+
             released.add(stream.objgen)
 
         self._shared = {
@@ -198,25 +205,19 @@ class WorkingDocument(OpenedDocument):
         return self._share(image.digest, create)
 
     def copied_image(self, owner: "WorkingDocument", image: Stream) -> Object:
-        """Açık olan `owner` belgesindeki görselin bu belgedeki karşılığı.
-
-        qpdf aynı nesneyi ikinci kez kopyalamaz, ilk kopyayı verir. Bu yüzden
-        kopya `release` ile boşaltılmaz."""
+        """Açık olan `owner` belgesindeki görselin bu belgedeki karşılığı."""
         if owner is self:
             return image
 
-        key = owner._document_id, image.objgen
-
-        if key not in self._shared:
+        def create() -> _SharedObject:
             copy = self.pdf.copy_foreign(image)
-            self._shared[key] = _SharedObject(copy, ())
             mask = copy.get("/SMask")
-            self._spend(copy)
+            streams = (copy, mask) if isinstance(mask, Stream) else (copy,)
+            self._foreign.update(stream.objgen for stream in streams)
 
-            if isinstance(mask, Stream):
-                self._spend(mask)
+            return _SharedObject(copy, streams)
 
-        return self._shared[key].value
+        return self._share((owner._document_id, image.objgen), create)
 
     def commit(self, index: int) -> PageReference:
         """Sayfanın eski referanslarını geçersiz kılar."""

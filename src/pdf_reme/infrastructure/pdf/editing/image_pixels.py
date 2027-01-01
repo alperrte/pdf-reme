@@ -38,7 +38,10 @@ from pdf_reme.infrastructure.pdf.editing.new_image import (
     MAX_IMAGE_PIXELS,
     PICTURE_SIDE,
 )
-from pdf_reme.infrastructure.pdf.editing.scope_writer import ContentScope
+from pdf_reme.infrastructure.pdf.editing.scope_writer import (
+    ContentScope,
+    dictionary,
+)
 from pdf_reme.infrastructure.pdf.editing.working_document import (
     WorkingDocument,
 )
@@ -46,8 +49,13 @@ from pdf_reme.infrastructure.pdf.page_drawing import draw_page
 from pdf_reme.infrastructure.pdf.pdf_page_renderer import open_document
 
 JPEG_SUFFIXES = frozenset({".jpg", ".jpeg"})
-PNG_SUFFIX = ".png"
 JPEG_2000_SUFFIX = ".jp2"
+# Uzantıdan Pillow'un biçim adına.
+WRITTEN_FORMATS = {
+    ".png": "PNG",
+    JPEG_2000_SUFFIX: "JPEG2000",
+    **dict.fromkeys(JPEG_SUFFIXES, "JPEG"),
+}
 _JPEG_QUALITY = 95
 # Tek seferde çizilen en çok piksel; büyük görsel şeritler halinde okunur.
 _TILE_PIXELS = 16_000_000
@@ -82,6 +90,13 @@ _SHORT_FILTERS = {
     "/DCT": Name.DCTDecode,
 }
 _DATA_MARK = re.compile(rb"(?<=[\s\])>])ID(?=\s)")
+_PLAIN_SPACES = (
+    Name.DeviceGray,
+    Name.DeviceRGB,
+    Name.CalGray,
+    Name.CalRGB,
+)
+_PLAIN_COMPONENTS = (1, 3)
 _JPEG_START = b"\xff\xd8"
 _PROFILE_MARK = b"ICC_PROFILE\0"
 _PROFILE_SECTION = b"\xff\xe2"
@@ -160,6 +175,11 @@ class DocumentImage:
         data = self.stream.read_raw_bytes()
 
         if self.format is ImageFormat.JPEG:
+            # Öbür renk uzaylarında dosya, belgedekinden farklı görünür:
+            # CMYK değerlerini görüntüleyiciler ters okur.
+            if not self._has_plain_colors:
+                return None
+
             return _with_profile(data, self.stream), self.format
 
         return (
@@ -167,6 +187,25 @@ class DocumentImage:
             if self.format is ImageFormat.JPEG_2000
             else None
         )
+
+    @property
+    def _has_plain_colors(self) -> bool:
+        space = self.stream.get("/ColorSpace")
+        options = self.stream.get("/DecodeParms")
+
+        if isinstance(options, Array) and len(options) == 1:
+            options = options[0]
+
+        if "/ColorTransform" in dictionary(options):
+            return False
+
+        if isinstance(space, Array) and len(space) == 2:
+            return space[0] in _PLAIN_SPACES or (
+                space[0] == Name.ICCBased
+                and space[1].get("/N") in _PLAIN_COMPONENTS
+            )
+
+        return space in _PLAIN_SPACES
 
     def pixels(
         self, size: tuple[int, int], check_cancelled: Callable[[], None]
@@ -320,7 +359,9 @@ def encode(image: Image.Image, suffix: str, target: Path) -> None:
         return
 
     is_opaque = image.getchannel("A").getextrema() == (255, 255)
-    (image.convert("RGB") if is_opaque else image).save(target, "PNG")
+    (image.convert("RGB") if is_opaque else image).save(
+        target, WRITTEN_FORMATS[suffix]
+    )
 
 
 def _linear(matrix: Matrix) -> tuple[float, float, float, float]:

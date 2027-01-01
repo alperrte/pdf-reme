@@ -5,6 +5,7 @@ from io import BytesIO
 import numpy as np
 import pikepdf
 import pytest
+from pikepdf import Array, Dictionary, Name
 from PIL import Image, ImageCms
 
 from pdf_reme.application.editing.images import (
@@ -18,6 +19,7 @@ from pdf_reme.application.editing.refusal import (
 )
 from pdf_reme.domain.document.editability import EditabilityReason
 from pdf_reme.domain.document.geometry import Box, Matrix
+from pdf_reme.infrastructure.pdf.editing import working_document
 from tests.integration.editing_samples import open_session, write_document
 from tests.integration.image_samples import (
     BLUE,
@@ -357,6 +359,109 @@ def test_a_shaped_frame_cannot_be_exported_as_seen(tmp_path):
         assert refused.value.reasons == {EditabilityReason.COMPLEX_CLIP}
 
     assert not (tmp_path / "b.png").exists()
+
+
+def _photo_page(tmp_path, image, **entries):
+    with pikepdf.new() as pdf:
+        item = jpeg_object(pdf, image, **entries)
+        picture_page(("Im0", item, (100, 0, 0, 100, 100, 400)))(pdf)
+        pdf.save(tmp_path / "source.pdf")
+
+    return tmp_path / "source.pdf", item
+
+
+@pytest.mark.parametrize("space", ["cmyk", "separation"])
+def test_an_exported_photo_keeps_the_colors_of_the_page(tmp_path, space):
+    """Aynı baytlar dosyada başka renkte görünecekse yeniden yazılır."""
+    image = quarters().convert("CMYK" if space == "cmyk" else "L")
+    entries = {}
+
+    if space == "separation":
+        entries["ColorSpace"] = Array(
+            [
+                Name.Separation,
+                Name.Black,
+                Name.DeviceGray,
+                Dictionary(
+                    FunctionType=2,
+                    Domain=Array([0, 1]),
+                    C0=Array([1]),
+                    C1=Array([0]),
+                    N=1,
+                ),
+            ]
+        )
+
+    source, _ = _photo_page(tmp_path, image, **entries)
+
+    with open_session(source) as session:
+        jpeg = exported(session, tmp_path, ExportMode.ORIGINAL, "a.jpg")
+        png = exported(session, tmp_path, ExportMode.ORIGINAL, "a.png")
+
+    page = render(source)
+
+    for picture in (jpeg, png):
+        pixels = np.asarray(picture.convert("RGB")).astype(int)
+
+        for x, y in ((0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)):
+            seen = color_at(page, 100 + 100 * x, 500 - 100 * y)
+            assert is_near(pixels[int(40 * y), int(40 * x)], seen, 12)
+
+
+def test_the_file_format_follows_the_name(tmp_path):
+    source = write_document(tmp_path / "source.pdf", rgba_page())
+
+    with open_session(source) as session:
+        for suffix, kind in (
+            (".png", "PNG"),
+            (".jpeg", "JPEG"),
+            (".jp2", "JPEG2000"),
+        ):
+            image = exported(
+                session, tmp_path, ExportMode.ORIGINAL, f"a{suffix}"
+            )
+            assert image.format == kind
+
+        with pytest.raises(ValueError, match="webp"):
+            exported(session, tmp_path, ExportMode.ORIGINAL, "a.webp")
+
+    assert not (tmp_path / "a.webp").exists()
+
+
+def test_a_refused_copy_gives_its_memory_back(tmp_path, monkeypatch):
+    noise = np.random.default_rng(3).integers(0, 255, (80, 80, 3), np.uint8)
+    source = write_document(
+        tmp_path / "source.pdf",
+        picture_page(
+            ("Im0", Image.fromarray(noise), (100, 0, 0, 100, 100, 400))
+        ),
+    )
+    target = write_document(tmp_path / "target.pdf", rgba_page())
+    place = ImagePlacement(Matrix(100, 0, 0, 100, 300, 200))
+
+    with open_session(source) as first, open_session(target) as second:
+        copy = first.copy_image(select(first))
+        monkeypatch.setattr(working_document, "_NEW_OBJECT_BYTES", 5_000)
+
+        for _ in range(2):
+            with pytest.raises(EditRefusedError) as refused:
+                second.insert_image(0, copy, place)
+
+            assert refused.value.reasons == {EditRefusalReason.SESSION_FULL}
+
+        change(second, by=Matrix.translation(5, 0))
+        monkeypatch.undo()
+
+        # Reddedilen kopya sonradan yine kullanılabilir.
+        second.insert_image(0, copy, place)
+        second.save_as(tmp_path / "result.pdf")
+
+    with pikepdf.open(tmp_path / "result.pdf") as pdf:
+        stored = [
+            bytes(item.read_bytes())
+            for item in pdf.pages[0].obj.Resources.XObject.values()
+        ]
+        assert noise.tobytes() in stored
 
 
 def test_exporting_never_overwrites(tmp_path):

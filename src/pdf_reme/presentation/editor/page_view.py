@@ -360,7 +360,7 @@ class PageView(QAbstractScrollArea):
 
     def abort_drag(self) -> bool:
         """Sürüklenen görsel yerine döner; sürüklenen yoksa False."""
-        if self._drag is not _Drag.IMAGE:
+        if not self.image_layer.is_dragging:
             return False
 
         self._drag = None

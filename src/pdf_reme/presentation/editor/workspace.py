@@ -634,6 +634,9 @@ class EditorWorkspace(QWidget):
     # Geçmiş
 
     def undo(self) -> None:
+        if self.view.abort_drag():
+            return
+
         if self.is_busy:
             self._run(self._undo)
         elif self.text.is_drafting:
@@ -1000,6 +1003,8 @@ class EditorWorkspace(QWidget):
     # Kaydetme
 
     def save(self) -> None:
+        self.image_panel.accept_typed()
+
         if self.is_busy or self._can_save:
             self._run(lambda: self._can_save and self._open_popover(None))
 

@@ -423,18 +423,13 @@ class ImageLayer(QObject):
         elif drag.is_live:
             self.dropped.emit()
 
-    def abort(self) -> bool:
+    def abort(self) -> None:
         """Sürüklenen görsel yerine döner."""
         drag, self._drag = self._drag, None
 
-        if drag is None:
-            return False
-
-        if drag.origin is not None and self.draft is not None:
+        if drag.origin is not None:
             self.draft.placement = drag.origin
             self.dragged.emit()
-
-        return True
 
     def _guides(self, place: PagePlace) -> tuple[Box, ...]:
         """Sayfanın, öbür görsellerin ve metin bloklarının kutuları."""

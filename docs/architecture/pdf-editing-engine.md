@@ -346,6 +346,7 @@ yerine beyaz kutu konmaz.
 | Grafik durumundan gelen yumuşak maske | Silme ve özgün dışarı aktarma; maske yerinde kalacağı için taşıma ve değiştirme kapalı |
 | Karışım modu veya saydamlık grubu | Çoğaltma kapalı; kopya başka içerikle karışırdı |
 | Dikdörtgen olmayan kırpma yolu | Taşıma, değiştirme ve silme açık; kırpma, çoğaltma ve göründüğü gibi dışarı aktarma kapalı |
+| Görselle taşınmayan, onu kesen dış kırpma (`surrounding_clips.py`) | Çoğaltma ve göründüğü gibi dışarı aktarma kapalı; sonuç gizli bölümü gösterirdi |
 | Gizli katman (OCG) | Seçilemez |
 | Tersi alınamayan matris | Yalnızca silme ve özgün dışarı aktarma |
 
@@ -353,8 +354,10 @@ yerine beyaz kutu konmaz.
   kullanıma giden form zinciri kopyalanır. Öteki sayfalar, çoğaltılmış sayfalar ve aynı sayfadaki öteki kullanımlar
   eski nesneyi çizmeyi sürdürür.
 - **Kalan veri:** Düzenlemeyle son çizimi kalkan görselin adı yeni kaynak sözlüğüne alınmaz; başka kullanan yoksa
-  verisi de dosyaya yazılmaz (`unused_objects.py`). Bir kaynağın kullanılıp kullanılmadığı okunamıyorsa hiçbir şey
-  çıkarılmaz. Geri alma eski sözlüğü geri bağlar.
+  verisi de dosyaya yazılmaz (`unused_objects.py`). Kendi kaynak sözlüğü olmayan form, desen, Type3 harfi ve açıklama
+  görünümü sayfanın adlarını kullanabilir; onların çizdiği adlar da kullanılıyor sayılır. Bir kaynağın kullanılıp
+  kullanılmadığı okunamıyorsa hiçbir şey çıkarılmaz. Geri alma eski sözlüğü geri bağlar. Çıkarılan ad oturum boyunca
+  başka nesneye verilmez; kayıt denetimi adları özgün belgeyle karşılaştırır.
 - **Denetim:** `image_edit_check.py`, yazan koddan bağımsız olarak içeriği yeniden okur: yalnızca seçilen komutun
   bloğu değişmiş, görsel istenen yerde ve istenen veriyle çiziliyor olmalıdır. Eski ve yeni alan dışında tek bir
   piksel değişemez. Yeni görsel gerçekten görünür olmalıdır.

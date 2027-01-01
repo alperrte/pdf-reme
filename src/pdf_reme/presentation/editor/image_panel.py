@@ -5,8 +5,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import Enum
 
-from PySide6.QtCore import QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
+from PySide6.QtCore import QEvent, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QDoubleSpinBox,
     QFrame,
@@ -43,6 +43,10 @@ from pdf_reme.presentation.editor.text_panel import panel_width
 
 _LENGTH_MAX = 99_999
 _LENGTH_MIN = 0.1
+_HISTORY_KEYS = (
+    QKeySequence.StandardKey.Undo,
+    QKeySequence.StandardKey.Redo,
+)
 _ICON = 32
 _ALIGNMENTS = {
     alignment: f"edit.image.align_{alignment.name.lower()}"
@@ -317,6 +321,12 @@ class ImagePanel(QFrame):
             box.setValue(getattr(view, name) / unit.value)
             box.blockSignals(False)
 
+    def accept_typed(self) -> None:
+        """Alanda yazılıp onaylanmamış uzunluk da uygulanır."""
+        for box in self._boxes.values():
+            if box.hasFocus():
+                box.interpretText()
+
     # ------------------------------------------------------------------
     # Kurulum
 
@@ -475,6 +485,19 @@ class LengthBox(QDoubleSpinBox):
         point = self.locale().decimalPoint()
 
         return text.rstrip("0").rstrip(point) if point in text else text
+
+    def event(self, event: QEvent) -> bool:
+        # Onaylanan değer belgededir: geri alma da belgenindir. Yazılmakta
+        # olanı ise alanın kendisi geri alır.
+        if (
+            event.type() == QEvent.Type.ShortcutOverride
+            and any(map(event.matches, _HISTORY_KEYS))
+            and self.valueFromText(self.text()) == self.value()
+        ):
+            event.ignore()
+            return False
+
+        return super().event(event)
 
     def wheelEvent(self, event: object) -> None:
         # Paneli kaydırırken uzunluk değişmesin.

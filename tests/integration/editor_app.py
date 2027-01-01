@@ -313,6 +313,9 @@ def _main(module, name, folder):
         if app.window.isVisible():
             app.close()
 
+        # "offscreen" eklentisi dolu panoyla kapanınca çöker; Windows çökmez.
+        QApplication.clipboard().clear()
+
     if not failures:
         print(_DONE)
 

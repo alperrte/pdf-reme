@@ -12,6 +12,7 @@ from pdf_reme.application.editing.images import (
     ImagePlacement,
     NewImage,
     PageImage,
+    Picture,
 )
 from pdf_reme.application.editing.new_text import (
     NewText,
@@ -119,6 +120,11 @@ class DocumentEditor(Protocol):
     ) -> NewImage:
         """Sayfa sonradan değişse de kullanılabilen kopya."""
 
+    def visible_image(
+        self, content: PageContent, index: int, check_cancelled: CancelCheck
+    ) -> Picture:
+        """Görselin sayfada göründüğü gibi kırpılmış ve döndürülmüş hali."""
+
     def export_image(
         self,
         content: PageContent,
@@ -127,7 +133,8 @@ class DocumentEditor(Protocol):
         target: Path,
         check_cancelled: CancelCheck,
     ) -> None:
-        """Biçimi hedefin uzantısı belirler. Hedef varsa FileExistsError."""
+        """Biçimi hedefin uzantısı belirler; yazılamayan uzantı ValueError,
+        var olan hedef FileExistsError verir."""
 
     def prepare_image(
         self,

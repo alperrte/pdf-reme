@@ -6,6 +6,7 @@ değiştirme ve ekleme ise "Uygula" denene kadar taslaktır."""
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
+from uuid import uuid4
 
 from PySide6.QtCore import (
     QBuffer,
@@ -41,6 +42,7 @@ from pdf_reme.application.editing.images import (
     ImageSelection,
     NewImage,
     PageImage,
+    Picture,
 )
 from pdf_reme.application.editing.pages import PageId
 from pdf_reme.application.editing.session import CancelCheck, EditingSession
@@ -83,6 +85,8 @@ _SETTLE_DELAY_MS = 400
 _DESCRIBE, _PREVIEW = "describe_image", "preview_image"
 _COPY_GAP = 12
 _MIN_SIDE = 4
+# Değeri kopyanın kendisine özeldir: panodaki, başka bir pencerede kopyalanan
+# görsel olabilir.
 _COPIED_FORMAT = "application/x-pdf-reme-image"
 
 Then = Callable[[], object]
@@ -131,6 +135,7 @@ class ImageEditing(QObject):
         # Yeri seçilmeyi bekleyen yeni görsel.
         self._carried: NewImage | None = None
         self._copied: tuple[PageId, NewImage, ImagePlacement] | None = None
+        self._copied_mark = b""
 
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
@@ -511,7 +516,7 @@ class ImageEditing(QObject):
             self._load(path, self._carry)
 
     def insert_at(
-        self, source: Path | bytes, page_id: PageId, spot: Point
+        self, source: Path | QImage, page_id: PageId, spot: Point
     ) -> None:
         def insert(image: NewImage) -> None:
             page = self._state.pages.get(page_id)
@@ -526,15 +531,18 @@ class ImageEditing(QObject):
         self._load(source, insert)
 
     def _load(
-        self, source: Path | bytes, done: Callable[[NewImage], object]
+        self, source: Path | QImage, done: Callable[[NewImage], object]
     ) -> None:
+        def load(session: EditingSession, _check: CancelCheck) -> NewImage:
+            return session.load_image(
+                _png_bytes(source) if isinstance(source, QImage) else source
+            )
+
         def failed(error: Exception) -> None:
             self.tool_requested.emit(Tool.SELECT)
             self.failed.emit(error)
 
-        self._run_change(
-            lambda session, _check: session.load_image(source), done, failed
-        )
+        self._run_change(load, done, failed)
 
     def _carry(self, image: NewImage) -> None:
         self._carried = image
@@ -587,7 +595,14 @@ class ImageEditing(QObject):
             if shift:
                 self.finish()
 
-        self._copy(draft, insert)
+        selection = draft.selection
+        self._run_change(
+            lambda session, check: session.copy_image(
+                selection, check_cancelled=check
+            ),
+            insert,
+            self.failed.emit,
+        )
 
     def copy(self) -> None:
         if not self._is_idle or not self._draft.allows(ImageAction.DUPLICATE):
@@ -595,26 +610,27 @@ class ImageEditing(QObject):
 
         draft = self._draft
 
-        def keep(image: NewImage) -> None:
+        selection = draft.selection
+
+        def work(
+            session: EditingSession, check: CancelCheck
+        ) -> tuple[NewImage, Picture]:
+            return (
+                session.copy_image(selection, check_cancelled=check),
+                session.visible_image(selection, check_cancelled=check),
+            )
+
+        def keep(result: tuple[NewImage, Picture]) -> None:
+            image, picture = result
             self._copied = draft.page.id, image, draft.placement
+            self._copied_mark = uuid4().bytes
             mime = QMimeData()
-            mime.setData(_COPIED_FORMAT, b"1")
-            mime.setImageData(ghost_of(image.picture))
+            mime.setData(_COPIED_FORMAT, self._copied_mark)
+            # Öbür belge ve programlar görselin sayfada görünen halini alır.
+            mime.setImageData(ghost_of(picture))
             QGuiApplication.clipboard().setMimeData(mime)
 
-        self._copy(draft, keep)
-
-    def _copy(
-        self, draft: ImageDraft, done: Callable[[NewImage], object]
-    ) -> None:
-        selection = draft.selection
-        self._run_change(
-            lambda session, check: session.copy_image(
-                selection, check_cancelled=check
-            ),
-            done,
-            self.failed.emit,
-        )
+        self._run_change(work, keep, self.failed.emit)
 
     def paste(self, page_id: PageId) -> bool:
         """Panodaki görseli bulunulan sayfaya taslak olarak koyar. Panoda
@@ -623,7 +639,7 @@ class ImageEditing(QObject):
         path = local_image(mime)
         spot = self._view.visible_center()
 
-        if mime.hasFormat(_COPIED_FORMAT) and self._copied:
+        if self._copied and self._copied_mark == mime.data(_COPIED_FORMAT):
             source_id, image, placement = self._copied
 
             if source_id == page_id:
@@ -633,8 +649,7 @@ class ImageEditing(QObject):
         elif path is not None:
             self.insert_at(path, page_id, spot)
         elif mime.hasImage():
-            image = QImage(mime.imageData())
-            self.insert_at(_png_bytes(image), page_id, spot)
+            self.insert_at(QImage(mime.imageData()), page_id, spot)
         else:
             return False
 
@@ -754,6 +769,8 @@ class ImageEditing(QObject):
         if self._is_committing:
             return
 
+        self._view.abort_drag()
+
         if draft is None or not draft.has_changes:
             if then is not None:
                 self.select(None)
@@ -827,6 +844,7 @@ class ImageEditing(QObject):
         if self.mode is DraftMode.INSERT:
             self.cancel()
         elif self._is_idle and draft.allows(ImageAction.DELETE):
+            self._view.abort_drag()
             selection = draft.selection
             self._run(
                 lambda session, check: session.change_image(
@@ -967,6 +985,7 @@ class ImageEditing(QObject):
         self._layer.forget_aim()
 
     def _forget(self) -> None:
+        self._view.abort_drag()
         self._timer.stop()
         self._worker.cancel_lanes(_DESCRIBE)
         self._worker.cancel_lanes(_PREVIEW)

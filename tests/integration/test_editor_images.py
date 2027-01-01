@@ -162,6 +162,108 @@ def abandon_drag(app):
     assert not app.state.can_undo and not app.page.has_unsaved_changes()
 
 
+def test_commands_given_while_dragging_abandon_the_drag(tmp_path):
+    run_in_app(command_while_dragging, tmp_path)
+
+
+def command_while_dragging(app):
+    page = _open(app, picture_page(("Im0", quarters(), PLACE)))
+    images = app.workspace.images
+
+    def start():
+        _select(app, page)
+        app.press(_at(app, page, 150, 450))
+        app.move(_at(app, page, 300, 300))
+        assert app.view.image_layer.is_dragging
+
+    def finish():
+        app.move(_at(app, page, 320, 280))
+        app.release(_at(app, page, 320, 280))
+        app.settle()
+        assert not app.view.image_layer.is_dragging
+
+    # Sürüklerken geri alma, sürüklemeden vazgeçmektir.
+    _select(app, page)
+    app.key(Qt.Key.Key_Right, SHIFT)
+    app.settle()
+    moved = _bounds(app, page)
+    start()
+    app.key(Qt.Key.Key_Z, CTRL)
+    finish()
+    assert images.has_selection and _bounds(app, page) == approx(moved)
+    app.key(Qt.Key.Key_Z, CTRL)
+    app.settle()
+    assert _bounds(app, page) == approx(BOUNDS)
+
+    start()
+    app.key(Qt.Key.Key_Delete)
+    finish()
+    assert not _images(app, page) and not images.has_selection
+    app.key(Qt.Key.Key_Z, CTRL)
+    app.settle()
+    assert _bounds(app, page) == approx(BOUNDS)
+
+    # Yarım kalan taşıma dosyaya yazılmaz.
+    app.key(Qt.Key.Key_Y, CTRL)
+    app.key(Qt.Key.Key_Z, CTRL)
+    app.settle()
+    _select(app, page)
+    app.key(Qt.Key.Key_Right, SHIFT)
+    app.settle()
+    moved = _bounds(app, page)
+    start()
+    app.key(Qt.Key.Key_S, CTRL)
+    app.wait(app.workspace.popover.isVisible, "kaydetme kutusu")
+    finish()
+    assert _bounds(app, page) == approx(moved)
+
+
+def test_lengths_typed_in_the_panel(tmp_path):
+    run_in_app(type_lengths, tmp_path)
+
+
+def type_lengths(app):
+    page = _open(app, picture_page(("Im0", quarters(), PLACE)))
+    _select(app, page)
+    panel = app.workspace.image_panel
+    panel._lock.setChecked(False)
+    width = panel._boxes["width"]
+    width.setFocus()
+
+    def enter(text):
+        width.selectAll()
+        QTest.keyClicks(width, text)
+
+    # Yazılmakta olan rakamı alanın kendisi, uygulananı belge geri alır.
+    enter("35")
+    QTest.keyClick(width, Qt.Key.Key_Z, CTRL)
+    app.settle()
+    assert width.text() != "35" and not app.state.can_undo
+
+    enter("35")
+    QTest.keyClick(width, Qt.Key.Key_Return)
+    app.settle()
+    assert _bounds(app, page)[2] == approx(100 + 35 * 72 / 25.4, abs=0.2)
+    assert width.hasFocus()
+    QTest.keyClick(width, Qt.Key.Key_Z, CTRL)
+    app.settle()
+    assert _bounds(app, page) == approx(BOUNDS)
+    app.key(Qt.Key.Key_Y, CTRL)
+    app.settle()
+
+    # Onaylanmadan kaydedilen uzunluk dosyaya da yazılır.
+    _select(app, page)
+    width.setFocus()
+    enter("50")
+    result = app.save_in(app.folder, "sonuc")
+
+    with pikepdf.open(result) as pdf:
+        content = pdf.pages[0].Contents.read_bytes()
+
+    assert _bounds(app, page)[2] == approx(100 + 50 * 72 / 25.4, abs=0.2)
+    assert b"141.7" in content
+
+
 def test_an_image_is_turned_flipped_and_aligned_from_the_panel(tmp_path):
     run_in_app(use_panel, tmp_path)
 
@@ -406,6 +508,48 @@ def copy_images(app):
     app.key(Qt.Key.Key_Escape)
     app.settle()
     assert len(_images(app, other)) == 1
+
+
+def test_the_latest_copy_is_pasted_into_any_document(tmp_path):
+    run_in_app(paste_between_documents, tmp_path)
+
+
+def paste_between_documents(app):
+    _open(
+        app,
+        picture_page(("Im0", quarters(size=1400), (0, 200, -150, 0, 300, 400))),
+    )
+    page = app.order[0]
+    _select(app, page, 200, 450)
+    app.key(Qt.Key.Key_C, CTRL)
+    app.settle()
+    mime = QApplication.clipboard().mimeData()
+    kind = next(name for name in mime.formats() if "pdf-reme" in name)
+
+    # Görsel başka belgeye küçülmeden ve sayfada durduğu yönde gider.
+    app.answer_leaving("discard")
+    app.open(write_document(app.folder / "ikinci.pdf", text_page("Ikinci")))
+    other = app.go_to(0)
+    app.key(Qt.Key.Key_V, CTRL)
+    app.settle()
+    assert app.workspace.images.panel_view.pixels == (1400, 1867)
+    app.key(Qt.Key.Key_Return)
+    app.settle()
+    assert len(_images(app, other)) == 1
+
+    # Burada kopyalanan, sonra başka pencerede kopyalananın önüne geçmez.
+    app.key(Qt.Key.Key_C, CTRL)
+    app.settle()
+    assert app.workspace.images._copied
+    foreign = QMimeData()
+    foreign.setData(kind, b"baska pencere")
+    image = QImage(60, 30, QImage.Format.Format_RGB32)
+    image.fill(QColor("teal"))
+    foreign.setImageData(image)
+    QApplication.clipboard().setMimeData(foreign)
+    app.key(Qt.Key.Key_V, CTRL)
+    app.settle()
+    assert app.workspace.images.panel_view.pixels == (60, 30)
 
 
 def test_covering_text_needs_consent(tmp_path):

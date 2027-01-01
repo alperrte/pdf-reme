@@ -34,6 +34,7 @@ from pdf_reme.application.editing.images import (
     ImagePlacement,
     NewImage,
     PageImage,
+    Picture,
 )
 from pdf_reme.application.editing.new_text import (
     NewText,
@@ -83,6 +84,7 @@ from pdf_reme.infrastructure.pdf.editing.image_access import (
     describe_image,
     ensure_change_allowed,
     ensure_visible_size,
+    image_pixels,
     stored_image,
     write_image,
 )
@@ -475,6 +477,19 @@ class PdfDocumentEditor:
             index,
             check_cancelled,
         )
+
+    def visible_image(
+        self, content: PageContent, index: int, check_cancelled: CancelCheck
+    ) -> Picture:
+        pixels = image_pixels(
+            self._page(content.page.index).document,
+            content,
+            index,
+            ExportMode.VISIBLE,
+            check_cancelled,
+        )
+
+        return Picture(*pixels.size, pixels.tobytes())
 
     def export_image(
         self,

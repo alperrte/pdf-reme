@@ -6,6 +6,7 @@ from math import dist
 from pathlib import Path
 
 from pikepdf import Object, Stream
+from PIL import Image
 
 from pdf_reme.application.editing.editability import image_decision
 from pdf_reme.application.editing.images import (
@@ -39,6 +40,7 @@ from pdf_reme.infrastructure.pdf.editing.image_edit_check import (
 from pdf_reme.infrastructure.pdf.editing.image_pixels import (
     JPEG_2000_SUFFIX,
     JPEG_SUFFIXES,
+    WRITTEN_FORMATS,
     DocumentImage,
     as_visible,
     encode,
@@ -326,27 +328,39 @@ def write_image(
     check_cancelled: CancelCheck,
 ) -> None:
     """`target` yeni bir geçici dosyadır; biçimi `suffix` belirler."""
-    occurrence = selected_image(document, content, index)
-    ensure_allowed(
-        document, content, occurrence, ImageAction.EXPORT, check_cancelled
-    )
-    image = DocumentImage.read(document, content, occurrence)
-
-    if image.is_stencil and image.color is None:
-        raise EditRefusedError(Reason.UNREADABLE_IMAGE)
+    if suffix not in WRITTEN_FORMATS:
+        raise ValueError(f"Bu uzantıyla görsel yazılamaz: {suffix}")
 
     if mode is ExportMode.ORIGINAL:
+        image = _exported_image(document, content, index, check_cancelled)
         original = image.original_data()
 
         if original is not None and suffix in _ORIGINAL_SUFFIXES[original[1]]:
             target.write_bytes(original[0])
             return
 
+    pixels = image_pixels(document, content, index, mode, check_cancelled)
+    check_cancelled()
+    encode(pixels, suffix, target)
+
+
+def image_pixels(
+    document: WorkingDocument,
+    content: PageContent,
+    index: int,
+    mode: ExportMode,
+    check_cancelled: CancelCheck,
+) -> Image.Image:
+    """RGBA."""
+    image = _exported_image(document, content, index, check_cancelled)
     pixels = image.pixels((image.width, image.height), check_cancelled)
 
     if mode is ExportMode.VISIBLE:
         reasons = image_refusals(
-            document, content, occurrence, check_cancelled
+            document,
+            content,
+            selected_image(document, content, index),
+            check_cancelled,
         ).get(ImageAction.DUPLICATE, frozenset())
 
         if reasons & _UNREPRODUCED:
@@ -362,8 +376,25 @@ def write_image(
             ),
         )
 
-    check_cancelled()
-    encode(pixels, suffix, target)
+    return pixels
+
+
+def _exported_image(
+    document: WorkingDocument,
+    content: PageContent,
+    index: int,
+    check_cancelled: CancelCheck,
+) -> DocumentImage:
+    occurrence = selected_image(document, content, index)
+    ensure_allowed(
+        document, content, occurrence, ImageAction.EXPORT, check_cancelled
+    )
+    image = DocumentImage.read(document, content, occurrence)
+
+    if image.is_stencil and image.color is None:
+        raise EditRefusedError(Reason.UNREADABLE_IMAGE)
+
+    return image
 
 
 def _displayed(content: PageContent) -> Matrix:

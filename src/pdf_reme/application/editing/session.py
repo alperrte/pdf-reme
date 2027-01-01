@@ -33,6 +33,7 @@ from pdf_reme.application.editing.images import (
     ImageSelection,
     NewImage,
     PageImage,
+    Picture,
 )
 from pdf_reme.application.editing.new_text import (
     NewText,
@@ -369,6 +370,18 @@ class EditingSession:
             content = self._image_page(editor, image, check_cancelled)
 
             return editor.copy_image(content, image.index, check_cancelled)
+
+    def visible_image(
+        self,
+        image: ImageSelection,
+        *,
+        check_cancelled: CancelCheck = _never_cancelled,
+    ) -> Picture:
+        """Görselin sayfada göründüğü gibi kırpılmış ve döndürülmüş hali."""
+        with self._operation() as editor:
+            content = self._image_page(editor, image, check_cancelled)
+
+            return editor.visible_image(content, image.index, check_cancelled)
 
     def export_image(
         self,
