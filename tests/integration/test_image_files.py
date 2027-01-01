@@ -361,22 +361,27 @@ def test_a_shaped_frame_cannot_be_exported_as_seen(tmp_path):
     assert not (tmp_path / "b.png").exists()
 
 
-def _photo_page(tmp_path, image, **entries):
+def _photo_page(tmp_path, image, as_jpeg2000=False, **entries):
     with pikepdf.new() as pdf:
         item = jpeg_object(pdf, image, **entries)
+
+        if as_jpeg2000:
+            data = file_bytes(image, "JPEG2000")
+            item.write(data, filter=Name.JPXDecode)
+
         picture_page(("Im0", item, (100, 0, 0, 100, 100, 400)))(pdf)
         pdf.save(tmp_path / "source.pdf")
 
     return tmp_path / "source.pdf", item
 
 
-@pytest.mark.parametrize("space", ["cmyk", "separation"])
+@pytest.mark.parametrize("space", ["cmyk", "separation", "jpeg2000"])
 def test_an_exported_photo_keeps_the_colors_of_the_page(tmp_path, space):
     """Aynı baytlar dosyada başka renkte görünecekse yeniden yazılır."""
     image = quarters().convert("CMYK" if space == "cmyk" else "L")
     entries = {}
 
-    if space == "separation":
+    if space != "cmyk":
         entries["ColorSpace"] = Array(
             [
                 Name.Separation,
@@ -392,15 +397,18 @@ def test_an_exported_photo_keeps_the_colors_of_the_page(tmp_path, space):
             ]
         )
 
-    source, _ = _photo_page(tmp_path, image, **entries)
+    source, _ = _photo_page(
+        tmp_path, image, as_jpeg2000=space == "jpeg2000", **entries
+    )
 
     with open_session(source) as session:
-        jpeg = exported(session, tmp_path, ExportMode.ORIGINAL, "a.jpg")
+        name = "a.jp2" if space == "jpeg2000" else "a.jpg"
+        photo = exported(session, tmp_path, ExportMode.ORIGINAL, name)
         png = exported(session, tmp_path, ExportMode.ORIGINAL, "a.png")
 
     page = render(source)
 
-    for picture in (jpeg, png):
+    for picture in (photo, png):
         pixels = np.asarray(picture.convert("RGB")).astype(int)
 
         for x, y in ((0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)):

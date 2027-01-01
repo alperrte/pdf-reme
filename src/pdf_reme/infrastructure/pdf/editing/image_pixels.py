@@ -169,24 +169,28 @@ class DocumentImage:
 
     def original_data(self) -> tuple[bytes, ImageFormat] | None:
         """Belgede başka bir dosyaymış gibi duran veri; yoksa None."""
-        if len(_filters(self.stream)) != 1 or "/Decode" in self.stream:
+        # Öbür renk uzaylarında dosya, belgedekinden farklı görünür: CMYK
+        # değerlerini görüntüleyiciler ters okur. JPEG 2000'in rengi, belge
+        # yenisini vermedikçe dosyanın kendisindedir.
+        is_own_color = (
+            self.format is ImageFormat.JPEG_2000
+            and "/ColorSpace" not in self.stream
+        )
+
+        if (
+            self.format not in (ImageFormat.JPEG, ImageFormat.JPEG_2000)
+            or len(_filters(self.stream)) != 1
+            or "/Decode" in self.stream
+            or not (is_own_color or self._has_plain_colors)
+        ):
             return None
 
         data = self.stream.read_raw_bytes()
 
         if self.format is ImageFormat.JPEG:
-            # Öbür renk uzaylarında dosya, belgedekinden farklı görünür:
-            # CMYK değerlerini görüntüleyiciler ters okur.
-            if not self._has_plain_colors:
-                return None
+            data = _with_profile(data, self.stream)
 
-            return _with_profile(data, self.stream), self.format
-
-        return (
-            (data, self.format)
-            if self.format is ImageFormat.JPEG_2000
-            else None
-        )
+        return data, self.format
 
     @property
     def _has_plain_colors(self) -> bool:

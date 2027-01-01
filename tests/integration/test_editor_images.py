@@ -264,6 +264,82 @@ def type_lengths(app):
     assert b"141.7" in content
 
 
+def test_a_field_is_undone_step_by_step_and_kept_while_closing(tmp_path):
+    run_in_app(undo_then_close, tmp_path)
+
+
+def undo_then_close(app):
+    page = _open(app, picture_page(("Im0", quarters(), PLACE)))
+    _select(app, page)
+
+    for _ in range(2):
+        app.key(Qt.Key.Key_Right)
+        app.settle()
+
+    left = app.workspace.image_panel._boxes["x"]
+    left.setFocus()
+
+    # İlk geri alma seçimi kaldırır; ikincisi başka bir alana düşmez.
+    for expected in (101, 100):
+        QTest.keyClick(app.window.focusWidget(), Qt.Key.Key_Z, CTRL)
+        app.settle()
+        assert _bounds(app, page)[0] == approx(expected)
+
+    _select(app, page)
+    left.setFocus()
+    left.selectAll()
+    QTest.keyClicks(left, "20")
+    asked = app.answer_leaving("save")
+    app.window.close()
+    popover = app.workspace.popover
+    app.wait(popover.isVisible, "kaydetme kutusu")
+    popover._folder = app.folder
+    popover._other.setChecked(True)
+    popover.name.setText("sonuc")
+    popover._submit()
+    app.wait(lambda: not app.window.isVisible(), "pencerenin kapanması")
+
+    assert len(asked) == 1
+
+    with pikepdf.open(app.folder / "sonuc.pdf") as pdf:
+        content = pdf.pages[0].Contents.read_bytes()
+
+    assert b"56.69" in content
+
+
+def test_every_selected_image_is_copied_or_says_why_not(tmp_path):
+    run_in_app(copy_unusual, tmp_path)
+
+
+def copy_unusual(app):
+    wide = Image.new("L", (9000, 7200), 255)
+
+    def clipped(pdf):
+        picture_page(("Im0", quarters(), PLACE))(pdf)
+        content = pdf.pages[-1].Contents.read_bytes()
+        pdf.pages[-1].Contents = pdf.make_stream(
+            b"q 110 410 m 290 410 l 200 540 l h W n " + content + b" Q"
+        )
+
+    page = _open(app, picture_page(("Im0", wide, PLACE)), clipped)
+    _select(app, page)
+    app.key(Qt.Key.Key_C, CTRL)
+    app.settle()
+    assert not app.workspace.notice.isVisible()
+    app.key(Qt.Key.Key_V, CTRL)
+    app.settle()
+    assert app.workspace.images.panel_view.pixels == wide.size
+    app.key(Qt.Key.Key_Escape)
+    app.settle()
+
+    page = app.go_to(1)
+    _images(app, page)
+    _select(app, page, 200, 450)
+    app.key(Qt.Key.Key_C, CTRL)
+    app.settle()
+    assert app.workspace.notice.isVisible()
+
+
 def test_an_image_is_turned_flipped_and_aligned_from_the_panel(tmp_path):
     run_in_app(use_panel, tmp_path)
 

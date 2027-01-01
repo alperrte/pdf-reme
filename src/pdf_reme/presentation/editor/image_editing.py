@@ -45,6 +45,7 @@ from pdf_reme.application.editing.images import (
     Picture,
 )
 from pdf_reme.application.editing.pages import PageId
+from pdf_reme.application.editing.refusal import EditRefusedError
 from pdf_reme.application.editing.session import CancelCheck, EditingSession
 from pdf_reme.domain.document.geometry import Box, Point
 from pdf_reme.presentation.editor.controls import tr
@@ -577,7 +578,7 @@ class ImageEditing(QObject):
     def duplicate(self) -> None:
         """Kopya, boş yer varsa hemen eklenir; yoksa yerini kullanıcı
         verir."""
-        if not self._is_idle or not self._draft.allows(ImageAction.DUPLICATE):
+        if not self._can_copy():
             return
 
         draft = self._draft
@@ -604,21 +605,39 @@ class ImageEditing(QObject):
             self.failed.emit,
         )
 
+    def _can_copy(self) -> bool:
+        """Kısayolun düğme gibi bir ipucu yoktur; ret nedeni bildirilir."""
+        if not self._is_idle:
+            return False
+
+        reasons = self._draft.refusals(ImageAction.DUPLICATE)
+
+        if reasons:
+            self.failed.emit(EditRefusedError(*reasons))
+
+        return not reasons
+
     def copy(self) -> None:
-        if not self._is_idle or not self._draft.allows(ImageAction.DUPLICATE):
+        if not self._can_copy():
             return
 
         draft = self._draft
-
         selection = draft.selection
 
         def work(
             session: EditingSession, check: CancelCheck
         ) -> tuple[NewImage, Picture]:
-            return (
-                session.copy_image(selection, check_cancelled=check),
-                session.visible_image(selection, check_cancelled=check),
-            )
+            image = session.copy_image(selection, check_cancelled=check)
+
+            try:
+                picture = session.visible_image(
+                    selection, check_cancelled=check
+                )
+            except EditRefusedError:
+                # Tam boyutta açılamayacak kadar büyük: pano küçüğünü taşır.
+                picture = image.picture
+
+            return image, picture
 
         def keep(result: tuple[NewImage, Picture]) -> None:
             image, picture = result

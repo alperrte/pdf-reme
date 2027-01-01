@@ -321,10 +321,14 @@ class ImagePanel(QFrame):
             box.setValue(getattr(view, name) / unit.value)
             box.blockSignals(False)
 
+    @property
+    def has_typed(self) -> bool:
+        """Alanda yazılıp onaylanmamış uzunluk var mı?"""
+        return any(box.is_typed for box in self._boxes.values())
+
     def accept_typed(self) -> None:
-        """Alanda yazılıp onaylanmamış uzunluk da uygulanır."""
         for box in self._boxes.values():
-            if box.hasFocus():
+            if box.is_typed:
                 box.interpretText()
 
     # ------------------------------------------------------------------
@@ -486,13 +490,17 @@ class LengthBox(QDoubleSpinBox):
 
         return text.rstrip("0").rstrip(point) if point in text else text
 
+    @property
+    def is_typed(self) -> bool:
+        return self.valueFromText(self.text()) != self.value()
+
     def event(self, event: QEvent) -> bool:
         # Onaylanan değer belgededir: geri alma da belgenindir. Yazılmakta
         # olanı ise alanın kendisi geri alır.
         if (
             event.type() == QEvent.Type.ShortcutOverride
             and any(map(event.matches, _HISTORY_KEYS))
-            and self.valueFromText(self.text()) == self.value()
+            and not self.is_typed
         ):
             event.ignore()
             return False

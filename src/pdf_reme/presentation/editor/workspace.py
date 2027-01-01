@@ -10,6 +10,7 @@ from pathlib import Path
 from PySide6.QtCore import QEvent, QPoint, QSignalBlocker, Qt, Signal
 from PySide6.QtGui import QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
+    QApplication,
     QHBoxLayout,
     QMenu,
     QStackedWidget,
@@ -307,6 +308,7 @@ class EditorWorkspace(QWidget):
             self._state.has_unsaved_changes
             or self.text.has_changes
             or self.images.has_changes
+            or self.image_panel.has_typed
         )
 
     def close_document(self) -> None:
@@ -892,9 +894,20 @@ class EditorWorkspace(QWidget):
 
         shows_content = shows_text or shows_image
         self._make_room(shows_content)
-        self.text_panel.setVisible(shows_text)
-        self.image_panel.setVisible(shows_image)
-        self.page_panel.setVisible(shows_pages)
+
+        for panel, is_shown in (
+            (self.text_panel, shows_text),
+            (self.image_panel, shows_image),
+            (self.page_panel, shows_pages),
+        ):
+            # Gizlenen paneldeki odak başka bir alana kaçmasın.
+            if not is_shown and panel.isAncestorOf(
+                QApplication.focusWidget()
+            ):
+                self.view.setFocus()
+
+            panel.setVisible(is_shown)
+
         self.view.set_right_inset(panel_width() if shows_content else 0)
 
     def _make_room(self, shows_content: bool) -> None:
@@ -1010,6 +1023,7 @@ class EditorWorkspace(QWidget):
 
     def save_then(self, then: Action | None) -> None:
         """Kaydetme kutusunu açar; kayıt başarılı olunca `then` çağrılır."""
+        self.image_panel.accept_typed()
         self._run(lambda: self._open_popover(then))
 
     def _open_popover(self, then: Action | None) -> None:
