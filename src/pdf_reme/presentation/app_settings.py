@@ -4,10 +4,13 @@ from PySide6.QtCore import QSettings
 
 from pdf_reme.presentation.i18n import DEFAULT_LANGUAGE, SUPPORTED_LANGUAGES
 from pdf_reme.presentation.theme import DEFAULT_THEME, THEMES
+from pdf_reme.shared.paths.app_paths import local_data_override
 
 TEXT_SIZES = ("normal", "large", "xlarge")
 COMPRESS_LEVELS = ("light", "balanced", "strong")
 UPDATE_CHECK_INTERVAL = timedelta(hours=24)
+
+_SETTINGS_FILE = "settings.ini"
 
 _KEY_STARTUP_ANIMATION = "startup/animation"
 _KEY_THEME_ANIMATION = "appearance/theme_animation"
@@ -42,6 +45,13 @@ def _as_bool(value, default: bool) -> bool:
 
 
 def _settings() -> QSettings:
+    folder = local_data_override()
+
+    if folder is not None:
+        return QSettings(
+            str(folder / _SETTINGS_FILE), QSettings.Format.IniFormat
+        )
+
     # Tema ve dil ile aynı (uygulama düzeyi) QSettings deposu.
     return QSettings()
 

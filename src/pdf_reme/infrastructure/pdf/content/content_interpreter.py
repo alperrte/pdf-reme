@@ -131,6 +131,9 @@ class ContentInterpreter:
         self._text: TextObject | None = None
         self._clips_with_text = False
         self._compatibility_depth = 0
+        # Son yazının biçimi ve onu belirleyen değerler.
+        self._style_key: tuple[object, ...] | None = None
+        self._shown_style: TextStyle | None = None
 
     def run(self, streams: ContentStreams) -> None:
         self._streams = streams
@@ -365,7 +368,7 @@ class ContentInterpreter:
         if self._text is not None:
             self._report(ContentIssueKind.UNBALANCED_STATE)
 
-        self._text = TextObject()
+        self._text = TextObject(self._collector.points)
         self._clips_with_text = False
 
     def _end_text(self) -> None:
@@ -488,37 +491,49 @@ class ContentInterpreter:
         if None in values or state.font is None:
             return None
 
-        size, character_spacing, word_spacing, scale, rise, mode = values
-
-        return self._collector.shared_style(
-            TextStyle(
-                font=state.font.reference,
-                size=size,
-                fill_color=state.fill_color,
-                character_spacing=character_spacing,
-                word_spacing=word_spacing,
-                horizontal_scale=scale,
-                rise=rise,
-                rendering_mode=mode,
-                stroke_color=state.stroke_color,
-                is_clipped=state.is_clipped,
-            )
+        key = (
+            *values,
+            state.font.reference,
+            state.fill_color,
+            state.stroke_color,
+            state.is_clipped,
         )
+
+        # Art arda gelen komutların biçimi çoğunlukla aynıdır.
+        if key != self._style_key:
+            size, character_spacing, word_spacing, scale, rise, mode = values
+            self._shown_style = self._collector.shared_style(
+                TextStyle(
+                    font=state.font.reference,
+                    size=size,
+                    fill_color=state.fill_color,
+                    character_spacing=character_spacing,
+                    word_spacing=word_spacing,
+                    horizontal_scale=scale,
+                    rise=rise,
+                    rendering_mode=mode,
+                    stroke_color=state.stroke_color,
+                    is_clipped=state.is_clipped,
+                )
+            )
+            self._style_key = key
+
+        return self._shown_style
 
     def _common_reasons(self) -> frozenset[EditabilityReason]:
         state = self._state
-        reasons = set(self._marks.reasons)
+        reasons = self._marks.reasons
 
         if self._is_doubtful:
-            reasons.add(EditabilityReason.DAMAGED_CONTENT)
+            reasons |= {EditabilityReason.DAMAGED_CONTENT}
 
         if state.rendering_mode is not TextRenderingMode.FILL:
-            reasons.add(EditabilityReason.UNSUPPORTED_TEXT_MODE)
+            reasons |= {EditabilityReason.UNSUPPORTED_TEXT_MODE}
 
         if state.font is None or isinstance(state.font.reference, Unresolved):
-            reasons.add(EditabilityReason.UNSUPPORTED_FONT)
+            reasons |= {EditabilityReason.UNSUPPORTED_FONT}
 
-        return frozenset(reasons)
+        return reasons
 
     # İşaretli içerik; işlenen değerleri çizimi etkilemez.
 

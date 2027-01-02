@@ -2,6 +2,7 @@
 
 from bisect import bisect_right
 from enum import Enum, auto
+from typing import NamedTuple
 
 from PySide6.QtCore import (
     QEvent,
@@ -32,9 +33,14 @@ from pdf_reme.application.editing.pages import (
     SessionPage,
 )
 from pdf_reme.application.editing.session import AnalyzedPage
-from pdf_reme.domain.document.geometry import Box, Point
+from pdf_reme.domain.document.geometry import Box, Point, Quad
 from pdf_reme.domain.document.selection import TextSelection
 from pdf_reme.domain.document.source import SourceReference
+from pdf_reme.presentation.editor.document_search import (
+    DocumentSearch,
+    Match,
+    Span,
+)
 from pdf_reme.presentation.editor.document_state import DocumentState
 from pdf_reme.presentation.editor.drafts import (
     AddedTextDraft,
@@ -48,10 +54,14 @@ from pdf_reme.presentation.editor.image_layer import (
     PagePlace,
     Part,
     fills_page,
+    is_selectable,
 )
 from pdf_reme.presentation.editor.page_images import PageImages
 from pdf_reme.presentation.editor.page_requests import PageRequests
 from pdf_reme.presentation.editor.palette import (
+    FOUND,
+    FOUND_ACTIVE,
+    FOUND_EDGE,
     HOVERED,
     HOVERED_EDGE,
     INK,
@@ -86,6 +96,8 @@ _GRIP_RADIUS = 1.3
 _EDGE_REACH = 6
 _LIGHT_TEXT = 0.75
 _REVEAL_MARGIN = 12
+# Bulunan geçiş, çevresi okunacak kadar içeride gösterilir.
+_MATCH_MARGIN = 70
 _ANY_SIZE = QSize(1, 1)
 # Ok tuşlarının görseli kaydırdığı yön, sağa ve yukarı; punto.
 _NUDGES = {
@@ -94,6 +106,7 @@ _NUDGES = {
     Qt.Key.Key_Up: (0, 1),
     Qt.Key.Key_Down: (0, -1),
 }
+_TAB_STEPS = {Qt.Key.Key_Tab: 1, Qt.Key.Key_Backtab: -1}
 _BIG_NUDGE = 10
 
 
@@ -111,6 +124,20 @@ class _Drag(Enum):
     CARET = auto()
     MOVE = auto()
     IMAGE = auto()
+
+
+class _Marks(NamedTuple):
+    layout: PageLayout
+    spans: tuple[Span, ...]
+    boxes: tuple[tuple[Box | Quad, ...], ...]
+
+
+class _Measured(NamedTuple):
+    """Seçimin, hangi metin düzeninde ölçüldüğüyle birlikte alanları."""
+
+    selection: TextSelection
+    layout: PageLayout
+    areas: tuple[Box | Quad, ...]
 
 
 class PageView(QAbstractScrollArea):
@@ -168,12 +195,19 @@ class PageView(QAbstractScrollArea):
         self._selected_page: PageId | None = None
         self._selection: TextSelection | None = None
         self._following: TextSelection | None = None
+        self._measured: _Measured | None = None
         self._draft: Draft | None = None
         self.image_layer = ImageLayer(
             lambda page: self._texts.find(page), self
         )
         # Değişen sayfaların, yeni hali çizilene kadar gösterilen eski hali.
         self._previous: dict[PageId, RenderSource] = {}
+
+        self._search: DocumentSearch | None = None
+        # Aramanın işaretleri: düzen, geçişler ve alanları.
+        self._marks: dict[PageId, _Marks] = {}
+        # Sayfası okununca gösterilecek geçiş.
+        self._sought: Match | None = None
 
         self._hover: tuple[PageId, QPolygonF] | None = None
         self._drag: _Drag | None = None
@@ -183,6 +217,8 @@ class PageView(QAbstractScrollArea):
         # Değişen sayfa okunmadan tıklanan yer; okununca oradaki görsel
         # seçilir.
         self._early_press: tuple[SessionPage, Point] | None = None
+        # Belge değişirken tıklanan yer; yeni halinde oradaki görsel seçilir.
+        self._locked_press: tuple[PageId, Point] | None = None
         self._is_space_held = False
         self._is_caret_shown = True
 
@@ -193,8 +229,10 @@ class PageView(QAbstractScrollArea):
         self._blink = QTimer(self)
         self._blink.timeout.connect(self._toggle_caret)
 
-        self.verticalScrollBar().valueChanged.connect(self._on_scrolled)
-        self.horizontalScrollBar().valueChanged.connect(self._on_scrolled)
+        for bar in (self.verticalScrollBar(), self.horizontalScrollBar()):
+            bar.valueChanged.connect(self._on_scrolled)
+            # Yalnızca kullanıcının kaydırması; yerleşim değişince gelmez.
+            bar.actionTriggered.connect(self._stop_seeking)
 
     # ------------------------------------------------------------------
     # Belge ve görünüm
@@ -207,8 +245,39 @@ class PageView(QAbstractScrollArea):
         sources.ready.connect(self._request_pages)
         texts.ready.connect(self._on_texts_ready)
 
+    def attach_search(self, search: DocumentSearch) -> None:
+        self._search = search
+        search.changed.connect(self._update_view)
+        search.match_chosen.connect(self.show_match)
+
+    def show_match(self, match: Match) -> None:
+        """Geçişe gider; sayfa daha okunmadıysa okununca yerini gösterir."""
+        layout = self.text_of(match.page_id)
+
+        if layout is None:
+            self.show_page(self._state.order.index(match.page_id))
+            self._sought = match
+            self._request_pages()
+            return
+
+        self._sought = None
+        page = self._state.pages[match.page_id]
+        rect = self._rect_of(match.page_id)
+        area = QRectF()
+
+        for box in layout.match_boxes(*match.span):
+            area |= _display_shape(page, rect, box).boundingRect()
+
+        self._reveal(
+            _grown(area, _MATCH_MARGIN) if not area.isEmpty() else rect
+        )
+        self._update_view()
+
     def _on_texts_ready(self) -> None:
         self._update_view()
+
+        if self._sought and self.text_of(self._sought.page_id):
+            self.show_match(self._sought)
 
         if self._early_press is None:
             return
@@ -220,7 +289,16 @@ class PageView(QAbstractScrollArea):
 
         self._early_press = None
         place = self._place_of(page)
-        word, index = self._targets(page, place.rect, place.map(spot))
+        point = place.map(spot)
+
+        if self._draft is not None or self.is_locked or self._drag:
+            return
+
+        if self.image_layer.draft is not None:
+            self._choose_next_image(point)
+            return
+
+        word, index = self._targets(page, place.rect, point)
 
         if word is None and index is not None:
             self.image_layer.chosen.emit(page.id, index)
@@ -230,11 +308,22 @@ class PageView(QAbstractScrollArea):
             self._previous = self._shown_before(state)
 
         self._state = state
+        self._sought = None
         self._early_press = None
         self._hover = None
         self._current = min(self._current, state.page_count - 1)
         self._lay_out()
         self._request_pages()
+        self._repeat_locked_press()
+
+    def _repeat_locked_press(self) -> None:
+        press, self._locked_press = self._locked_press, None
+
+        if press is not None and press[0] in self._state.pages:
+            page_id, spot = press
+            self._early_press = self._state.pages[page_id], spot
+            # Sayfa değişmediyse zaten okunmuştur.
+            QTimer.singleShot(0, self, self._on_texts_ready)
 
     def _shown_before(
         self, state: DocumentState
@@ -307,7 +396,12 @@ class PageView(QAbstractScrollArea):
             min(self._width_zoom(), room / (height * _POINT_PIXELS))
         )
 
+    def _stop_seeking(self) -> None:
+        """Başka yere giden kullanıcı, okunan sonuca geri çekilmez."""
+        self._sought = None
+
     def show_page(self, position: int) -> None:
+        self._stop_seeking()
         self._current = position
         bar = self.verticalScrollBar()
         # Kaydırma, seçilen sayfayı komşusuyla değiştirmesin.
@@ -364,6 +458,10 @@ class PageView(QAbstractScrollArea):
         self._selected_page = page_id
         self._selection = selection
         self._following = following
+
+        if selection is None:
+            self._measured = None
+
         self._update_view()
 
     def show_draft(self, draft: Draft | None) -> None:
@@ -545,6 +643,9 @@ class PageView(QAbstractScrollArea):
             _overflow(area.top(), area.bottom(), view.height()),
         )
 
+    def reveal_selection(self) -> None:
+        self._reveal(self._working_area())
+
     def _reveal_caret(self) -> None:
         if (
             self._drag is None
@@ -637,6 +738,13 @@ class PageView(QAbstractScrollArea):
             if 0 <= position < self._state.page_count
         ]
         pages = [self._state.page_at(position) for position in near]
+        # Görünmeyen sayfanın düzeni, işaretleri yüzünden bellekte kalmasın.
+        shown = {page.id for page in pages}
+        self._marks = {
+            page_id: marks
+            for page_id, marks in self._marks.items()
+            if page_id in shown
+        }
         self._sources.want(
             _CHANNEL, [page for page in pages if page.source is None]
         )
@@ -655,7 +763,7 @@ class PageView(QAbstractScrollArea):
             ],
         )
 
-        if self._state.text_restriction is None:
+        if self._state.can_read_text:
             selected = self._state.pages.get(self._selected_page)
             wanted = [self._state.page_at(position) for position in visible]
 
@@ -731,6 +839,9 @@ class PageView(QAbstractScrollArea):
                 get_language_manager().tr("edit.canvas.broken_page"),
             )
 
+        if self._search and not (self._draft and self._draft.page is page):
+            self._paint_matches(painter, page, rect)
+
         if self._hover and self._hover[0] == page.id:
             painter.setPen(QPen(HOVERED_EDGE, 1))
             painter.setBrush(HOVERED)
@@ -742,6 +853,45 @@ class PageView(QAbstractScrollArea):
             self._paint_selection(painter, page, rect)
 
         self.image_layer.paint(painter, PagePlace(page, rect), source)
+
+    def _paint_matches(
+        self, painter: QPainter, page: SessionPage, rect: QRectF
+    ) -> None:
+        """Etkin geçiş yalnızca renkle değil çerçevesiyle de ayrılır."""
+        spans = self._search.spans_on(page)
+        layout = self.text_of(page.id) if spans else None
+
+        if layout is None:
+            self._marks.pop(page.id, None)
+            return
+
+        known = self._marks.get(page.id)
+
+        if not known or known.layout is not layout or known.spans is not spans:
+            known = self._marks[page.id] = _Marks(
+                layout,
+                spans,
+                tuple(layout.match_boxes(*span) for span in spans),
+            )
+
+        active = self._search.active
+        active_span = (
+            active.span if active and active.page_id == page.id else None
+        )
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(FOUND)
+
+        for span, boxes in zip(spans, known.boxes, strict=True):
+            if span != active_span:
+                for box in boxes:
+                    painter.drawPolygon(_display_shape(page, rect, box))
+
+        if active_span in spans:
+            painter.setPen(QPen(FOUND_EDGE, 2))
+            painter.setBrush(FOUND_ACTIVE)
+
+            for box in known.boxes[spans.index(active_span)]:
+                painter.drawPolygon(_display_shape(page, rect, box))
 
     def _paint_selection(
         self, painter: QPainter, page: SessionPage, rect: QRectF
@@ -778,10 +928,20 @@ class PageView(QAbstractScrollArea):
         if layout is None:
             return []
 
-        return [
-            _display_shape(page, rect, area)
-            for area in layout.selection_box(selection)
-        ]
+        # Kaydırırken her kare, aynı seçimi yeniden ölçmesin.
+        measured = self._measured
+
+        if (
+            measured is None
+            or measured.selection is not selection
+            or measured.layout is not layout
+        ):
+            measured = _Measured(
+                selection, layout, layout.selection_box(selection)
+            )
+            self._measured = measured
+
+        return [_display_shape(page, rect, area) for area in measured.areas]
 
     def _paint_draft(self, painter: QPainter, rect: QRectF) -> None:
         draft = self._draft
@@ -956,6 +1116,7 @@ class PageView(QAbstractScrollArea):
         self.setFocus(Qt.FocusReason.MouseFocusReason)
         point = event.position()
         self._early_press = None
+        self._sought = None
 
         if self._pans(event.button()):
             self._start_drag(_Drag.PAN, event.globalPosition())
@@ -967,12 +1128,15 @@ class PageView(QAbstractScrollArea):
 
         if self.is_locked:
             if event.button() == Qt.MouseButton.LeftButton:
-                self._choose_next_image(point)
+                self._press_locked(point)
         elif event.button() == Qt.MouseButton.RightButton:
             self._open_menu(point)
         elif event.button() == Qt.MouseButton.LeftButton:
             if self._draft is not None:
                 self._press_draft(event)
+            elif self.input.is_drafting:
+                # Motor seçimi daha anlamadı; yazılanlar yine de uygulanır.
+                self.commit_requested.emit()
             elif not self._press_image_draft(point):
                 self._press_page(point)
 
@@ -1015,6 +1179,26 @@ class PageView(QAbstractScrollArea):
             self.commit_requested.emit()
 
         return is_open
+
+    def lock(self) -> None:
+        self.is_locked = True
+        self._locked_press = None
+
+    def forget_press(self) -> None:
+        """Tıklama başka yoldan yerine getirilecek."""
+        self._locked_press = None
+
+    def _press_locked(self, point: QPointF) -> None:
+        spot = self.spot_at(point)
+        draft = self.image_layer.draft
+        place = self._place_of(draft.page) if draft else None
+        self._locked_press = None
+
+        # Silinmekte olan görselin altındaki, istenmeden seçilmesin.
+        if place is None or not self.image_layer.holds(place, point):
+            self._locked_press = spot
+
+        self._choose_next_image(point)
 
     def _choose_next_image(self, point: QPointF) -> bool:
         draft = self.image_layer.draft
@@ -1078,7 +1262,7 @@ class PageView(QAbstractScrollArea):
             if self._texts.find(page) is None:
                 self._early_press = page, PagePlace(page, rect).spot(point)
 
-            if word:
+            if self.text_of(page.id) is not None:
                 self._start_drag(_Drag.SELECT, point)
                 self._drag_page = page.id
                 self._drag_origin = display
@@ -1121,7 +1305,11 @@ class PageView(QAbstractScrollArea):
 
         place = PagePlace(page, rect)
         word = found.layout.word_at(place.spot(point))
-        index = self.image_layer.image_at(place, point)
+        index = (
+            self.image_layer.image_at(place, point)
+            if self._state.text_restriction is None
+            else None
+        )
 
         if word is not None and index is not None:
             image = found.images[index]
@@ -1220,6 +1408,7 @@ class PageView(QAbstractScrollArea):
             self.set_zoom(self._zoom * _WHEEL_ZOOM**steps, event.position())
             event.accept()
         else:
+            self._sought = None
             super().wheelEvent(event)
 
     def _pans(self, button: Qt.MouseButton) -> bool:
@@ -1243,7 +1432,7 @@ class PageView(QAbstractScrollArea):
         if not layout:
             return
 
-        found = layout.select_range(
+        found = layout.select_between(
             self._drag_origin,
             _display_point(page, self._rect_of(page.id), point),
         )
@@ -1269,7 +1458,7 @@ class PageView(QAbstractScrollArea):
         image = self.image_layer.draft
         below = None
 
-        if self._draft is None and not (
+        if not self.input.is_drafting and not (
             image and (image.is_waiting or image.has_changes)
         ):
             position = self._position_at(point)
@@ -1469,9 +1658,80 @@ class PageView(QAbstractScrollArea):
         elif event.key() in (Qt.Key.Key_Home, Qt.Key.Key_End):
             bar = self.verticalScrollBar()
             is_home = event.key() == Qt.Key.Key_Home
-            bar.setValue(0 if is_home else bar.maximum())
+            bar.triggerAction(
+                bar.SliderAction.SliderToMinimum
+                if is_home
+                else bar.SliderAction.SliderToMaximum
+            )
+        elif event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self._select_first(
+                is_image=bool(
+                    event.modifiers() & Qt.KeyboardModifier.ShiftModifier
+                )
+            )
         else:
             super().keyPressEvent(event)
+
+    def _select_first(self, *, is_image: bool) -> None:
+        """Bulunulan sayfanın ilk sözcüğü veya görseli."""
+        found = self.analysis_of(self._state.page_at(self._current).id)
+
+        if found is None or self.is_locked or self.input.is_drafting:
+            return
+
+        page_id = self._state.page_at(self._current).id
+
+        if is_image:
+            images = self._selectable_images(page_id)
+
+            if images:
+                self.text_selected.emit(page_id, None)
+                self.image_layer.chosen.emit(page_id, images[0])
+                self.reveal_selection()
+        elif found.layout.words:
+            self.text_selected.emit(
+                page_id, found.layout.words_between(0, 0)
+            )
+            self.reveal_selection()
+
+    def _selectable_images(self, page_id: PageId) -> list[int]:
+        found = self.analysis_of(page_id)
+
+        if found is None or self._state.text_restriction is not None:
+            return []
+
+        return [
+            index
+            for index, image in enumerate(found.images)
+            if is_selectable(image)
+        ]
+
+    def _step_image(self, step: int) -> bool:
+        """Sayfadaki önceki veya sonraki görsel. Yoksa False: odak tuvalden
+        çıkar."""
+        draft = self.image_layer.draft
+
+        if draft is None or draft.is_waiting or draft.selection is None:
+            return False
+
+        page_id = draft.page.id
+        images = self._selectable_images(page_id)
+
+        if draft.selection.index not in images:
+            return False
+
+        place = images.index(draft.selection.index) + step
+
+        if not 0 <= place < len(images):
+            return False
+
+        self.next_image_chosen.emit(page_id, images[place])
+        outline = self.image_layer.outline(
+            self._place_of(draft.page), images[place]
+        )
+        self._reveal(outline.boundingRect())
+
+        return True
 
     def _press_image_key(self, event: object) -> bool:
         key = event.key()
@@ -1495,6 +1755,12 @@ class PageView(QAbstractScrollArea):
             event.key() == Qt.Key.Key_Space and not event.isAutoRepeat()
         ):
             self._release_space()
+        elif (
+            event.type() == QEvent.Type.KeyPress
+            and event.key() in _TAB_STEPS
+            and self._step_image(_TAB_STEPS[event.key()])
+        ):
+            return True
         elif event.type() == QEvent.Type.FocusOut:
             self._release_space()
             self._update_view()

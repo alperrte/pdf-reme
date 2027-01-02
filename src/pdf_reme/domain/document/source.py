@@ -57,6 +57,14 @@ class StreamPosition:
     offset: int
 
     def __post_init__(self) -> None:
+        if (
+            type(self.stream) is int
+            and type(self.offset) is int
+            and self.stream >= 0
+            and self.offset >= 0
+        ):
+            return
+
         require_index(self.stream)
         require_index(self.offset)
 
@@ -76,12 +84,23 @@ class ContentSpan:
     end: StreamPosition
 
     def __post_init__(self) -> None:
-        require_type(self.start, StreamPosition)
-        require_type(self.end, StreamPosition)
+        start, end = self.start, self.end
 
-        if self.start >= self.end or not self.end.offset:
+        # Aynı akışta ileri giden aralık; sıralama karşılaştırması gerekmez.
+        if (
+            type(start) is StreamPosition
+            and type(end) is StreamPosition
+            and start.stream == end.stream
+            and start.offset < end.offset
+        ):
+            return
+
+        require_type(start, StreamPosition)
+        require_type(end, StreamPosition)
+
+        if start >= end or not end.offset:
             raise DocumentValueError(
-                f"Geçersiz bayt aralığı: {self.start} - {self.end}"
+                f"Geçersiz bayt aralığı: {start} - {end}"
             )
 
 
@@ -113,7 +132,11 @@ class SourceReference:
 
     def __post_init__(self) -> None:
         require_type(self.page, PageReference)
-        _require_form_path(self.form_path)
+
+        # Sayfanın kendi içeriğinde yol boştur.
+        if type(self.form_path) is not tuple or self.form_path:
+            _require_form_path(self.form_path)
+
         require_index(self.instruction)
         require_type(self.span, ContentSpan)
 
@@ -180,7 +203,7 @@ class ResourceReference:
         içerik okuyucunun işidir, burada denetlenmez."""
         if (
             self.category is not category
-            or self.page != source.page
+            or (self.page is not source.page and self.page != source.page)
             or source.form_path[: len(self.form_path)] != self.form_path
         ):
             raise DocumentValueError(

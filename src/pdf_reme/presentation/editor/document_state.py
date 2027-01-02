@@ -26,6 +26,11 @@ class DocumentState:
     def page_count(self) -> int:
         return len(self.order)
 
+    @property
+    def can_read_text(self) -> bool:
+        """İmzalı belgede metin değişmez ama aranır ve kopyalanır."""
+        return self.text_restriction in (None, DocumentRefusalReason.SIGNED)
+
     def page_at(self, position: int) -> SessionPage:
         return self.pages[self.order[position]]
 

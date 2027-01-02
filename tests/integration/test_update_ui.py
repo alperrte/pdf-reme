@@ -511,7 +511,7 @@ def start():
 
 
 def check_again(result=None):
-    QSettings().remove("updates/last_check")
+    app_settings._settings().remove("updates/last_check")
     answers[0] = result or release(package())
     before = len(checks)
     start()
@@ -536,7 +536,7 @@ assert QApplication.activeModalWidget() is None and len(titles) == 1
 
 # Kapatılmış seçim korunur.
 app_settings.set_auto_update_check(False)
-QSettings().remove("updates/last_check")
+app_settings._settings().remove("updates/last_check")
 start()
 assert len(checks) == 2
 app_settings.set_auto_update_check(True)
@@ -584,7 +584,7 @@ assert QApplication.activeModalWidget() is None
 # Başarısız güncellemeden dönüş: yalnız bilgi verilir, denetim yapılmaz.
 sys.argv.append("--update-failed")
 flow = update_flow.UpdateFlow(window)
-QSettings().remove("updates/last_check")
+app_settings._settings().remove("updates/last_check")
 before = len(checks)
 
 

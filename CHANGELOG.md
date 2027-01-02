@@ -5,6 +5,46 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/) düzenini izler;
 
 ## [Yayınlanmadı]
 
+2.0.0-beta.1 adayı: **Düzenle** sayfasında arama, metin ve görsel panosu, klavyeyle kullanım ve yoğun sayfalarda hız.
+
+### Eklendi
+
+- **Belgede arama:** Ctrl+F ile açılır; sonuçlar sayfa numarasıyla listelenir ve seçilen sonuca gidilir. Büyük/küçük harf ve
+  tam sözcük seçenekleri vardır. Türkçe I/ı ve İ/i kurallarına uyar, satır sonunda bölünen sözcüğü bulur. Uyguladığınız
+  ama henüz kaydetmediğiniz değişiklikler de aranır.
+- **Metni seçme, kopyalama, kesme ve yapıştırma:** Birden çok satır sürükleyerek veya klavyeyle seçilir, başka programa
+  okuma sırasıyla kopyalanır. Kesme, panoya yazıldığı doğrulanmadan belgeyi değiştirmez.
+- **Görseli kesme:** Ctrl+X görseli panoya alıp sayfadan kaldırır.
+- **Kısayol listesi:** F1 düzenleyicinin bütün kısayollarını gösterir. Metin ve görseller fare olmadan da seçilir,
+  değiştirilir ve taşınır.
+- Ekran okuyucular için sayfa, seçim, arama sonucu ve düğme bilgileri.
+
+### Değişti
+
+- 200.000 harfli bir sayfa 6,2 yerine 0,6 saniyede görünür, metni 10,3 yerine 6,4 saniyede seçilebilir olur; bir
+  düzenleme 20 yerine 11 saniye sürer. Aynı sayfada en uzun donma 4,6 saniyeden 0,6 saniyeye, tepe bellek 1.255 MiB'den
+  864 MiB'ye indi ([ölçüm](docs/benchmarks/v2.0.0-beta.1.md)).
+- Olağan belgelerde sayfalar arasında geçiş, metin düzenleme ve sayfa döndürme daha hızlıdır.
+- Düzenleme ekranı, en büyük yazı boyutunda ve küçük pencerede de bütün düğmelerine ulaşılacak biçimde yerleşir.
+- PDF Birleştir listesindeki onay kutularına klavyeyle ulaşılır ve Boşluk tuşuyla işaretlenir.
+
+### Düzeltildi
+
+- Sayfa hazırlanırken yazılan ilk harfler kaybolmaz.
+- Kopyalanan görsel hemen yapıştırılınca panodaki önceki içerik yapışmaz.
+- Yalnızca boşluk ayarı taşıyan bir komut, yazı tipi eksik sayfada bütün metnin okunmasını engellemez.
+- Kaydetme penceresinden vazgeçince klavye odağı düzenleyicide kalır.
+- Yazı alanındayken Ctrl+D, seçili görseli çoğaltmaz.
+
+### Bilinen sınırlar
+
+- Uzun belgenin tamamında arama zaman alır: 100 sayfada 4–5, 1.000 sayfada yaklaşık 55 saniye. İlk sonuçlar hemen
+  gelir ve bu sırada çalışmaya devam edilir.
+- Taranmış sayfadaki yazı aranmaz. Harfleri dosyada tanımlı olmayan metin bulunamaz; kaç sayfada olduğu yazılır.
+- Kopyalanan metin düz metindir; yazı tipi ve renk taşınmaz. Birden çok satır kesilir ve silinir, ama tek seferde
+  değiştirilemez.
+- Ekran okuyucuyla gerçek bir kullanım denemesi yapılmadı.
+
 ## [2.0.0-alpha.2] - 2027-01-01
 
 Ön sürüm: **Düzenle** sayfasında görsel düzenleme.

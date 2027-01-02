@@ -27,6 +27,7 @@ from pdf_reme.application.compression.selection import (
 from pdf_reme.application.compression.target_optimizer import (
     TargetReachability,
 )
+from pdf_reme.presentation import app_settings
 from pdf_reme.presentation.pages.compress_page import CompressPage
 from pdf_reme.presentation.widgets.app_dialog import AppDialog, DialogItem
 from pdf_reme.presentation.widgets import task_runner
@@ -154,7 +155,7 @@ def outcome(**changes):
 """
 
 FORM = r"""
-QSettings().setValue("defaults/compress_level", "light")
+app_settings._settings().setValue("defaults/compress_level", "light")
 capture_dialogs()
 page = new_page()
 
@@ -313,7 +314,7 @@ page._add_paths([image_pdf("diger.pdf")])
 assert not page._raster_check.isChecked()
 assert not page._quality_check.isChecked()
 assert page._name_input.text() == "diger_sikistirilmis"
-assert not any("raster" in key for key in QSettings().allKeys())
+assert not any("raster" in key for key in app_settings._settings().allKeys())
 wait_analysis(page)
 
 # --- dil ve tema çalışma anında değişir ---
@@ -353,7 +354,7 @@ assert label.grab().toImage() == picture, "yalnızca sığan kısım çizilir"
 assert page._scroll.horizontalScrollBar().maximum() == 0
 
 # --- ayar değişikliği ve temizleme varsayılana döner ---
-QSettings().setValue("defaults/compress_level", "strong")
+app_settings._settings().setValue("defaults/compress_level", "strong")
 page.apply_defaults()
 assert page._level() == "strong" and values(page) == ("72", "100", "52")
 page.clear_files()
@@ -678,7 +679,7 @@ page._add_paths([source])
 color("black_white")
 page._add_paths([two_page_pdf("iki-sayfa.pdf")])
 assert page._color_mode() is ColorMode.ORIGINAL
-assert not any("color" in key for key in QSettings().allKeys())
+assert not any("color" in key for key in app_settings._settings().allKeys())
 wait_analysis(page)
 
 # --- renksiz belge açıkça söylenir ---

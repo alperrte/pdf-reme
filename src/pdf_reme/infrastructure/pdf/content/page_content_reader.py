@@ -3,7 +3,9 @@
 Yalnızca istenen sayfa okunur ve belge hiç değiştirilmez. Sonuç pikepdf
 nesnesi tutmaz; belge kapandıktan sonra da kullanılabilir."""
 
-from collections.abc import Callable
+import gc
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 
 import pikepdf
 from pikepdf import Array, Object, Stream
@@ -67,9 +69,11 @@ def read_page_content(
 
     try:
         budget = ContentBudget(limits, check_cancelled)
-        content = _read(
-            page, PageCollector(reference, budget, document.catalog)
-        ).content(geometry)
+
+        with _without_cycle_collection():
+            content = _read(
+                page, PageCollector(reference, budget, document.catalog)
+            ).content(geometry)
     except ContentLimitError:
         content = PageContent(
             reference,
@@ -110,6 +114,27 @@ def read_source_bytes(
             for stream in streams
         ]
     ).pieces(source.span)
+
+
+@contextmanager
+def _without_cycle_collection() -> Iterator[None]:
+    """Okunan nesneler döngü kurmaz; sayısını `ContentLimits` sınırlar.
+
+    Döngü toplayıcı, sayı arttıkça hepsini baştan gezer: 200.000 harfli
+    sayfada sürenin dörtte biri, iptalin ve arayüzün en uzun beklemesi
+    odur."""
+    was_enabled = gc.isenabled()
+    gc.disable()
+
+    try:
+        yield
+    finally:
+        if was_enabled:
+            # Yeni nesneler gezilmeden en yaşlı kuşağa geçer; yoksa toplayıcı
+            # açılır açılmaz hepsine bakar.
+            gc.freeze()
+            gc.unfreeze()
+            gc.enable()
 
 
 def _read(page: pikepdf.Page, collector: PageCollector) -> PageCollector:

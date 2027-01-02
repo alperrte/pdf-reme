@@ -5,7 +5,13 @@ from collections.abc import Callable
 
 import qtawesome as qta
 from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QColor, QIcon, QPainter
+from PySide6.QtGui import (
+    QAccessible,
+    QAccessibleAnnouncementEvent,
+    QColor,
+    QIcon,
+    QPainter,
+)
 from PySide6.QtWidgets import (
     QComboBox,
     QFrame,
@@ -38,6 +44,21 @@ def tr(key: str, **values: object) -> str:
     text = get_language_manager().tr(key)
 
     return text.format(**values) if values else text
+
+
+def announce(
+    source: QWidget, text: str, *, is_urgent: bool = False
+) -> None:
+    """Odağı taşımadan ekran okuyucuya söyler."""
+    if not text:
+        return
+
+    event = QAccessibleAnnouncementEvent(source, text)
+
+    if is_urgent:
+        event.setPoliteness(QAccessible.AnnouncementPoliteness.Assertive)
+
+    QAccessible.updateAccessibility(event)
 
 
 def tool_height() -> int:
@@ -212,6 +233,25 @@ def value_label(name: str = "editorText", *, wraps: bool = False) -> QLabel:
     label.setWordWrap(wraps)
 
     return label
+
+
+class MessageLabel(QLabel):
+    """Boşken yer kaplamayan açıklama; belirdiğinde duyurulur."""
+
+    def __init__(self) -> None:
+        super().__init__()
+
+        self.setObjectName("editorNote")
+        self.setWordWrap(True)
+        self.hide()
+
+    def show_message(self, text: str, *, is_urgent: bool = True) -> None:
+        is_new = text != self.text()
+        self.setText(text)
+        self.setVisible(bool(text))
+
+        if is_new:
+            announce(self, text, is_urgent=is_urgent)
 
 
 def separator(*, height: int = 0) -> QFrame:

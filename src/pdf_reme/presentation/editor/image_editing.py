@@ -17,7 +17,7 @@ from PySide6.QtCore import (
     QTimer,
     Signal,
 )
-from PySide6.QtGui import QColorSpace, QGuiApplication, QImage
+from PySide6.QtGui import QColorSpace, QImage
 
 from pdf_reme.application.editing.image_layout import (
     Alignment,
@@ -35,6 +35,7 @@ from pdf_reme.application.editing.image_layout import (
     with_size,
 )
 from pdf_reme.application.editing.images import (
+    MAX_IMAGE_PIXELS,
     ExportMode,
     ImageAction,
     ImageChange,
@@ -45,14 +46,18 @@ from pdf_reme.application.editing.images import (
     PageImage,
     Picture,
 )
-from pdf_reme.application.editing.pages import PageId
-from pdf_reme.application.editing.refusal import EditRefusedError
+from pdf_reme.application.editing.pages import PageId, SessionPage
+from pdf_reme.application.editing.refusal import (
+    EditRefusalReason,
+    EditRefusedError,
+)
 from pdf_reme.application.editing.session import (
     AnalyzedPage,
     CancelCheck,
     EditingSession,
 )
 from pdf_reme.domain.document.geometry import Box, Point
+from pdf_reme.presentation.editor import clipboard
 from pdf_reme.presentation.editor.controls import tr
 from pdf_reme.presentation.editor.document_state import DocumentState
 from pdf_reme.presentation.editor.image_drafts import (
@@ -98,7 +103,6 @@ _MIN_SIDE = 4
 _SRGB = QColorSpace.NamedColorSpace.SRgb
 # Değeri kopyanın kendisine özeldir: panodaki, başka bir pencerede kopyalanan
 # görsel olabilir.
-_COPIED_FORMAT = "application/x-pdf-reme-image"
 
 Then = Callable[[], object]
 # İşi, tamamlanınca ve başarısız olunca yapılacakları alır.
@@ -118,6 +122,8 @@ class ImageEditing(QObject):
     failed = Signal(object)
     # Yazılan dosya ve kaybı.
     exported = Signal(object, object)
+    # Nedeninin metin anahtarı.
+    copy_failed = Signal(str)
 
     def __init__(
         self,
@@ -144,6 +150,8 @@ class ImageEditing(QObject):
         self._is_pending = False
         self._then: Then | None = None
         self._is_committing = False
+        # Uygulanan iş bitince seçim kalkacak mı?
+        self._is_leaving = False
         # Uygulanırken veya seçim değişirken istenen işler; bitince sırayla
         # yapılır.
         self._later: deque[Then] = deque()
@@ -151,8 +159,14 @@ class ImageEditing(QObject):
         self._reading: Job | None = None
         # Yeri seçilmeyi bekleyen yeni görsel.
         self._carried: NewImage | None = None
-        self._copied: tuple[PageId, NewImage, ImagePlacement] | None = None
-        self._copied_mark = b""
+        # Kopyalanan veya son yapıştırılan görselin sayfası ve yeri; kesilenin
+        # sayfası yoktur, eski yerine yapıştırılabilir.
+        self._copied: (
+            tuple[PageId | None, NewImage, ImagePlacement] | None
+        ) = None
+        self.copied_mark = b""
+        # Belgenin sahibi içeriğin kopyalanmasını yasaklamış olabilir.
+        self.allows_copying = True
 
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
@@ -202,6 +216,13 @@ class ImageEditing(QObject):
     def is_drafting(self) -> bool:
         """Kullanıcı uygulamalı veya vazgeçmeli mi?"""
         return self._draft is not None and self._draft.is_waiting
+
+    @property
+    def number(self) -> int:
+        """Seçili görselin sayfadaki sırası; belgede değilse 0."""
+        selection = self._draft and self._draft.selection
+
+        return selection.index + 1 if selection else 0
 
     @property
     def has_changes(self) -> bool:
@@ -281,13 +302,17 @@ class ImageEditing(QObject):
     def _choose_next(self, page_id: PageId, index: int) -> None:
         """Yer değişikliği uygulanmadan tıklanan başka görsel, uygulanınca
         seçilir."""
-        if self._view.is_locked and not self._is_committing:
+        if self._view.is_locked and (
+            self._is_leaving or not self._is_committing
+        ):
+            # Tuval, tıklamayı belgenin yeni halinde yineler.
             return
 
         def choose() -> None:
             self._choose_next(page_id, index)
 
         if self._waits(choose):
+            self._view.forget_press()
             return
 
         self._view.abort_drag()
@@ -706,11 +731,16 @@ class ImageEditing(QObject):
     def duplicate(self) -> None:
         """Kopya, boş yer varsa hemen eklenir; yoksa yerini kullanıcı
         verir."""
-        if self._waits(self.duplicate) or not self._can_copy():
+        if self._waits(self.duplicate) or not self._can(
+            ImageAction.DUPLICATE
+        ):
             return
 
         draft = self._draft
-        shift = self._free_shift(draft)
+        found = self._view.analysis_of(draft.page.id)
+        shift = found and self._free_shift(
+            draft.page, draft.placement, found, draft.selection.index
+        )
 
         def insert(image: NewImage) -> None:
             self._begin_new(
@@ -733,20 +763,41 @@ class ImageEditing(QObject):
             self.failed.emit,
         )
 
-    def _can_copy(self) -> bool:
+    def _can(self, *actions: ImageAction) -> bool:
         """Kısayolun düğme gibi bir ipucu yoktur; ret nedeni bildirilir."""
         if not self._is_idle:
             return False
 
-        reasons = self._draft.refusals(ImageAction.DUPLICATE)
+        for action in actions:
+            if reasons := self._draft.refusals(action):
+                self.failed.emit(EditRefusedError(*reasons))
+                return False
 
-        if reasons:
-            self.failed.emit(EditRefusedError(*reasons))
-
-        return not reasons
+        return True
 
     def copy(self) -> None:
-        if self._waits(self.copy) or not self._can_copy():
+        if not self._waits(self.copy) and self._can(ImageAction.DUPLICATE):
+            self._write_copy(self._draft.page.id, lambda: None)
+
+    def cut(self) -> None:
+        """Görsel ancak panoya yazıldığı görülünce silinir."""
+        if not self._waits(self.cut) and self._can(
+            ImageAction.DUPLICATE, ImageAction.DELETE
+        ):
+            draft = self._draft
+            self._write_copy(
+                None,
+                lambda: self.delete() if draft is self._draft else None,
+            )
+
+    def _may_copy(self) -> bool:
+        if not self.allows_copying:
+            self.copy_failed.emit("edit.notice.copy_forbidden")
+
+        return self.allows_copying
+
+    def _write_copy(self, source_id: PageId | None, then: Then) -> None:
+        if not self._may_copy():
             return
 
         draft = self._draft
@@ -762,68 +813,107 @@ class ImageEditing(QObject):
 
         def keep(result: tuple[NewImage, Picture]) -> None:
             image, picture = result
-            self._copied = draft.page.id, image, draft.placement
-            self._copied_mark = uuid4().bytes
-            mime = QMimeData()
-            mime.setData(_COPIED_FORMAT, self._copied_mark)
+            mark = uuid4().bytes
+
             # Öbür belge ve programlar görselin sayfada görünen halini alır.
-            mime.setImageData(ghost_of(picture))
-            QGuiApplication.clipboard().setMimeData(mime)
+            if clipboard.write_image(ghost_of(picture), mark):
+                self._copied = source_id, image, draft.placement
+                self.copied_mark = mark
+                then()
+            else:
+                self.copy_failed.emit("edit.notice.copy_failed")
 
         self._run_change(work, keep, self.failed.emit)
 
-    def paste(self, page_id: PageId) -> bool:
-        """Panodaki görseli bulunulan sayfaya taslak olarak koyar. Panoda
-        görsel yoksa False."""
-        mime = QGuiApplication.clipboard().mimeData()
+    def paste(self, page_id: PageId, center: Point, mime: QMimeData) -> bool:
+        """Panodaki görseli sayfaya taslak olarak koyar; panoda görsel yoksa
+        False. Art arda yapıştırılanlar üst üste binmez."""
+        if page_id not in self._state.pages:
+            return True
+
         path = local_image(mime)
-        spot = self._view.visible_center()
 
-        if self._copied and self._copied_mark == mime.data(_COPIED_FORMAT):
-            source_id, image, placement = self._copied
-
-            if source_id == page_id:
-                placement = self._beside(placement)
-
-            self._begin_new(page_id, image, placement)
+        if self._copied and self.copied_mark == mime.data(
+            clipboard.IMAGE_MARK
+        ):
+            self._paste_copied(page_id, *self._copied)
         elif path is not None:
-            self.insert_at(path, page_id, spot)
+            self.insert_at(path, page_id, center)
         elif mime.hasImage():
-            self.insert_at(QImage(mime.imageData()), page_id, spot)
+            self.insert_at(QImage(mime.imageData()), page_id, center)
         else:
             return False
 
         return True
 
+    def _paste_copied(
+        self,
+        page_id: PageId,
+        source_id: PageId | None,
+        image: NewImage,
+        placement: ImagePlacement,
+    ) -> None:
+        def place(found: AnalyzedPage | None) -> None:
+            target = placement
+
+            if found is not None:
+                page = self._state.pages[page_id]
+                shift = self._free_shift(page, placement, found)
+                target = (
+                    moved(placement, shift.x, shift.y)
+                    if shift
+                    else self._beside(placement)
+                )
+
+            self._copied = page_id, image, target
+            self._begin_new(page_id, image, target)
+
+        if source_id == page_id:
+            # Az önce yapıştırılanlar da hesaba katılmalıdır.
+            self._run_change(
+                lambda session, check: session.page(
+                    page_id, check_cancelled=check
+                ),
+                place,
+                self.failed.emit,
+            )
+        else:
+            place(None)
+
     def _beside(self, placement: ImagePlacement) -> ImagePlacement:
         return moved(placement, _COPY_GAP, -_COPY_GAP)
 
-    def _free_shift(self, draft: ImageDraft) -> Point | None:
-        found = self._view.analysis_of(draft.page.id)
-
-        if found is None:
-            return None
-
-        to_display = draft.page.geometry.to_display
+    def _free_shift(
+        self,
+        page: SessionPage,
+        placement: ImagePlacement,
+        found: AnalyzedPage,
+        own_index: int | None = None,
+    ) -> Point | None:
+        geometry = page.geometry
         obstacles = [
-            in_space(image.placement, to_display).outline.bounds
+            in_space(image.placement, geometry.to_display).outline.bounds
             for index, image in enumerate(found.images)
-            if index != draft.selection.index
+            if index != own_index
         ]
         obstacles += [block.box for block in found.layout.blocks]
 
         return free_shift(
-            draft.placement.outline.bounds,
-            Box(0, 0, *draft.page.geometry.display_size),
+            placement.outline.bounds,
+            Box(0, 0, *geometry.display_size),
             obstacles,
-            _COPY_GAP / self._user_unit,
+            _COPY_GAP / geometry.user_unit,
         )
 
     def export(self, mode: ExportMode) -> None:
         if self._waits(lambda: self.export(mode)):
             return
 
-        if not self._is_idle or not self._draft.allows(ImageAction.EXPORT):
+        if (
+            not self._is_idle
+            or not self._draft.allows(ImageAction.EXPORT)
+            or not self._may_copy()
+        ):
             return
 
         draft = self._draft
@@ -997,6 +1087,7 @@ class ImageEditing(QObject):
         elif self._is_idle and draft.allows(ImageAction.DELETE):
             self._view.abort_drag()
             selection = draft.selection
+            self._is_leaving = True
             self._run(
                 lambda session, check: session.change_image(
                     selection, None, check_cancelled=check
@@ -1018,10 +1109,11 @@ class ImageEditing(QObject):
             else:
                 self._select_new(draft, placement)
 
+        self._is_leaving = then is not None
         self._run(_commit_work(draft, is_consented), done)
 
     def _leave(self, then: Then | None) -> None:
-        self._is_committing = False
+        self._is_committing = self._is_leaving = False
         self._later.clear()
         self.select(None)
 
@@ -1120,7 +1212,7 @@ class ImageEditing(QObject):
         self._run_change(work, done, self._on_refused)
 
     def _on_refused(self, error: Exception) -> None:
-        self._is_committing = False
+        self._is_committing = self._is_leaving = False
         self._later.clear()
         draft = self._draft
         self._message = explain_image(error)
@@ -1165,6 +1257,13 @@ class ImageEditing(QObject):
 def pixels_of(image: QImage) -> Picture | bytes:
     """Panodaki görsel. Renk profili veya gri tonu olan, bunları da taşıyan
     PNG'ye çevrilir."""
+    if image.isNull():
+        raise EditRefusedError(EditRefusalReason.IMAGE_UNREADABLE)
+
+    if image.width() * image.height() > MAX_IMAGE_PIXELS:
+        # Çevirmek de bellek isterdi.
+        raise EditRefusedError(EditRefusalReason.IMAGE_TOO_LARGE)
+
     space = image.colorSpace()
 
     if image.isGrayscale() or (

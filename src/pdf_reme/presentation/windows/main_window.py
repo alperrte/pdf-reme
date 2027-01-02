@@ -1,5 +1,6 @@
 from PySide6.QtCore import (
     QPointF,
+    QSize,
     QTimer,
     QUrl,
 )
@@ -35,18 +36,28 @@ from pdf_reme.presentation.pages.settings_page import SettingsPage
 from pdf_reme.presentation.pages.split_page import SplitPage
 from pdf_reme.presentation.pages.trash_page import TrashPage
 from pdf_reme.presentation.pages.viewer_page import ViewerPage
-from pdf_reme.presentation.stylesheet import load_stylesheet
+from pdf_reme.presentation.stylesheet import load_stylesheet, scaled_text
 from pdf_reme.presentation.theme import get_theme_manager
 from pdf_reme.presentation.update_flow import UpdateFlow
 from pdf_reme.presentation.widgets.focus_ring import FocusRing
 from pdf_reme.presentation.widgets.language_transition import (
     LanguageTransitionOverlay,
 )
-from pdf_reme.presentation.widgets.sidebar import Sidebar
+from pdf_reme.presentation.widgets.sidebar import SIDEBAR_WIDTH, Sidebar
 from pdf_reme.presentation.widgets.task_runner import is_call_in_progress
 from pdf_reme.presentation.widgets.theme_transition import (
     ThemeTransitionOverlay,
 )
+from pdf_reme.shared.app_identity import IDENTITY
+
+_FIRST_SIZE = QSize(1360, 860)
+_MINIMUM_SIZE = QSize(1100, 700)
+# Çok büyük yazıyla da hiçbir sayfa bundan dar bir pencereye sığmaz.
+_SMALLEST_SIZE = QSize(944, 500)
+# Başlık çubuğu ve kenarlar.
+_WINDOW_FRAME = QSize(16, 40)
+# Menü açıkken sayfalara kalması gereken en az genişlik.
+_PAGE_WIDTH = 540
 
 # Sayfalar ilk açıldıklarında kurulur (bkz. MainWindow._page).
 PAGE_CLASSES: dict[str, type[QWidget]] = {
@@ -86,19 +97,14 @@ class MainWindow(QMainWindow):
     ) -> None:
         super().__init__()
 
-        self.setWindowTitle(
-            "PDF-REME"
-        )
+        self.setWindowTitle(IDENTITY.name)
 
-        self.resize(
-            1360,
-            860,
-        )
-
-        self.setMinimumSize(
-            1100,
-            700,
-        )
+        # Küçük veya yüksek ölçekli ekranda pencere ekrandan taşmaz.
+        room = (
+            self.screen().availableSize() - _WINDOW_FRAME
+        ).expandedTo(_SMALLEST_SIZE)
+        self.setMinimumSize(_MINIMUM_SIZE.boundedTo(room))
+        self.resize(_FIRST_SIZE.boundedTo(room))
 
         self._language_manager = get_language_manager()
 
@@ -255,6 +261,10 @@ class MainWindow(QMainWindow):
         if hasattr(page, "files_requested"):
             page.files_requested.connect(self._open_files)
 
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._fit_sidebar()
+
     def closeEvent(self, event) -> None:
         if self.has_unsaved_changes() and not self._may_close:
             # Kaydedildikten veya vazgeçildikten sonra yeniden kapatılır.
@@ -349,10 +359,11 @@ class MainWindow(QMainWindow):
             page.refresh()
 
     def _fit_sidebar(self) -> None:
-        """Düzenlenen belgeye yer açmak için menü o ekranda daralır."""
+        """Düzenlenen belgeye ve dar pencereye yer açmak için menü daralır."""
         page = self.page_stack.currentWidget()
         self.sidebar.set_compact(
-            isinstance(page, EditPage) and page.wants_compact_menu
+            self.width() < scaled_text(SIDEBAR_WIDTH + _PAGE_WIDTH)
+            or (isinstance(page, EditPage) and page.wants_compact_menu)
         )
 
     def _open_document(
@@ -500,6 +511,7 @@ class MainWindow(QMainWindow):
     def _apply_text_size(self) -> None:
         load_stylesheet(QApplication.instance())
         self._refresh_theme()
+        self._fit_sidebar()
 
     def _refresh_theme(self) -> None:
         self.sidebar.apply_theme()

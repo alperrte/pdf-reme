@@ -501,6 +501,16 @@ def test_unplaceable_text_is_stated_and_does_not_shift_the_rest(
     assert origins(page) == [(7, 7), (12, 7)]
 
 
+def test_adjustment_without_a_usable_font_does_not_stop_the_page(read):
+    page = read(
+        b"BT /Yok 10 Tf 10 50 Td [-250] TJ /F1 10 Tf (A) Tj ET"
+    )
+
+    assert texts(page) == "A"
+    assert origins(page) == [(12.5, 50)]
+    assert page.unresolved_text == ()
+
+
 def test_text_after_an_unplaceable_command_waits_for_a_new_position(read):
     page = read(
         b"BT /F1 10 Tf 10 50 Td (A) Tj /Yok 10 Tf (B) Tj "

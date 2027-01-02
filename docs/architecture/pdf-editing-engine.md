@@ -2,7 +2,8 @@
 
 V2'nin içerik düzenleme motorunun yapısı. **Kodda belge modeli ve belge açma (V2-01), içerik okuyucu (V2-02), font
 motoru, düzenlenebilirlik kararı, metin düzeni, güvenli kayıt, oturum ile metin değiştirme ve silme (V2-03 → V2-08),
-yeni metin, biçim, sayfa işlemleri ve düzenleme ekranı (T3), görsel düzenleme (T4) vardır.** Fizibilite ölçümleri
+yeni metin, biçim, sayfa işlemleri ve düzenleme ekranı (T3), görsel düzenleme (T4), belgede arama, metin ve görsel
+panosu (T5) vardır.** Fizibilite ölçümleri
 [v2-00-feasibility.md](../research/v2-00-feasibility.md), üretim ölçümleri ve fazlar
 [v2.0.md](../roadmap/v2.0.md#t2-sonucu) dosyasındadır.
 
@@ -289,7 +290,7 @@ bir sayfa motoru ve ikinci bir geçmiş yoktur.
 
 | İş | Çağrılar |
 |---|---|
-| Okuma | `page`, `order`, `describe`, `render_source` |
+| Okuma | `page`, `page_text`, `order`, `describe`, `render_source` |
 | Var olan metin | `describe_selection`, `preview`, `replace`, `delete` |
 | Eklenen metin | `added_texts`, `preview_added_texts`, `set_added_texts` |
 | Var olan görsel | `describe_image`, `preview_image`, `change_image` (taşıma, kırpma, değiştirme, silme), `copy_image`, `export_image` |
@@ -430,6 +431,42 @@ gerçek belgelerde görüldü.
 - **Kaydedilmemiş değişiklik:** Uygulamayı kapatırken, başka belge açarken ve belgeyi bırakırken aynı soru sorulur:
   kaydet, bırak, iptal. Kayıt her zaman yeni bir dosyadır.
 
+- **Kısayollar:** Hepsi `shortcuts.py`'deki tek listededir; menüler, ipuçları ve F1 penceresi oradan okur. Yazı alanı
+  odaktayken kısayol yazı alanınındır.
+- **İş parçacığı değişimi:** Uygulama `sys.setswitchinterval(0.0005)` ile başlar. Yoğun sayfa okunurken arayüz sırayı
+  daha sık alır; yoğun sayfayı açarken en uzun donma 4,65 saniyeden 0,13 saniyeye indi.
+
+## Belgede arama (T5'te uygulandı)
+
+| Modül | Görev |
+|---|---|
+| `application/document_layout/text_search.py` | Aranabilir metin, sorgu ve eşleşme kuralları. Qt ve PDF kütüphanesi bilmez |
+| `presentation/editor/document_search.py` | Arama durumu, sayfa sırası, sonuç listesi |
+| `presentation/editor/search_bar.py` | Arama çubuğu ve sonuç listesi |
+
+- **Aynı okuyucu:** Arama QtPdf'in değil, kendi düzen analizimizin harflerini kullanır. Bu yüzden bulunan metin seçilebilir
+  ve düzenlenebilir; uygulanmış ama kaydedilmemiş değişiklikler de aranır.
+- **Türkçe:** Büyük/küçük harf ayrılmazken `i`, `İ` ve `I` ile; `ı` yalnızca `I` ile eşleşir. Kural iki arayüz dilinde de
+  aynıdır. Aksanlı harfler birleşik ve ayrık yazımda eşleşir; tırnak, tire ve boşluk türleri tek sayılır.
+- **Satır sonu:** Aynı bloktaki ardışık satırlar boşlukla, satır sonunda tireyle bölünmüş sözcük tiresiz aranır. Ayrı
+  bloklar ve sütunlar arasında eşleşme olmaz.
+- **Arka planda ve sırayla:** Geçerli sayfadan başlanır, sayfalar işçide tek tek okunur; verilen bir komut aramanın önüne
+  geçer. Yeni sorgu eskisini bırakır.
+- **Sonuç eskimez:** Eşleşmeler sayfanın sürümüne bağlıdır. Sayfa değişince yalnızca onun eşleşmeleri yenilenir; artık var
+  olmayan bir eşleşmeye gidilmez.
+- **Sınır:** Aranabilir metin en çok 20 milyon harf saklanır, en çok 10.000 sonuç gösterilir; sınıra ulaşılırsa çubukta yazar.
+  Okunamayan yazı içeren sayfa varsa sayısı söylenir.
+
+## Pano (T5'te uygulandı)
+
+- **Metin:** Seçim, sütun sırasıyla ve satır sonu tireleri çözülerek kopyalanır. Kopya yalnızca düz metindir. Harfi
+  bilinmeyen seçim sessizce eksik kopyalanmaz, nedeni yazılır.
+- **Kesme:** Metin önce panoya yazılıp geri okunur, sonra silinir. Pano yazılamazsa belge değişmez.
+- **Yapıştırma:** Metin, olağan metin düzenlemesi ve eklemesiyle aynı önizleme ve denetimden geçer. Biçimli içerikten
+  yalnızca düz metin alınır ve bu söylenir.
+- **Görsel:** Aynı oturumda özgün veri, başka programda ekran görüntüsü kullanılır. Panodaki işaret hangi kopyanın
+  geçerli olduğunu belirler; kopyalama sürerken verilen yapıştırma yeni kopyayı bekler.
+
 ## Yayın kanalları (T3'te uygulandı)
 
 Kararlı ve ön sürüm iki ayrı uygulamadır. Kimlik sürüm numarasından çıkar; ayrı bir derleme ayarı yoktur.
@@ -467,10 +504,11 @@ Ortak kod neyin yanlış olduğunu saptar; bunun engel olup olmadığına özell
 - `OpenedDocument` tek iş parçacığında kullanılır.
 
 - **Çizilebilirlik (`drawable_images.py`):** PDFium, renk alanı kendisinden çok bileşen isteyen JPEG 2000 görselde hata
-  vermez, süreci kapatır; Python bunu yakalayamaz. Düzeltmesi PDFium'da yayımlandı ama kullanılan Qt sürümünde bulunduğu
-  doğrulanamadı. Bu yüzden belge, çizim kütüphanesine verilen **her yerde** önce denetlenir: düzenleyici, sayfa ve küçük
+  vermez, süreci kapatır; Python bunu yakalayamaz. Düzeltmesi PDFium'a 15 Aralık 2026'da girdi; kullanılan ve en yeni PySide6
+  paketi (6.12.1) 1 Aralık 2026 tarihlidir, yani düzeltmeyi **içermez**. Bu yüzden belge, çizim kütüphanesine verilen **her yerde** önce denetlenir: düzenleyici, sayfa ve küçük
   resimler, görüntüleyici, PDF'ten görsele çevirme, tarama iyileştirme ve eklenen PDF. Uyumsuz veya denetlenemeyen JPEG
-  2000 görseli olan belge yüklenmez. Yeni bir `QPdfDocument` yükleme yeri de bu denetimi çağırmalıdır.
+  2000 görseli olan belge yüklenmez. Yeni bir `QPdfDocument` yükleme yeri de bu denetimi çağırmalıdır. Denetim, düzeltmeyi
+  taşıyan bir Qt sürümüne geçilip sınanmadan kaldırılmaz.
 
 ## İçerik okuma (V2-02'de uygulandı)
 
@@ -592,12 +630,13 @@ OCR de `Glyph` üretir, ancak kaynağı içerik akışı değil görseldir; bu a
   boyuna bakılmadan geçerlidir; boy, okumadan önce bilinmez.
 - Belgenin tamamını kapsayan doğrulama belge boyuyla büyür; bu yüzden her düzenlemede değil, kayıtta çalışır. 1.000
   sayfalık belgede kayıt ve doğrulama yaklaşık 0,28 saniye, tek düzenleme yaklaşık 0,35 saniyedir.
-- 200.000 harflik sayfada okuma ve düzen 376 MiB, düzenleme ve denetimle tepe 822 MiB'dir; her harf ayrı komutsa 536 ve
-  1.311 MiB. Derlemde böyle sayfa yoktur; iyileştirme V2-17'dedir. Bellek işlem tekrarıyla büyümez.
-- `Glyph` harf başına kurulur; stil, kaynak referansı ve font referansı harfler arasında paylaşılır. 200.000 harflik
-  sayfada model 93–105 MiB, sürecin bellek artışı 105–122 MiB, süre 2–3 saniyedir. Her harfin ayrı komutla
-  yazıldığı en kötü durumda model 245 MiB, artış 284 MiB, süre makinenin yüküne göre 14–21 saniyedir. Derlemdeki en
-  yoğun sayfa 11.649 harftir. Ölçümler [yol haritasında](../roadmap/v2.0.md#v2-021-sonucu) V2-02 ve V2-02.1'dedir;
-  en kötü durumun iyileştirme hedefi V2-17'dedir.
+- 200.000 harflik sayfada bir düzenleme, belge açılmadan öncekine göre en çok 475 MiB ekler; her harf ayrı komutsa
+  781 MiB. Derlemde böyle sayfa yoktur. Bellek işlem tekrarıyla büyümez.
+- Sayfa düzeni, harf başına nesne yerine sıkı dizilerde tutulur; harf nesnesi istenince kurulur.
+- Okuma süresince çöp toplayıcı kapalıdır ve aynı stil yeniden kurulmaz. İçerik özeti V2-02.1 ile aynıdır.
+- Arama eşleşmeleri arayüz iş parçacığında kısa dilimlerle bulunur; sayfa okuma işçidedir.
+- Stil, kaynak referansı ve font referansı harfler arasında paylaşılır. 200.000 harflik sayfayı okumak 1,0–1,2 saniye
+  sürer ve 83–90 MiB ekler; her harf ayrı komutsa 3,2 saniye ve 185 MiB. Derlemdeki en yoğun sayfa 11.649 harftir.
+  Ölçümler: [v2.0.0-beta.1.md](../benchmarks/v2.0.0-beta.1.md).
 - Okuyucu sonucu saklamaz. Açık sayfaların sonuçlarını oturum sınırlı tutar.
 - numpy ve cv2 ana pencere açılırken yüklenmez; `test_startup_imports.py` bunu korur.

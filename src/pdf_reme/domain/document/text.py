@@ -138,13 +138,28 @@ class Glyph:
     reasons: frozenset[EditabilityReason]
 
     def __post_init__(self) -> None:
-        require_type(self.source, SourceReference)
-        require_type(self.style, TextStyle)
-        require_type(self.origin, Point)
-        require_type(self.advance, Point)
-        require_type(self.quad, Quad)
-        require_index(self.element)
-        require_index(self.offset)
+        # Bir sayfada yüz binlerce harf kurulur; tam türler tek koşulda geçer.
+        if not (
+            type(self.source) is SourceReference
+            and type(self.style) is TextStyle
+            and type(self.origin) is Point
+            and type(self.advance) is Point
+            and type(self.quad) is Quad
+        ):
+            require_type(self.source, SourceReference)
+            require_type(self.style, TextStyle)
+            require_type(self.origin, Point)
+            require_type(self.advance, Point)
+            require_type(self.quad, Quad)
+
+        if not (
+            type(self.element) is int
+            and type(self.offset) is int
+            and self.element >= 0
+            and self.offset >= 0
+        ):
+            require_index(self.element)
+            require_index(self.offset)
 
         # Değiştirilebilir türler (bytearray, set) ve alt sınıflar modele
         # sızmamalıdır.

@@ -14,7 +14,8 @@ class DocumentValueError(ValueError):
 
 
 def require_type(value: object, expected: type | UnionType) -> None:
-    if not isinstance(value, expected):
+    # Tam türü tutan değer, en sık görülen durumdur.
+    if type(value) is not expected and not isinstance(value, expected):
         raise DocumentValueError(f"Beklenmeyen tür: {type(value).__name__}")
 
 

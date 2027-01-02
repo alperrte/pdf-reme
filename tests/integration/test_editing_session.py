@@ -714,3 +714,27 @@ def test_encrypted_documents_are_refused(source, tmp_path):
 
     with pytest.raises(DocumentRefusedError):
         open_session(locked)
+
+
+def test_searched_text_is_the_text_of_the_page(source):
+    """Arama için okunan metin, ekrandaki sayfanınkiyle aynıdır ve
+    düzenlemeden sonra yenilenir."""
+    with open_session(source) as session:
+        page_id = session.order[0]
+        before = session.page_text(page_id)
+        layout = session.page(page_id).layout
+
+        assert before.text == layout.search_text.text
+        assert before.is_complete
+        # Bu kez bellekteki sayfadan gelir.
+        assert session.page_text(page_id) == before
+
+        session.replace(find(session, "değişmemelidir"), "değişti")
+        after = session.page_text(page_id)
+        assert "değişti" in after.text
+        assert "değişmemelidir" not in after.text
+
+        with pytest.raises(_Cancelled):
+            session.page_text(
+                session.order[1], check_cancelled=_cancel_after(0)
+            )

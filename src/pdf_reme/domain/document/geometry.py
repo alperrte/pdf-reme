@@ -31,6 +31,14 @@ class Point:
     y: float
 
     def __post_init__(self) -> None:
+        # Bir sayfada milyonlarca nokta kurulur.
+        if (
+            type(self.x) is float
+            and type(self.y) is float
+            and math.isfinite(self.x + self.y)
+        ):
+            return
+
         object.__setattr__(self, "x", finite_number(self.x))
         object.__setattr__(self, "y", finite_number(self.y))
 
@@ -47,16 +55,30 @@ class Matrix:
     f: float
 
     def __post_init__(self) -> None:
+        # Her yazma komutu en az iki matris kurar.
+        if (
+            type(self.a) is float
+            and type(self.b) is float
+            and type(self.c) is float
+            and type(self.d) is float
+            and type(self.e) is float
+            and type(self.f) is float
+            and math.isfinite(
+                self.a + self.b + self.c + self.d + self.e + self.f
+            )
+        ):
+            return
+
         for name in ("a", "b", "c", "d", "e", "f"):
             object.__setattr__(self, name, finite_number(getattr(self, name)))
 
     @classmethod
     def identity(cls) -> "Matrix":
-        return cls(1, 0, 0, 1, 0, 0)
+        return cls(1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
 
     @classmethod
     def translation(cls, x: float, y: float) -> "Matrix":
-        return cls(1, 0, 0, 1, x, y)
+        return cls(1.0, 0.0, 0.0, 1.0, x, y)
 
     @classmethod
     def scaling(cls, x: float, y: float) -> "Matrix":
@@ -69,6 +91,17 @@ class Matrix:
         cos, sin = math.cos(angle), math.sin(angle)
 
         return cls(cos, sin, -sin, cos, 0, 0)
+
+    def moved(self, x: float, y: float) -> "Matrix":
+        """`Matrix.translation(x, y) @ self`, tek matris kurarak."""
+        return Matrix(
+            self.a,
+            self.b,
+            self.c,
+            self.d,
+            x * self.a + y * self.c + self.e,
+            x * self.b + y * self.d + self.f,
+        )
 
     def __matmul__(self, other: "Matrix") -> "Matrix":
         return Matrix(
@@ -198,6 +231,14 @@ class Quad:
     top_left: Point
 
     def __post_init__(self) -> None:
+        if (
+            type(self.bottom_left) is Point
+            and type(self.bottom_right) is Point
+            and type(self.top_right) is Point
+            and type(self.top_left) is Point
+        ):
+            return
+
         for corner in self.corners:
             require_type(corner, Point)
 

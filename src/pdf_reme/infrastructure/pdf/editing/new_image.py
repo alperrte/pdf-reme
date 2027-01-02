@@ -17,6 +17,7 @@ from pikepdf import Array, Dictionary, Name
 from PIL import Image, ImageChops, ImageCms
 
 from pdf_reme.application.editing.images import (
+    MAX_IMAGE_PIXELS,
     ImageFormat,
     NewImage,
     Picture,
@@ -27,7 +28,6 @@ from pdf_reme.application.editing.refusal import (
 )
 from pdf_reme.domain.document.geometry import Matrix
 
-MAX_IMAGE_PIXELS = 64_000_000
 MAX_IMAGE_BYTES = 128 * 1024 * 1024
 # Önizlemede ve sürüklerken gösterilen resmin en uzun kenarı.
 PICTURE_SIDE = 1024

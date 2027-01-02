@@ -1,6 +1,7 @@
 from PySide6.QtCore import QMimeData, QPoint, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QDrag, QPainter
 from PySide6.QtWidgets import (
+    QAbstractButton,
     QApplication,
     QScrollArea,
     QVBoxLayout,
@@ -89,9 +90,10 @@ class ReorderableRowList(QWidget):
         self._apply_row_cursors()
 
     def set_rows(self, rows: list[QWidget]) -> None:
-        """Satırları yeniler; liste kaydırma konumu korunur."""
+        """Satırları yeniler; kaydırma konumu ve klavye odağı korunur."""
         bar = self._scroll_bar()
         scroll = bar.value() if bar is not None else 0
+        focused = self._focused_button()
 
         for row in self._rows:
             row.removeEventFilter(self)
@@ -111,10 +113,38 @@ class ReorderableRowList(QWidget):
 
         self._apply_row_cursors()
 
+        if focused is not None:
+            self._focus_again(*focused)
+
         if bar is not None:
             bar.setValue(scroll)
 
             QTimer.singleShot(0, lambda: bar.setValue(scroll))
+
+    def _focused_button(self) -> tuple[int, str] | None:
+        """Odaktaki satır düğmesinin satırı ve ekran okuyucudaki adı."""
+        for index, row in enumerate(self._rows):
+            for button in row.findChildren(QAbstractButton):
+                if button.hasFocus():
+                    return index, button.accessibleName()
+
+        return None
+
+    def _focus_again(self, index: int, name: str) -> None:
+        """Yeni satırlarda aynı adlı düğme; dosya taşındıysa onunla gider."""
+        for row in self._rows[index : index + 1] + self._rows:
+            buttons = row.findChildren(QAbstractButton)
+            same = [b for b in buttons if b.accessibleName() == name]
+
+            if same:
+                # En üste taşınan dosyanın "yukarı" düğmesi artık kapalıdır.
+                open_ones = [b for b in same + buttons if b.isEnabled()]
+                row.show()
+
+                if open_ones:
+                    open_ones[0].setFocus()
+
+                return
 
     # ------------------------------------------------------------------
     # Sürükleme başlatma

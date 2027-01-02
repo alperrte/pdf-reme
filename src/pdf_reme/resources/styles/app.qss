@@ -2349,6 +2349,13 @@ QPushButton[navButton="true"][compact="true"] {
     font-weight: 500;
 }
 
+#editorKeys {
+    color: #172033;
+    background-color: transparent;
+    font-size: 13px;
+    font-weight: 600;
+}
+
 #editorNote {
     background-color: #FFF4EC;
     color: #8A3414;
@@ -2543,6 +2550,7 @@ QComboBox#editorField::down-arrow {
 }
 
 #appRoot[theme="dark"] #editorPrimary {
+    color: #FFFFFF;
     background-color: #2563EB;
 }
 
@@ -2568,7 +2576,8 @@ QComboBox#editorField::down-arrow {
     color: #E6EAF2;
 }
 
-#appRoot[theme="dark"] #editorText {
+#appRoot[theme="dark"] #editorText,
+#appRoot[theme="dark"] #editorKeys {
     color: #E6EAF2;
 }
 

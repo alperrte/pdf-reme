@@ -101,9 +101,17 @@ class PageContent:
                 raise DocumentValueError("Sayfa içeriği demet olmalıdır.")
 
             for item in items:
-                require_type(item, expected)
+                if type(item) is not expected:
+                    require_type(item, expected)
 
-                if item.source is not None and item.source.page != self.page:
+                source = item.source
+
+                # Okuyucunun bütün nesneleri aynı referansı paylaşır.
+                if (
+                    source is not None
+                    and source.page is not self.page
+                    and source.page != self.page
+                ):
                     raise DocumentValueError("Nesne başka bir sayfaya ait.")
 
     @property

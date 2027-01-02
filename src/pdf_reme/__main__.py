@@ -32,9 +32,10 @@ _WINDOWS_QT_PLATFORM = "windows:fontengine=gdi"
 _EXTRA_WORD_SPACING = 1
 
 # Arayüz tek bir çizimde defalarca Python'a döner ve her seferinde arka plan
-# işinin sırasını bırakmasını bekler. Varsayılan 5 ms'lik bekleyişler birikip
-# görünür takılma olur.
-_THREAD_SWITCH_SECONDS = 0.001
+# işinin sırasını bırakmasını bekler. Bekleyişler birikip görünür takılma olur.
+# Windows süreyi tam milisaniyeye yuvarlar, en kısa bekleyişi de 15 ms'yi bulur;
+# bir milisaniyenin altı ise beklemeden sıra ister.
+_THREAD_SWITCH_SECONDS = 0.0005
 
 
 def get_app_icon() -> QIcon:
@@ -129,8 +130,6 @@ class Startup(QObject):
             from pdf_reme.presentation.windows.main_window import MainWindow
 
             self._window = MainWindow()
-            # Ön sürüm penceresi kararlı uygulamayla karışmasın.
-            self._window.setWindowTitle(IDENTITY.name)
 
         # Yuva sınırı: hata kaybolmasın, uygulama penceresiz asılı kalmasın.
         except Exception as error:  # noqa: BLE001

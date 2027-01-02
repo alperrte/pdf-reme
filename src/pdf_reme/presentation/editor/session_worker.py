@@ -16,6 +16,7 @@ from pdf_reme.presentation.widgets.task_runner import stop_thread
 
 Work = Callable[[EditingSession, CancelCheck], object]
 Callback = Callable[[object], object]
+Action = Callable[[], object]
 
 
 @dataclass(eq=False)
@@ -26,6 +27,9 @@ class Job:
     # Aynı kanaldaki yeni istek eskisini geçersiz kılar. Kanalsız iş belgeyi
     # değiştirir veya kaydeder ve kendiliğinden iptal edilmez.
     lane: str | None
+    # Verilirse iş arka plandadır: başka bir iş gelince bırakılır ve bu
+    # çağrılır.
+    on_cancelled: Action | None = None
     cancellation: CancellationToken = field(default_factory=CancellationToken)
     result: object = None
     error: Exception | None = None
@@ -101,12 +105,14 @@ class SessionWorker(QObject):
         on_error: Callback | None = None,
         *,
         lane: str | None = None,
+        on_cancelled: Action | None = None,
     ) -> Job:
         """Belgeyi değiştiren iş, okuma isteklerini iptal eder: sonuçları
         eski sayfaya ait olurdu. Gerekiyorsa arayüz yeniden ister."""
         was_busy = self.is_busy
         self.cancel_lanes(lane)
-        job = Job(work, on_done, on_error, lane)
+        self._stop_background()
+        job = Job(work, on_done, on_error, lane, on_cancelled)
         self._waiting.append(job)
         self._thread.add(job)
         self._report_busy(was_busy)
@@ -117,6 +123,11 @@ class SessionWorker(QObject):
         """`lane` kanalındaki, verilmezse bütün kanallardaki istekler."""
         for job in self._waiting:
             if job.lane is not None and lane in (None, job.lane):
+                job.cancellation.cancel()
+
+    def _stop_background(self) -> None:
+        for job in self._waiting:
+            if job.on_cancelled is not None:
                 job.cancellation.cancel()
 
     def close(self) -> None:
@@ -152,6 +163,9 @@ class SessionWorker(QObject):
             job.cancellation.is_cancelled
             or isinstance(job.error, CompressionCancelled)
         ):
+            if job.on_cancelled is not None:
+                job.on_cancelled()
+
             return
 
         if job.error is None:

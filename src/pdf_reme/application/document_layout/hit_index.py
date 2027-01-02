@@ -2,9 +2,14 @@
 harflere bakılmaz."""
 
 import math
+from array import array
+from collections.abc import Sequence
 from statistics import median
 
-from pdf_reme.application.document_layout.placement import PlacedGlyph
+from pdf_reme.application.document_layout.placement import (
+    PlacedGlyph,
+    PlacedGlyphs,
+)
 
 # Hücre kenarı, ortanca yazı boyunun katı; ekran birimi.
 _CELL_SIZES = 2.0
@@ -16,31 +21,33 @@ _EDGE_TOLERANCE = 1e-6
 
 
 class HitIndex:
-    def __init__(self, items: list[PlacedGlyph]) -> None:
-        sizes = [item.size for item in items]
+    def __init__(self, placed: PlacedGlyphs, numbers: Sequence[int]) -> None:
+        self._placed = placed
+        sizes = [placed[number].size for number in numbers]
         self._cell = max(
             _MIN_CELL, _CELL_SIZES * median(sizes) if sizes else 0.0
         )
-        self._cells: dict[tuple[int, int], list[PlacedGlyph]] = {}
-        self._large: list[PlacedGlyph] = []
+        # Hücredeki harflerin `placed` içindeki sırası.
+        self._cells: dict[tuple[int, int], array[int]] = {}
+        self._large = array("i")
 
-        for item in items:
-            self._add(item)
+        for number in numbers:
+            self._add(number, placed[number])
 
     def at(self, x: float, y: float) -> list[PlacedGlyph]:
         """Noktanın üstünde kaldığı harfler."""
         near = self._cells.get(
-            (math.floor(x / self._cell), math.floor(y / self._cell)), []
+            (math.floor(x / self._cell), math.floor(y / self._cell)), ()
         )
 
         return [
             item
             for group in (near, self._large)
-            for item in group
+            for item in map(self._placed.__getitem__, group)
             if _covers(item, x, y)
         ]
 
-    def _add(self, item: PlacedGlyph) -> None:
+    def _add(self, number: int, item: PlacedGlyph) -> None:
         stretch = _stretch(item)
         base_x, base_y = item.base_x * stretch, item.base_y * stretch
         xs = (0.0, base_x, item.up_x, base_x + item.up_x)
@@ -49,12 +56,14 @@ class HitIndex:
         rows = self._span(item.left_y + min(ys), item.left_y + max(ys))
 
         if len(columns) * len(rows) > _MAX_CELLS:
-            self._large.append(item)
+            self._large.append(number)
             return
 
         for column in columns:
             for row in rows:
-                self._cells.setdefault((column, row), []).append(item)
+                self._cells.setdefault(
+                    (column, row), array("i")
+                ).append(number)
 
     def _span(self, low: float, high: float) -> range:
         return range(

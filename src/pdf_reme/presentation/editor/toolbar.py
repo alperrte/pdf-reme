@@ -22,6 +22,11 @@ from pdf_reme.presentation.editor.controls import (
 )
 from pdf_reme.presentation.editor.page_view import Tool
 from pdf_reme.presentation.editor.palette import tones
+from pdf_reme.presentation.editor.shortcuts import (
+    Command,
+    key_label,
+    with_key,
+)
 from pdf_reme.presentation.stylesheet import scaled_text
 from pdf_reme.presentation.theme import get_theme_manager
 
@@ -62,6 +67,8 @@ class Toolbar(QFrame):
     zoom_chosen = Signal(float)
     fit_page_requested = Signal()
     fit_width_requested = Signal()
+    search_requested = Signal()
+    help_requested = Signal()
     save_requested = Signal()
 
     def __init__(self) -> None:
@@ -79,13 +86,13 @@ class Toolbar(QFrame):
             "fa5s.reply",
             "edit.undo",
             self.undo_requested.emit,
-            shortcut="Ctrl+Z",
+            shortcut=key_label(Command.UNDO),
         )
         self._redo = ToolButton(
             "fa5s.share",
             "edit.redo",
             self.redo_requested.emit,
-            shortcut="Ctrl+Y",
+            shortcut=key_label(Command.REDO),
         )
         self._tools = {
             tool: ToolButton(
@@ -104,11 +111,18 @@ class Toolbar(QFrame):
             tip_key="edit.pages.tip",
             is_checkable=True,
         )
+        self._search = ToolButton(
+            "fa5s.search",
+            "edit.search.title",
+            self.search_requested.emit,
+            shortcut=key_label(Command.FIND),
+            is_checkable=True,
+        )
         self._zoom_out = ToolButton(
             "fa5s.minus",
             "edit.zoom.out",
             lambda: self.zoom_stepped.emit(-1),
-            shortcut="Ctrl+-",
+            shortcut=key_label(Command.ZOOM_OUT),
         )
         self._percent = QToolButton()
         self._percent.setObjectName("editorTool")
@@ -118,10 +132,13 @@ class Toolbar(QFrame):
             "fa5s.plus",
             "edit.zoom.in",
             lambda: self.zoom_stepped.emit(1),
-            shortcut="Ctrl++",
+            shortcut=key_label(Command.ZOOM_IN),
         )
         self._fit_page = ToolButton(
-            "fa5s.compress", "edit.zoom.fit_page", self.fit_page_requested.emit
+            "fa5s.compress",
+            "edit.zoom.fit_page",
+            self.fit_page_requested.emit,
+            shortcut=key_label(Command.FIT_PAGE),
         )
         self._fit_width = ToolButton(
             "fa5s.arrows-alt-h",
@@ -168,6 +185,8 @@ class Toolbar(QFrame):
 
         row.addWidget(self._pages)
         row.addStretch()
+        row.addWidget(self._search)
+        row.addSpacing(4)
 
         for widget in (
             self._zoom_out,
@@ -204,6 +223,9 @@ class Toolbar(QFrame):
         ):
             widget.setEnabled(not is_managing)
 
+    def show_search(self, *, is_open: bool) -> None:
+        self._search.setChecked(is_open)
+
     def allow_content(self, is_allowed: bool) -> None:
         for tool in (Tool.EDIT, Tool.ADD, Tool.IMAGE):
             self._tools[tool].setEnabled(is_allowed)
@@ -231,7 +253,9 @@ class Toolbar(QFrame):
         self._percent.setAccessibleName(tr("edit.zoom.choose"))
         self.save.setFixedHeight(tool_height())
         self.save.setText(f"  {tr('edit.save.button')}")
-        self.save.setToolTip(f"{tr('edit.save.title')} (Ctrl+S)")
+        self.save.setToolTip(
+            f"{tr('edit.save.title')} ({key_label(Command.SAVE)})"
+        )
         self._refresh_save()
         self._adapt()
 
@@ -241,6 +265,11 @@ class Toolbar(QFrame):
             if self.save.isEnabled()
             else tool_icon("fa5s.save", tones().muted)
         )
+
+    def minimumSizeHint(self) -> QSize:
+        # Yerleşim, genişlik belli olunca seçilir; o ana kadarki geniş hali
+        # dar pencereyi büyütmesin.
+        return QSize(0, super().minimumSizeHint().height())
 
     def resizeEvent(self, event: object) -> None:
         super().resizeEvent(event)
@@ -275,10 +304,16 @@ class Toolbar(QFrame):
 
     def _fill_document_menu(self, menu: QMenu) -> None:
         menu.addAction(
-            f"{tr('edit.open_other')}\tCtrl+O", self.open_requested.emit
+            with_key(tr("edit.open_other"), Command.OPEN),
+            self.open_requested.emit,
         )
         menu.addAction(
             tr("edit.open_from_library"), self.library_requested.emit
+        )
+        menu.addSeparator()
+        menu.addAction(
+            with_key(tr("edit.keys.title"), Command.HELP),
+            self.help_requested.emit,
         )
         menu.addSeparator()
         menu.addAction(tr("edit.close_document"), self.close_requested.emit)
@@ -301,14 +336,17 @@ class Toolbar(QFrame):
 
         for text, run in (
             (
-                f"{tr('edit.zoom.in')}\tCtrl++",
+                with_key(tr("edit.zoom.in"), Command.ZOOM_IN),
                 lambda: self.zoom_stepped.emit(1),
             ),
             (
-                f"{tr('edit.zoom.out')}\tCtrl+-",
+                with_key(tr("edit.zoom.out"), Command.ZOOM_OUT),
                 lambda: self.zoom_stepped.emit(-1),
             ),
-            (tr("edit.zoom.fit_page"), self.fit_page_requested.emit),
+            (
+                with_key(tr("edit.zoom.fit_page"), Command.FIT_PAGE),
+                self.fit_page_requested.emit,
+            ),
             (tr("edit.zoom.fit_width"), self.fit_width_requested.emit),
         ):
             menu.addAction(text, run).setEnabled(self._percent.isEnabled())

@@ -1,5 +1,5 @@
 APP_NAME = "PDF-REME"
-APP_VERSION = "2.0.0-alpha.2"
+APP_VERSION = "2.0.0-beta.1"
 
 GITHUB_REPO = "alperrte/pdf-reme"
 GITHUB_URL = f"https://github.com/{GITHUB_REPO}"

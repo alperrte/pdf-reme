@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QPushButton, QWidget
 from pdf_reme.presentation.editor.controls import (
     Action,
     ToolButton,
+    announce,
     repolish,
     tr,
     value_label,
@@ -29,7 +30,7 @@ class Notice(QFrame):
         self._buttons: list[QPushButton] = []
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
-        self._timer.timeout.connect(self.hide)
+        self._timer.timeout.connect(self._expire)
 
         self._row = QHBoxLayout(self)
         self._row.setContentsMargins(14, 6, 6, 6)
@@ -65,7 +66,6 @@ class Notice(QFrame):
         repolish(self)
         repolish(self._text)
         self._text.setText(text)
-        self._text.setAccessibleName(text)
 
         for index, (key, run) in enumerate(actions):
             button = QPushButton(tr(key))
@@ -80,6 +80,7 @@ class Notice(QFrame):
         self._timer.start(
             _SHOWN_WITH_ACTIONS_MS if actions else _SHOWN_MS
         )
+        announce(self, text, is_urgent=is_warning)
 
     def enterEvent(self, _event: object) -> None:
         self._timer.stop()
@@ -92,6 +93,13 @@ class Notice(QFrame):
             self._place()
 
         return super().eventFilter(watched, event)
+
+    def _expire(self) -> None:
+        # Klavyeyle düğmesine gelinmiş bildirim elin altından kaybolmaz.
+        if self.isAncestorOf(self.window().focusWidget()):
+            self._timer.start(_SHOWN_MS)
+        else:
+            self.hide()
 
     def _place(self) -> None:
         room = self.parentWidget()

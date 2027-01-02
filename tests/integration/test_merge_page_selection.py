@@ -24,7 +24,8 @@ app_paths.get_app_data_dir = lambda: data
 
 from PySide6.QtCore import QCoreApplication, QMimeData, QPoint, QPointF, Qt
 from PySide6.QtGui import QDragEnterEvent, QDragMoveEvent, QDropEvent
-from PySide6.QtWidgets import QApplication
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QAbstractButton, QApplication
 
 app = QApplication(sys.argv)
 
@@ -171,3 +172,60 @@ def _run(scenario: str, tmp_path: Path) -> None:
 
 def test_merge_page_checkbox_selection_and_remove_selected(tmp_path):
     _run(SCENARIO, tmp_path)
+
+
+KEYBOARD_SCENARIO = r"""
+page = MergePage()
+page.resize(1000, 700)
+page.show()
+page.activateWindow()
+pump(200)
+page._add_paths([make_pdf(f"{k}.pdf") for k in "ABC"])
+pump(300)
+
+
+def press(key):
+    QTest.keyClick(QApplication.focusWidget(), key)
+    pump(50)
+
+
+def tab_to(widget):
+    for _ in range(40):
+        if QApplication.focusWidget() is widget:
+            return
+        press(Qt.Key.Key_Tab)
+    raise AssertionError("Tab ile ulaşılamadı")
+
+
+page._name_input.setFocus()
+rows = lambda: page._file_list.rows
+tab_to(checkbox(rows()[1]))
+
+# Satırlar her işarette yeniden kurulur; odak aynı kutuda kalır.
+for expected in (True, False, True):
+    press(Qt.Key.Key_Space)
+    assert checkbox(rows()[1]).isChecked() is expected
+    assert checkbox(rows()[1]).hasFocus()
+
+# Yukarı taşınan dosyanın düğmesi odağı onunla taşır.
+up = next(
+    b for b in rows()[2].findChildren(QAbstractButton)
+    if b.isEnabled() and not isinstance(b, SelectionCheck)
+)
+up_name = up.accessibleName()
+tab_to(up)
+press(Qt.Key.Key_Space)
+assert [Path(p).stem for p in page._paths] == list("ACB")
+assert QApplication.focusWidget().accessibleName() == up_name
+assert rows()[1].isAncestorOf(QApplication.focusWidget())
+press(Qt.Key.Key_Space)
+assert [Path(p).stem for p in page._paths] == list("CAB")
+assert rows()[0].isAncestorOf(QApplication.focusWidget())
+assert QApplication.focusWidget().isEnabled()
+
+print("SCENARIO OK")
+"""
+
+
+def test_the_merge_list_is_usable_with_the_keyboard(tmp_path):
+    _run(KEYBOARD_SCENARIO, tmp_path)

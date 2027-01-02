@@ -26,7 +26,7 @@ FLAGS_DIR = (
     Path(__file__).resolve().parents[2] / "resources" / "images" / "flags"
 )
 
-_WIDTH = 296
+SIDEBAR_WIDTH = 296
 _NAV_BUTTON_HEIGHT = 44
 _MARGINS = 14, 8, 14, 16
 _NAV_SPACING = 2
@@ -324,7 +324,7 @@ class Sidebar(QFrame):
 
     def apply_theme(self) -> None:
         self.setFixedWidth(
-            _COMPACT_WIDTH if self._is_compact else scaled_text(_WIDTH)
+            _COMPACT_WIDTH if self._is_compact else scaled_text(SIDEBAR_WIDTH)
         )
 
         for key, button in self._buttons.items():

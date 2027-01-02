@@ -41,39 +41,44 @@ def test_drawn_space_is_hit_but_is_no_word():
     assert page.word_at(at(50, 1)) is None
 
 
-def test_select_range_takes_text_between_points():
+def test_selection_takes_text_between_points():
     run = write("alpha beta gamma", 50, 700)
     page = layout(run)
 
-    selection = page.select_range(at(50, 12), at(50, 6))
+    selection = page.select_between(at(50, 12), at(50, 6))
 
     assert selection.glyphs == tuple(run[6:13])
 
 
-def test_select_range_drops_spaces_at_the_ends():
+def test_selection_drops_spaces_at_the_ends():
     run = write("ab cd", 50, 700)
 
-    selection = layout(run).select_range(at(50, 1), at(50, 2))
+    selection = layout(run).select_between(at(50, 1), at(50, 2))
 
     assert selection.glyphs == (run[1],)
 
 
-def test_select_range_of_only_a_space_is_nothing():
+def test_selection_of_only_a_space_is_nothing():
     page = layout(write("a b", 50, 700))
 
-    assert page.select_range(at(50, 1), at(50, 1)) is None
+    assert page.select_between(at(50, 1), at(50, 1)) is None
 
 
-def test_select_range_across_lines_or_columns_is_nothing():
-    page = layout(
-        write("first", 50, 700),
-        write("second", 50, 688),
-        write("column", 300, 700),
+def test_selection_across_lines_follows_the_reading_order():
+    first = write("first", 50, 700)
+    second = write("second", 50, 688)
+    column = write("column", 300, 700)
+    page = layout(first, second, column)
+
+    assert page.select_between(at(50, 1), at(50, 0, y=688)).glyphs == (
+        *first[1:],
+        second[0],
     )
-
-    assert page.select_range(at(50, 0), at(50, 0, y=688)) is None
-    assert page.select_range(at(50, 0), at(300, 0)) is None
-    assert page.select_range(at(50, 0), Point(500, 100)) is None
+    assert page.select_between(at(50, 0), at(300, 0)).glyphs == (
+        *first,
+        *second,
+        column[0],
+    )
 
 
 def test_find_returns_every_occurrence_in_display_order():

@@ -1,6 +1,7 @@
 """Harflerin ekran uzayındaki yeri, görünürlüğü ve üst üste çizilenleri."""
 
 import math
+from array import array
 from collections.abc import Callable, Iterable
 from typing import NamedTuple
 
@@ -47,13 +48,41 @@ class PlacedGlyph(NamedTuple):
     is_space: bool
 
 
+class PlacedGlyphs:
+    """Yerleşmiş harfler, sayıları tek dizide: 200.000 harf ayrı nesneler
+    olarak 100 MiB'den fazla tutar."""
+
+    _WIDTH = len(PlacedGlyph._fields) - 1
+
+    def __init__(self, items: Iterable[PlacedGlyph]) -> None:
+        self._glyphs: list[Glyph] = []
+        self._values = array("d")
+
+        for item in items:
+            self._glyphs.append(item.glyph)
+            self._values.extend(item[1:])
+
+    def __len__(self) -> int:
+        return len(self._glyphs)
+
+    def __getitem__(self, number: int) -> PlacedGlyph:
+        at = number * self._WIDTH
+        order, *values, is_space = self._values[at : at + self._WIDTH]
+
+        return PlacedGlyph(
+            self._glyphs[number], int(order), *values, bool(is_space)
+        )
+
+
 def place_glyphs(
     content: PageContent, check_cancelled: Callable[[], None]
-) -> tuple[list[PlacedGlyph], list[Glyph]]:
-    """Görünen harfler ve görünmeyenler; ikisi de çizim sırasında."""
+) -> tuple[list[PlacedGlyph], list[PlacedGlyph], list[Glyph]]:
+    """Görünen harfler, görünmez yazılanlar ve ekranda olmayanların tamamı;
+    üçü de çizim sırasında. Görünmez yazı, taranmış sayfanın metnidir."""
     matrix = content.geometry.to_display
     width, height = content.geometry.display_size
     visible: list[PlacedGlyph] = []
+    unseen: list[PlacedGlyph] = []
     hidden: list[Glyph] = []
 
     for order, glyph in enumerate(content.glyphs):
@@ -62,17 +91,23 @@ def place_glyphs(
 
         placed = _place(glyph, order, matrix)
 
+        mode = glyph.style.rendering_mode
+
         if (
             placed is None
-            or glyph.style.rendering_mode in _UNSEEN_MODES
             or EditabilityReason.HIDDEN_LAYER in glyph.reasons
             or not _is_on_page(placed, width, height)
         ):
             hidden.append(glyph)
+        elif mode in _UNSEEN_MODES:
+            hidden.append(glyph)
+
+            if mode is TextRenderingMode.INVISIBLE:
+                unseen.append(placed)
         else:
             visible.append(placed)
 
-    return visible, hidden
+    return visible, unseen, hidden
 
 
 def _place(glyph: Glyph, order: int, matrix) -> PlacedGlyph | None:

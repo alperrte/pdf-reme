@@ -61,11 +61,14 @@ def _local_pdf_from_mime(mime_data: QMimeData) -> str | None:
     return None
 
 
-def _inspect(path: str, resolved: str) -> backend_gateway.PdfInfo:
+def _inspect(
+    path: str, resolved: str, resolver: EncryptedPdfResolver
+) -> backend_gateway.PdfInfo:
     """Ayrık imza, şifresi çözülmüş kopyanın değil özgün dosyanın yanındadır."""
     return replace(
         call_in_background(backend_gateway.inspect_pdf, resolved),
         detached_signature=backend_gateway.detached_signature_name(path),
+        allows_copying=resolver.allows_copying(path),
     )
 
 
@@ -274,7 +277,7 @@ class EditPage(QWidget):
             if resolved is None:
                 return
 
-            info = _inspect(path, resolved)
+            info = _inspect(path, resolved, resolver)
         except backend_gateway.OperationError as error:
             resolver.clear()
             self._show_error(error)
@@ -334,6 +337,7 @@ class EditPage(QWidget):
         self._drop_workspace()
 
         workspace = EditorWorkspace(worker, state, path.name, self)
+        workspace.allows_copying = info.allows_copying
         workspace.main_menu_requested.connect(self._toggle_menu)
         workspace.open_requested.connect(self._pick_file)
         workspace.library_requested.connect(self._pick_from_library)
@@ -345,9 +349,10 @@ class EditPage(QWidget):
             self.document_open_requested
         )
         self._workspace = workspace
+        # Menü önce daralır; yoksa iki geniş parça dar pencereyi büyütür.
+        self.compact_menu_changed.emit(self.wants_compact_menu)
         self._stack.addWidget(workspace)
         self._stack.setCurrentWidget(workspace)
-        self.compact_menu_changed.emit(self.wants_compact_menu)
 
         self._sources = [info]
         self._show_save_warning()
@@ -413,7 +418,7 @@ class EditPage(QWidget):
             if resolved is None:
                 return
 
-            info = _inspect(path, resolved)
+            info = _inspect(path, resolved, self._resolver)
         except backend_gateway.OperationError as error:
             self._show_error(error)
             return
@@ -437,6 +442,9 @@ class EditPage(QWidget):
     def _on_inserted(
         self, workspace: EditorWorkspace, info: backend_gateway.PdfInfo
     ) -> None:
+        # Kopyalanması yasak belgenin sayfaları da artık bu belgededir.
+        workspace.allows_copying &= info.allows_copying
+
         if info not in self._sources:
             self._sources.append(info)
             self._show_save_warning()

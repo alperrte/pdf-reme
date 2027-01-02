@@ -186,11 +186,14 @@ class PageStrip(QFrame):
         refresh_controls(self)
         self.pages.setAccessibleName(tr("edit.pages.list"))
         self.pages.refresh()
+        self._apply_fold()
 
     def _apply_fold(self) -> None:
         self._open.setVisible(not self._is_folded)
         self._folded.setVisible(self._is_folded)
-        self.setFixedWidth(_FOLDED_WIDTH if self._is_folded else _STRIP_WIDTH)
+        self.setFixedWidth(
+            scaled_text(_FOLDED_WIDTH if self._is_folded else _STRIP_WIDTH)
+        )
 
 
 class PageGrid(QFrame):

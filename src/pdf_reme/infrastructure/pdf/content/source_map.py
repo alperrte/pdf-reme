@@ -29,15 +29,20 @@ class ContentStreams:
     def span(self, start: int, end: int) -> ContentSpan:
         """Birleşik içerikteki [start, end) aralığının özgün yeri. Bitiş, son
         baytın bulunduğu akışta yazılır; sonraki akışın başında değil."""
-        last = self._position(end - 1)
+        if len(self._streams) == 1 and 0 <= start < end <= len(self.data):
+            return ContentSpan(StreamPosition(0, start), StreamPosition(0, end))
+
+        stream, offset = self._position(end - 1)
 
         return ContentSpan(
-            self._position(start),
-            StreamPosition(last.stream, last.offset + 1),
+            StreamPosition(*self._position(start)),
+            StreamPosition(stream, offset + 1),
         )
 
     def crosses_streams(self, start: int, end: int) -> bool:
-        return self._stream_at(start) != self._stream_at(end - 1)
+        return len(self._streams) > 1 and (
+            self._stream_at(start) != self._stream_at(end - 1)
+        )
 
     def pieces(self, span: ContentSpan) -> tuple[bytes, ...]:
         """Aralığın özgün baytları; geçtiği her akış için bir parça."""
@@ -61,7 +66,8 @@ class ContentStreams:
     def _stream_at(self, position: int) -> int:
         return bisect_right(self._starts, position) - 1
 
-    def _position(self, position: int) -> StreamPosition:
+    def _position(self, position: int) -> tuple[int, int]:
+        """Akışın sırası ve baytın oradaki yeri."""
         index = self._stream_at(position)
         offset = position - self._starts[index]
 
@@ -70,4 +76,4 @@ class ContentStreams:
         if offset >= len(self._streams[index]):
             raise ValueError("Konum hiçbir akışa ait değil.")
 
-        return StreamPosition(index, offset)
+        return index, offset

@@ -141,3 +141,30 @@ def test_closing_cancels_the_running_job_and_closes_the_session(
 
     assert opened[0].is_closed
     assert results == []
+
+
+def test_background_job_makes_way_for_every_other_one(worker):
+    """Belgeyi değiştirmeyen istek de arka plandaki aramayı bekletmez."""
+    started, results, left = threading.Event(), [], []
+
+    def search(_session, check_cancelled):
+        started.set()
+
+        while True:
+            check_cancelled()
+            time.sleep(0.001)
+
+    worker.submit(
+        search,
+        results.append,
+        results.append,
+        lane="search",
+        on_cancelled=lambda: left.append("search"),
+    )
+    assert started.wait(WAIT_SECONDS)
+    worker.submit(lambda *_: "page", results.append, lane="pages")
+
+    wait(lambda: results)
+
+    assert left == ["search"]
+    assert results == ["page"]

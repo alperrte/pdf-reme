@@ -156,6 +156,7 @@ Every tool works without the internet, and documents are not sent to any service
 | V1.5.4 | Complete | Security updates and stronger document protection |
 | V2.0.0-alpha.1 | Preview available | Change, add and delete text, on the same screen as pages |
 | V2.0.0-alpha.2 | Preview available | Add, replace, move, crop and delete images |
+| V2.0.0-beta.1 | In development | Search, text and image clipboard, full keyboard use and speed |
 | V2 | In development | PDF to Office conversion comes next |
 | V3 | Planned | Translation and digital signatures |
 | V4 | Planned | AI that works offline |

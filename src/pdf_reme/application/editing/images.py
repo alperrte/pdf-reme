@@ -13,6 +13,8 @@ from pdf_reme.domain.document.source import PageReference
 UNIT_SQUARE = Box(0, 0, 1, 1)
 # Konabilecek en küçük görselin kenarı, punto.
 MIN_IMAGE_SIDE = 1.0
+# Eklenebilecek en büyük görsel.
+MAX_IMAGE_PIXELS = 64_000_000
 
 
 class ImageAction(Enum):
