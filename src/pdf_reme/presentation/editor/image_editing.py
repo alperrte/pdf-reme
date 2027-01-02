@@ -164,7 +164,7 @@ class ImageEditing(QObject):
         self._copied: (
             tuple[PageId | None, NewImage, ImagePlacement] | None
         ) = None
-        self._copied_mark = b""
+        self.copied_mark = b""
         # Belgenin sahibi içeriğin kopyalanmasını yasaklamış olabilir.
         self.allows_copying = True
 
@@ -818,7 +818,7 @@ class ImageEditing(QObject):
             # Öbür belge ve programlar görselin sayfada görünen halini alır.
             if clipboard.write_image(ghost_of(picture), mark):
                 self._copied = source_id, image, draft.placement
-                self._copied_mark = mark
+                self.copied_mark = mark
                 then()
             else:
                 self.copy_failed.emit("edit.notice.copy_failed")
@@ -833,7 +833,7 @@ class ImageEditing(QObject):
 
         path = local_image(mime)
 
-        if self._copied and self._copied_mark == mime.data(
+        if self._copied and self.copied_mark == mime.data(
             clipboard.IMAGE_MARK
         ):
             self._paste_copied(page_id, *self._copied)

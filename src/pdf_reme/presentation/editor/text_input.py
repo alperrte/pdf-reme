@@ -174,6 +174,10 @@ class TextInput(QPlainTextEdit):
     def insertFromMimeData(self, source: QMimeData) -> None:
         text = clipboard.plain_text(source).expandtabs()
 
+        if not text:
+            self.paste_reduced.emit("edit.notice.paste_only_text")
+            return
+
         if not self._is_multiline:
             text = " ".join(text.split("\n")).strip()
 

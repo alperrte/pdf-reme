@@ -37,7 +37,7 @@ def read() -> QMimeData:
         if mime.hasFormat(format_):
             copy.setData(format_, mime.data(format_))
 
-    if mime.hasUrls():
+    if _has_files(mime):
         copy.setUrls(mime.urls())
     elif mime.hasFormat(_PLAIN):
         copy.setText(mime.text())
@@ -45,6 +45,11 @@ def read() -> QMimeData:
         copy.setImageData(mime.imageData())
 
     return copy
+
+
+def _has_files(mime: QMimeData) -> bool:
+    """Web bağlantısı dosya değildir; yanında metni de bulunur."""
+    return any(url.isLocalFile() for url in mime.urls())
 
 
 def _content() -> QMimeData:
@@ -55,7 +60,7 @@ def _content() -> QMimeData:
 def plain_text(mime: QMimeData) -> str:
     """Yalnızca düz metin; biçimli içerik işlenmez, dosya yolu metin
     sayılmaz."""
-    if not mime.hasFormat(_PLAIN) or mime.hasUrls():
+    if not mime.hasFormat(_PLAIN) or _has_files(mime):
         return ""
 
     text = mime.text().replace("\r\n", "\n").replace("\r", "\n")

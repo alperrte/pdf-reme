@@ -11,10 +11,12 @@ from editor_app import CTRL, SHIFT, run_in_app
 from image_samples import picture_page, quarters
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, Qt
 from PySide6.QtGui import QAccessible, QImage
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QAbstractButton,
     QAbstractScrollArea,
     QLabel,
+    QPushButton,
     QRadioButton,
     QScrollBar,
     QToolButton,
@@ -98,6 +100,16 @@ def _states(app):
     app.wait(workspace.popover.isVisible, "kaydetme kutusu")
     yield "kaydetme"
     app.key(Qt.Key.Key_Escape)
+    assert app.view.hasFocus()
+
+    # Vazgeçilince odak menüye kaçmaz.
+    app.key(Qt.Key.Key_S, CTRL)
+    app.wait(workspace.popover.isVisible, "kaydetme kutusu")
+    QTest.keyClick(
+        workspace.popover.findChildren(QPushButton)[0], Qt.Key.Key_Space
+    )
+    assert not workspace.popover.isVisible()
+    assert app.view.hasFocus()
 
 
 def _shown(app):

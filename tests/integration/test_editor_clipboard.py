@@ -11,6 +11,7 @@ from image_samples import picture_page, quarters
 from pikepdf import Dictionary, Name
 from PySide6.QtCore import QMimeData, QPointF, Qt, QUrl
 from PySide6.QtGui import QColor, QImage
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 PLACE = (200, 0, 0, 150, 100, 400)
@@ -88,6 +89,14 @@ def _bottom_left(app, page):
         for image in _images(app, page)
         for box in [image.placement.outline.bounds]
     ]
+
+
+def _press(app, *keys):
+    """Arada beklemeden art arda basılan Ctrl kısayolları."""
+    for key in keys:
+        QTest.keyClick(app.qt.focusWidget(), key, CTRL)
+
+    app.settle()
 
 
 # ----------------------------------------------------------------------
@@ -195,6 +204,31 @@ def cut_text(app):
     assert not app.text(page).strip()
 
 
+def test_panel_shortcuts_work_on_the_text_being_written(tmp_path):
+    run_in_app(cut_from_the_panel, tmp_path)
+
+
+def cut_from_the_panel(app):
+    page = _open(app, text_page("Ankara İstanbul Bursa"))
+    workspace, text = app.workspace, app.workspace.text
+    QApplication.clipboard().setText("eski")
+    _select(app, page, "İstanbul")
+    app.type("Bursa")
+    workspace.text_panel._bold.setFocus()
+
+    # Kutuda seçim yokken belgedeki özgün sözcük de kopyalanmaz, silinmez.
+    _press(app, Qt.Key.Key_C, Qt.Key.Key_X)
+    assert _clipboard() == "eski"
+    assert text.is_drafting and app.view.input.toPlainText() == "Bursa"
+    assert app.text(page) == "Ankara İstanbul Bursa"
+
+    app.view.input.selectAll()
+    _press(app, Qt.Key.Key_X)
+    assert _clipboard() == "Bursa"
+    assert text.is_drafting and app.view.input.toPlainText() == ""
+    assert app.text(page) == "Ankara İstanbul Bursa"
+
+
 def test_text_is_pasted_into_a_selection_or_a_new_box(tmp_path):
     run_in_app(paste_text, tmp_path)
 
@@ -260,7 +294,25 @@ def paste_unsupported(app):
         assert not text.is_drafting, content
         assert not images.is_drafting, content
         assert _message(app), content
-        assert not app.state.can_undo
+
+    # Tarayıcıdan kopyalanan bağlantının metni yapıştırılır.
+    link = {"Text": "Bağlantı adı", "Urls": [QUrl("http://127.0.0.1/a")]}
+    _put(**link)
+    app.key(Qt.Key.Key_V, CTRL)
+    app.settle()
+    assert app.view.input.toPlainText() == "Bağlantı adı"
+
+    # Yazarken görsel yapıştırılamaz; nedeni söylenir, yazılan kalır.
+    _put(ImageData=QImage(4, 4, QImage.Format.Format_RGB32))
+    app.key(Qt.Key.Key_V, CTRL)
+    assert _message(app) == _tr("edit.notice.paste_only_text")
+    assert app.view.input.toPlainText() == "Bağlantı adı"
+    app.key(Qt.Key.Key_Escape)
+
+    app.workspace.manage_pages(True)
+    app.key(Qt.Key.Key_V, CTRL)
+    assert _message(app) == _tr("edit.notice.paste_on_page")
+    assert not app.state.can_undo
 
 
 def _unmapped_page(pdf):
@@ -410,6 +462,61 @@ def cut_images(app):
         app.settle()
 
     assert _bottom_left(app, page) == [(100, 400)]
+
+
+def test_an_image_still_being_copied_is_the_one_pasted(tmp_path):
+    run_in_app(paste_without_waiting, tmp_path)
+
+
+def paste_without_waiting(app):
+    from pdf_reme.presentation.editor import clipboard
+
+    page = _open(app, picture_page(("Im0", quarters(), PLACE)))
+    workspace, images = app.workspace, app.workspace.images
+    _images(app, page)
+
+    for first, count in ((Qt.Key.Key_C, 2), (Qt.Key.Key_X, 1)):
+        QApplication.clipboard().setText("eski")
+        _click_image(app, page)
+        app.settle()
+        _press(app, first, Qt.Key.Key_V)
+        assert images.is_drafting and not workspace.text.is_drafting
+        app.key(Qt.Key.Key_Return)
+        app.settle()
+        assert len(_images(app, page)) == count
+        app.key(Qt.Key.Key_Escape)
+
+        while app.state.can_undo:
+            app.key(Qt.Key.Key_Z, CTRL)
+            app.settle()
+
+    # Panoya yazılamayan görselin yerine eskisi de yapıştırılmaz.
+    clipboard.write_image = lambda *_: False
+    QApplication.clipboard().setText("eski")
+    _click_image(app, page)
+    app.settle()
+    _press(app, Qt.Key.Key_X, Qt.Key.Key_V)
+    assert _message(app) == _tr("edit.notice.copy_failed")
+    assert not images.is_drafting and not workspace.text.is_drafting
+    assert len(_images(app, page)) == 1
+
+
+def test_an_image_is_not_duplicated_while_typing_elsewhere(tmp_path):
+    run_in_app(duplicate_from_a_field, tmp_path)
+
+
+def duplicate_from_a_field(app):
+    page = _open(app, picture_page(("Im0", quarters(), PLACE)))
+    _images(app, page)
+    _click_image(app, page)
+    app.settle()
+    _press(app, Qt.Key.Key_F, Qt.Key.Key_D)
+    assert len(_images(app, page)) == 1
+    app.view.setFocus()
+    _press(app, Qt.Key.Key_D)
+    app.key(Qt.Key.Key_Return)
+    app.settle()
+    assert len(_images(app, page)) == 2
 
 
 def test_a_copy_outlives_its_document(tmp_path):

@@ -18,8 +18,10 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
+    QAbstractSpinBox,
     QApplication,
     QHBoxLayout,
+    QLineEdit,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
@@ -297,6 +299,7 @@ class EditorWorkspace(QWidget):
         self.images.failed.connect(self._show_image_error)
         self.images.exported.connect(self._show_exported)
         self.images.copy_failed.connect(self._warn)
+        self.images.copy_failed.connect(self._waiting.clear)
         self.view.input.paste_reduced.connect(self._warn)
         self.view.drag_finished.connect(self._show_selection)
         self.text_panel.close_requested.connect(self._close_panel)
@@ -319,7 +322,7 @@ class EditorWorkspace(QWidget):
             Command.COPY: self.copy,
             Command.CUT: self.cut,
             Command.PASTE: self.paste,
-            Command.DUPLICATE: self.images.duplicate,
+            Command.DUPLICATE: self.duplicate_image,
             Command.SELECT_ALL: self.select_all,
             Command.FIND: self.find,
             Command.FIND_NEXT: lambda: self._find_step(1),
@@ -965,18 +968,28 @@ class EditorWorkspace(QWidget):
         self.images.allows_copying = is_allowed
 
     def copy(self) -> None:
-        if self.images.has_selection:
+        # Panel düğmesi odaktayken de yazılmakta olan metin geçerlidir.
+        if self.text.is_drafting:
+            self.view.input.copy()
+        elif self.images.has_selection:
             self.images.copy()
         elif self.text.has_selection:
             self._copy_text()
 
     def cut(self) -> None:
-        if self.images.has_selection:
+        if self.text.is_drafting:
+            self.view.input.cut()
+        elif self.images.has_selection:
             self.images.cut()
         elif self.text.has_selection and not self.text.can_delete:
             self._warn("edit.notice.cannot_cut")
         elif self.text.has_selection and self._copy_text():
             self.text.delete()
+
+    def duplicate_image(self) -> None:
+        """Arama veya ölçü kutusuna yazarken görsel çoğaltılmaz."""
+        if not isinstance(self.focusWidget(), (QLineEdit, QAbstractSpinBox)):
+            self.images.duplicate()
 
     def _copy_text(self) -> bool:
         """Seçili metnin eksiksiz kopyalandığı kesinse True."""
@@ -1001,10 +1014,13 @@ class EditorWorkspace(QWidget):
         self.notice.show_text(tr(key), is_warning=True)
 
     def paste(self) -> None:
+        if self._is_managing:
+            self._warn("edit.notice.paste_on_page")
+
         if not self._can_add_image:
             return
 
-        mime = clipboard.read()
+        mime, mark = clipboard.read(), self.images.copied_mark
         page, center = self._current_page, self.view.visible_center()
 
         if (
@@ -1014,7 +1030,12 @@ class EditorWorkspace(QWidget):
         ):
             return
 
-        self._run(lambda: self._paste(page, center, mime))
+        def paste() -> None:
+            # Yapıştırma istenirken görsel daha panoya yazılıyor olabilir.
+            is_current = self.images.copied_mark == mark
+            self._paste(page, center, mime if is_current else clipboard.read())
+
+        self._run(paste)
 
     def _paste(self, page: PageId, center: Point, mime: QMimeData) -> None:
         """Hem metin hem görsel sunan program, tablo gibi, metniyle
@@ -1056,8 +1077,7 @@ class EditorWorkspace(QWidget):
 
     def _escape(self) -> None:
         if self.popover.isVisible():
-            self.popover.hide()
-            self.view.setFocus()
+            self.popover.dismiss()
         elif self._has_search_focus:
             self.close_search()
         elif self.view.abort_drag():

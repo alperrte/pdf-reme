@@ -546,6 +546,8 @@
     "edit.notice.paste_cut_short": "Panodaki metin çok uzun; yalnızca başı yapıştırıldı",
     "edit.notice.pasted_plain": "Düz metin olarak yapıştırıldı; panodaki biçimler alınmadı",
     "edit.notice.nothing_to_paste": "Panoda yapıştırılabilecek metin veya görsel yok",
+    "edit.notice.paste_only_text": "Metin yazarken yalnızca metin yapıştırılabilir",
+    "edit.notice.paste_on_page": "Yapıştırmak için önce Sayfalar görünümünden çıkın",
     "edit.message.stale": "Belge bu arada değişti. Metni yeniden seçip tekrar deneyin.",
     "edit.restricted.signed": "Bu belge dijital olarak imzalı. Metni düzenlenemez. Sayfalarını düzenleyip yeni bir PDF olarak kaydedebilirsiniz; yeni dosyada imza geçerli olmaz.",
     "edit.restricted.corrupt": "Bu belgenin yapısı hasarlı olduğu için metni düzenlenemiyor. Sayfalarını düzenleyebilirsiniz.",

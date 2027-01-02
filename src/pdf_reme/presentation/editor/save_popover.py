@@ -74,7 +74,7 @@ class SavePopover(QFrame):
 
         buttons = QHBoxLayout()
         buttons.setSpacing(8)
-        buttons.addWidget(PushButton("edit.cancel", self.hide), 1)
+        buttons.addWidget(PushButton("edit.cancel", self.dismiss), 1)
         buttons.addWidget(
             PushButton("edit.save.confirm", self._submit, is_primary=True), 1
         )
@@ -94,6 +94,10 @@ class SavePopover(QFrame):
         self.place()
         self.raise_()
         self.name.setFocus(Qt.FocusReason.PopupFocusReason)
+
+    def dismiss(self) -> None:
+        self.hide()
+        self.parentWidget().view.setFocus()
 
     def warn(self, message: str) -> None:
         """Her kayıttan önce görünen uyarı; boşsa gizlenir."""
@@ -151,7 +155,7 @@ class SavePopover(QFrame):
             self.show_error(tr("edit.save.name_missing"))
             return
 
-        self.hide()
+        self.dismiss()
         self.save_requested.emit(
             name, self._folder if self._other.isChecked() else None
         )

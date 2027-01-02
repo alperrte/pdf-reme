@@ -546,6 +546,8 @@
     "edit.notice.paste_cut_short": "The text on the clipboard is too long; only the beginning was pasted",
     "edit.notice.pasted_plain": "Pasted as plain text; the formatting on the clipboard was left out",
     "edit.notice.nothing_to_paste": "The clipboard has no text or image to paste",
+    "edit.notice.paste_only_text": "Only text can be pasted while you are typing",
+    "edit.notice.paste_on_page": "Leave the Pages view before pasting",
     "edit.message.stale": "The document has changed in the meantime. Select the text again and retry.",
     "edit.restricted.signed": "This document is digitally signed. Its text can't be edited. You can edit its pages and save them as a new PDF; the signature won't be valid in the new file.",
     "edit.restricted.corrupt": "The structure of this document is damaged, so its text can't be edited. You can still edit its pages.",
