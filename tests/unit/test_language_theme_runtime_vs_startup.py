@@ -2,42 +2,13 @@
 çubuğu anlık geçişi) davranışının, `app_settings`'in kalıcı başlangıç
 varsayılanını ASLA etkilemediğini doğrular -- ve tersi: `app_settings`
 üzerinden yapılan kalıcı değişikliğin, zaten var olan bir yönetici
-örneğinin çalışma zamanı değerini etkilemediğini doğrular. QSettings gerçek
-kayıt defteri yerine tmp'ye yönlendirilir (bkz. `test_app_settings.py`).
+örneğinin çalışma zamanı değerini etkilemediğini doğrular. Her test kendi
+geçici ayar deposuyla başlar (bkz. `conftest.py`).
 """
-
-import pytest
-from PySide6.QtCore import QCoreApplication, QSettings
 
 from pdf_reme.presentation import app_settings
 from pdf_reme.presentation.i18n import LanguageManager
 from pdf_reme.presentation.theme import ThemeManager
-
-
-@pytest.fixture(autouse=True)
-def isolated_settings(tmp_path):
-    old_org = QCoreApplication.organizationName()
-    old_app = QCoreApplication.applicationName()
-    old_format = QSettings.defaultFormat()
-
-    QCoreApplication.setOrganizationName("pdfreme_test")
-    QCoreApplication.setApplicationName("pdfreme_test")
-    QSettings.setDefaultFormat(QSettings.Format.IniFormat)
-    QSettings.setPath(
-        QSettings.Format.IniFormat,
-        QSettings.Scope.UserScope,
-        str(tmp_path),
-    )
-
-    settings_file = QSettings().fileName().replace("\\", "/").lower()
-    assert str(tmp_path).replace("\\", "/").lower() in settings_file
-
-    yield
-
-    QSettings().sync()
-    QSettings.setDefaultFormat(old_format)
-    QCoreApplication.setOrganizationName(old_org)
-    QCoreApplication.setApplicationName(old_app)
 
 
 def test_language_manager_reads_startup_default_on_init():

@@ -4,6 +4,8 @@ from pathlib import Path
 
 from PySide6.QtCore import QStandardPaths
 
+from pdf_reme.shared.paths.app_paths import local_data_override
+
 # Inno Setup'ın kurulum klasörüne yazdığı kaldırıcı.
 _UNINSTALLER_NAME = "unins000.exe"
 
@@ -37,20 +39,22 @@ def installation_kind() -> InstallationKind:
     return InstallationKind.PORTABLE
 
 
-def _standard_dir(location: QStandardPaths.StandardLocation) -> Path:
-    return Path(QStandardPaths.writableLocation(location))
+def _local_dir(location: QStandardPaths.StandardLocation) -> Path:
+    return local_data_override() or Path(
+        QStandardPaths.writableLocation(location)
+    )
 
 
 def updates_dir() -> Path:
     """İndirilen kurulum dosyalarının kullanıcıya özel klasörü."""
     return (
-        _standard_dir(QStandardPaths.StandardLocation.AppLocalDataLocation)
+        _local_dir(QStandardPaths.StandardLocation.AppLocalDataLocation)
         / "updates"
     )
 
 
 def downloads_dir() -> Path:
-    return _standard_dir(QStandardPaths.StandardLocation.DownloadLocation)
+    return _local_dir(QStandardPaths.StandardLocation.DownloadLocation)
 
 
 def bundled_libreoffice_dir() -> Path | None:

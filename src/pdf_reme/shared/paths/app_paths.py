@@ -1,7 +1,10 @@
+import os
 import sys
 from pathlib import Path
 
 from pdf_reme.shared.app_identity import IDENTITY
+
+LOCAL_DATA_ENV = "PDF_REME_LOCAL_DATA_DIR"
 
 
 def get_app_data_dir() -> Path:
@@ -14,6 +17,18 @@ def get_app_data_dir() -> Path:
     raise RuntimeError(
         f"Desteklenmeyen işletim sistemi: {sys.platform}"
     )
+
+
+def local_data_override() -> Path | None:
+    """Ayarlar ve indirilenler için istenen klasör; istenmediyse None.
+
+    Kayıt defteri ve Windows'un bilinen klasörleri HOME'a uymaz. Deneme
+    profiliyle çalıştırılan uygulama, açtığı süreçlerle birlikte bu ortam
+    değişkeni sayesinde kullanıcının gerçek ayarlarına dokunmaz.
+    """
+    folder = os.environ.get(LOCAL_DATA_ENV)
+
+    return Path(folder) if folder else None
 
 
 class AppPaths:

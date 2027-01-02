@@ -107,6 +107,8 @@ def measure(command: list[str], home: Path, idle: float) -> tuple[float, float, 
         **os.environ,
         "HOME": str(home),
         "USERPROFILE": str(home),
+        # Ayarlar kayıt defterine değil, geçici profile yazılır.
+        "PDF_REME_LOCAL_DATA_DIR": str(home),
         "PYTHONUTF8": "1",
     }
     existing = main_windows()

@@ -385,7 +385,7 @@ def trashed():
 program.load_backend()
 assert trashed() == {"eski.pdf", "yeni.pdf"}
 
-QSettings().setValue(
+app_settings._settings().setValue(
     "trash/retention_start", (now - timedelta(days=31)).isoformat()
 )
 program.load_backend()

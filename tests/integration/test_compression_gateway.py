@@ -65,6 +65,7 @@ from pdf_reme.application.compression.errors import (
 )
 from pdf_reme.application.compression.options import CompressionProfile
 from pdf_reme.application.compression.presets import get_preset_options
+from pdf_reme.presentation import app_settings
 from pdf_reme.presentation import backend_gateway as gw
 from pdf_reme.presentation.i18n import get_language_manager
 
@@ -388,7 +389,7 @@ def wait_idle(runner, timeout=60):
 
 
 # Eski kullanıcı ayarı aynen okunur ve değiştirilmez.
-QSettings().setValue("defaults/compress_level", "strong")
+app_settings._settings().setValue("defaults/compress_level", "strong")
 page = CompressPage()
 page.show()
 assert page._level() == "strong"
@@ -433,7 +434,7 @@ wait_idle(page._runner)
 assert len(started) == 1 and len(dialogs) == 1, (started, dialogs)
 documents = gw.fetch_library_documents()
 assert [item.generation_type for item in documents] == ["pdf_compress_strong"]
-assert QSettings().value("defaults/compress_level") == "strong"
+assert app_settings._settings().value("defaults/compress_level") == "strong"
 
 # --- iptal: dosya, kayıt ve diyalog yok ---
 before = outputs()

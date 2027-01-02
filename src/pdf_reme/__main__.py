@@ -129,8 +129,6 @@ class Startup(QObject):
             from pdf_reme.presentation.windows.main_window import MainWindow
 
             self._window = MainWindow()
-            # Ön sürüm penceresi kararlı uygulamayla karışmasın.
-            self._window.setWindowTitle(IDENTITY.name)
 
         # Yuva sınırı: hata kaybolmasın, uygulama penceresiz asılı kalmasın.
         except Exception as error:  # noqa: BLE001
