@@ -6,9 +6,14 @@ sonucu çizer. Belge ancak taslak uygulanınca, tek adımda değişir."""
 import re
 from collections.abc import Callable
 
-from PySide6.QtCore import QObject, QTimer, Signal
+from PySide6.QtCore import QMimeData, QObject, QTimer, Signal
 
 from pdf_reme.application.document_layout.page_layout import PageLayout
+from pdf_reme.application.document_layout.selected_text import (
+    CopiedText,
+    copied_text,
+    readable_text,
+)
 from pdf_reme.application.editing.new_text import NewText
 from pdf_reme.application.editing.pages import PageId
 from pdf_reme.application.editing.refusal import (
@@ -23,6 +28,7 @@ from pdf_reme.application.editing.session import (
 )
 from pdf_reme.domain.document.geometry import Matrix, Point
 from pdf_reme.domain.document.selection import TextSelection
+from pdf_reme.presentation.editor.clipboard import plain_text
 from pdf_reme.presentation.editor.controls import tr
 from pdf_reme.presentation.editor.document_state import DocumentState
 from pdf_reme.presentation.editor.drafts import (
@@ -39,13 +45,15 @@ from pdf_reme.presentation.editor.messages import explain, refusal_key
 from pdf_reme.presentation.editor.page_images import PageImages
 from pdf_reme.presentation.editor.page_view import PageView
 from pdf_reme.presentation.editor.session_worker import SessionWorker, Work
-from pdf_reme.presentation.editor.text_lines import FAMILY_NAMES
+from pdf_reme.presentation.editor.text_lines import FAMILY_NAMES, wrapped
 from pdf_reme.presentation.editor.text_panel import TextPanel, TextPanelView
 
 _PREVIEW_DELAY_MS = 250
 _DESCRIBE, _PREVIEW = "describe", "preview"
 # Tıklanan nokta ilk satırın ortasına yakın düşer.
 _CLICK_HEIGHT = 0.55
+# Yapıştırılan metnin sayfa kenarından uzaklığı.
+_PASTE_MARGIN = 36
 _SUBSET_PREFIX = re.compile(r"^[A-Z]{6}\+")
 _WORD_START = re.compile(r"(?<=[a-z])(?=[A-Z])")
 
@@ -83,6 +91,10 @@ class TextEditing(QObject):
 
         self._page_id: PageId | None = None
         self._selection: TextSelection | None = None
+        # Birden çok satıra yayılan seçim kopyalanır veya silinir; değiştirilmez.
+        self._is_block = False
+        # Klavyeyle uzatılan seçimin sabit ve oynayan uçlarındaki sözcükler.
+        self._ends: tuple[int, int] | None = None
         self._text = ""
         self._description: SelectionDescription | None = None
         self._draft: Draft | None = None
@@ -111,6 +123,7 @@ class TextEditing(QObject):
         view.input.cancel_requested.connect(self.cancel)
         view.input.delete_requested.connect(self.delete)
         view.input.step_requested.connect(self._step)
+        view.input.extend_requested.connect(self._extend)
         panel.changed.connect(self._on_property)
         panel.apply_requested.connect(self.finish)
         panel.cancel_requested.connect(self.cancel)
@@ -133,7 +146,24 @@ class TextEditing(QObject):
     @property
     def can_edit(self) -> bool:
         """Seçili metin değiştirilebilir mi?"""
-        return self._description is not None and not self._description.reasons
+        return (
+            self._description is not None
+            and self.can_delete
+            and not self._is_block
+        )
+
+    @property
+    def can_delete(self) -> bool:
+        """Seçim henüz anlaşılmadıysa silme denenebilir; motor denetler."""
+        return (
+            self._selection is not None
+            and not self._is_restricted
+            and not (self._description and self._description.reasons)
+        )
+
+    @property
+    def _is_restricted(self) -> bool:
+        return self._state.text_restriction is not None
 
     @property
     def has_changes(self) -> bool:
@@ -144,8 +174,22 @@ class TextEditing(QObject):
         return isinstance(self._draft, AddedTextDraft)
 
     @property
+    def copied(self) -> CopiedText:
+        """Seçimin panoya yazılacak metni."""
+        layout = self._layout
+
+        if layout is None or self._selection is None:
+            return CopiedText("", is_complete=True)
+
+        return copied_text(layout, self._selection)
+
+    @property
     def selected_text(self) -> str:
-        return self._text
+        return self.copied.text
+
+    @property
+    def _layout(self) -> PageLayout | None:
+        return self._view.text_of(self._page_id)
 
     @property
     def panel_view(self) -> TextPanelView | None:
@@ -183,7 +227,7 @@ class TextEditing(QObject):
             document_font=font_label(style.font_name),
             message=self._message,
             moves_rest=bool(description.following),
-            is_editable=not description.reasons,
+            is_editable=self.can_edit,
         )
 
     def _replacement_view(self, draft: ReplacementDraft) -> TextPanelView:
@@ -262,13 +306,25 @@ class TextEditing(QObject):
         self._forget()
 
         if selection is not None:
-            self._page_id = page_id
-            self._selection = selection
-            self._text = readable_text(
-                self._view.text_of(page_id), selection
-            )
-            self._view.show_selection(page_id, selection)
-            self._view.input.hold(self._text)
+            self._hold(page_id, selection)
+
+        self.changed.emit()
+
+    def _hold(self, page_id: PageId, selection: TextSelection) -> None:
+        layout = self._view.text_of(page_id)
+        self._page_id = page_id
+        self._selection = selection
+        self._is_block = len(layout.lines_of(selection)) > 1
+        self._text = (
+            "" if self._is_block else readable_text(layout, selection)
+        )
+        self._view.show_selection(page_id, selection)
+        self._view.input.hold(
+            self._text,
+            is_editable=not (self._is_block or self._is_restricted),
+        )
+
+        if not self._is_restricted:
             self._worker.submit(
                 lambda session, check: session.describe_selection(
                     selection, check_cancelled=check
@@ -278,53 +334,56 @@ class TextEditing(QObject):
                 lane=_DESCRIBE,
             )
 
-        self.changed.emit()
-
     def edit(self, page_id: PageId, selection: TextSelection) -> None:
         self.select(page_id, selection)
         self.start()
 
-    def select_line(self) -> None:
-        """Seçimi bulunduğu satıra genişletir."""
-        layout = self._view.text_of(self._page_id)
-
-        if self._draft is not None or not layout or not self._selection:
-            return
-
-        first = self._selection.glyphs[0]
-
-        for line in layout.lines:
-            if first in line.glyphs:
-                self.select(self._page_id, TextSelection(tuple(line.glyphs)))
-                return
-
     def _step(self, step: int) -> None:
         """Önceki veya sonraki sözcüğü seçer."""
-        layout = self._view.text_of(self._page_id)
+        if ends := self._word_ends:
+            current = (ends[1] if self._ends else ends[step > 0]) + step
+            self._select_words(current, current)
 
-        if not layout or not self._selection:
-            return
+    def _extend(self, step: int) -> None:
+        """Seçimin oynayan ucunu bir sözcük kaydırır."""
+        if ends := self._word_ends:
+            first, last = ends if self._ends or step > 0 else ends[::-1]
+            self._select_words(first, last + step)
 
-        glyphs = self._selection.glyphs
-        edge = glyphs[-1] if step > 0 else glyphs[0]
-        words = layout.words
-        current = next(
-            (i for i, word in enumerate(words) if edge in word.glyphs), None
-        )
+    @property
+    def _word_ends(self) -> tuple[int, int] | None:
+        """Seçimin sabit ve oynayan ucundaki sözcükler."""
+        layout = self._layout
 
-        if current is not None and 0 <= current + step < len(words):
-            self.select(
-                self._page_id,
-                TextSelection(tuple(words[current + step].glyphs)),
-            )
+        if self._ends or layout is None or self._selection is None:
+            return self._ends
+
+        found = [
+            number
+            for glyph in self._selection.glyphs
+            if (number := layout.word_number(glyph)) is not None
+        ]
+
+        return (found[0], found[-1]) if found else None
+
+    def _select_words(self, first: int, last: int) -> None:
+        page_id, layout = self._page_id, self._layout
+
+        if 0 <= last < len(layout.words):
+            self.select(page_id, layout.words_between(first, last))
+            self._ends = first, last
+            self._view.reveal_selection()
 
     def _on_described(self, description: SelectionDescription) -> None:
         self._description = description
 
         if description.reasons:
-            self._view.input.release()
+            # Değiştirilemeyen metin yine gezilir ve kopyalanır.
+            self._view.input.hold(self._text, is_editable=False)
             self._starts_draft = False
             self._message = tr(refusal_key(description.reasons))
+        elif self._is_block:
+            self._message = tr("edit.text.block")
         else:
             self._view.show_selection(
                 self._page_id,
@@ -349,14 +408,63 @@ class TextEditing(QObject):
 
     def start(self) -> None:
         """Seçili metni değiştirmeye başlar."""
-        if self._draft is not None or self._selection is None:
+        if (
+            self._draft is not None
+            or self._is_committing
+            or not self.can_delete
+            or self._is_block
+        ):
             return
 
         if self._description is None:
             self._starts_draft = True
-        elif not self._description.reasons:
+        else:
             self._start_replacement()
             self.changed.emit()
+
+    @property
+    def takes_paste(self) -> bool:
+        """Yapıştırılan, yazılanın içine veya seçili metnin yerine mi
+        girecek?"""
+        return not self._is_committing and (
+            self.is_drafting or (self.can_delete and not self._is_block)
+        )
+
+    def paste(self, page_id: PageId, center: Point, mime: QMimeData) -> bool:
+        """Panodaki metin düzenlenen veya seçili metne, yoksa sayfada yeni
+        bir kutuya girer. Metin yoksa False."""
+        if not plain_text(mime).strip():
+            return False
+
+        if self.takes_paste:
+            self._view.input.insertFromMimeData(mime)
+        elif not self._is_committing and page_id in self._state.pages:
+            self._add_at(page_id, center)
+            self._view.input.insertFromMimeData(mime)
+            self._fit_pasted(self._draft, center)
+
+        return True
+
+    def _fit_pasted(self, draft: AddedTextDraft, center: Point) -> None:
+        """Uzun satırlar sayfaya sığacak yerden bölünür; kutu, sayfanın
+        dışına taşmadan `center` çevresine konur."""
+        geometry = draft.page.geometry
+        width, height = geometry.display_size
+        margin = _PASTE_MARGIN / geometry.user_unit
+        draft.text = wrapped(
+            draft.text,
+            draft.family,
+            max(1, (width - 2 * margin) / draft.size),
+        )
+        box = draft.lines.box
+        side, rise = box.width() * draft.size, box.height() * draft.size
+        left = min(center.x - side / 2, width - margin - side)
+        top = max(center.y + rise / 2, margin + rise)
+        draft.position = geometry.to_display.inverse().apply(
+            Point(max(left, margin), min(top, height - margin))
+        )
+        self._begin_added(draft)
+        self._on_draft_changed()
 
     def _start_replacement(self) -> None:
         self._starts_draft = False
@@ -379,6 +487,9 @@ class TextEditing(QObject):
         self._timer.start()
 
     def _add_at(self, page_id: PageId, point: Point) -> None:
+        if self._is_committing:
+            return
+
         self._forget()
         page = self._state.pages[page_id]
         geometry = page.geometry
@@ -585,15 +696,10 @@ class TextEditing(QObject):
                 self.cancel()
             else:
                 self._run(_set_added(draft, self._other_texts(draft)), then)
-        elif self._selection is not None and not (
-            self._description and self._description.reasons
-        ):
-            layout = self._view.text_of(self._page_id)
-            selection = (
-                layout.with_word_space(self._selection)
-                if layout
-                else self._selection
-            )
+        elif self._selection is not None and not self.can_delete:
+            self.attention_needed.emit()
+        elif self._selection is not None:
+            selection = self._layout.with_word_space(self._selection)
             self._run(
                 lambda session, check: session.delete(
                     selection, check_cancelled=check
@@ -622,7 +728,7 @@ class TextEditing(QObject):
 
     def _on_refused(self, error: Exception) -> None:
         self._is_committing = False
-        self._view.input.setReadOnly(False)
+        self._view.input.setReadOnly(self._is_block)
         self._message = explain(error)
 
         if self._draft is not None:
@@ -643,6 +749,8 @@ class TextEditing(QObject):
         self._worker.cancel_lanes(_PREVIEW)
         self._page_id = None
         self._selection = None
+        self._is_block = False
+        self._ends = None
         self._text = ""
         self._description = None
         self._draft = None
@@ -652,34 +760,6 @@ class TextEditing(QObject):
         self._view.input.release()
         self._view.show_selection(None, None)
         self._view.show_draft(None)
-
-
-def readable_text(
-    layout: PageLayout | None, selection: TextSelection
-) -> str:
-    """Seçimin metni; belgede çizilmemiş sözcük aralıklarıyla. Bilinmeyen
-    harf varsa boştur."""
-    if not isinstance(selection.text, str):
-        return ""
-
-    ends = (
-        {word.glyphs[-1] for word in layout.words} if layout else frozenset()
-    )
-    parts: list[str] = []
-    is_new_word = False
-
-    for glyph in selection.glyphs:
-        if is_new_word and not _touches_space(parts, glyph.text):
-            parts.append(" ")
-
-        parts.append(glyph.text)
-        is_new_word = glyph in ends
-
-    return "".join(parts)
-
-
-def _touches_space(parts: list[str], text: str) -> bool:
-    return parts[-1][-1:].isspace() or text[:1].isspace()
 
 
 def font_label(name: str) -> str:

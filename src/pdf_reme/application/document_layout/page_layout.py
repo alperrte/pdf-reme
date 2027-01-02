@@ -46,6 +46,7 @@ _LINE_ANGLE = 0.1
 _FRAME_ANGLE = 2.0
 # Hiçbir satırda olmayan harfin satırı.
 _NO_LINE = -1
+_NO_WORD = -1
 # Açı kümelerinin sınırı, sık görülen dik yönlerden uzakta dursun.
 _ANGLE_SEAM = 45.0
 _QUARTER_TURN = 90.0
@@ -109,32 +110,6 @@ class PageLayout:
             None,
         )
 
-    def select_range(self, start: Point, end: Point) -> TextSelection | None:
-        """İki noktadaki harfler ve aralarındakiler; aynı satırda değillerse
-        None."""
-        ends = [self.glyph_at(start), self.glyph_at(end)]
-
-        if None in ends:
-            return None
-
-        first, last = map(self._place, ends)
-
-        if first[0] != last[0]:
-            return None
-
-        low, high = sorted((first[1], last[1]))
-        glyphs = self.lines[first[0]].glyphs[low : high + 1]
-        inked = [
-            at
-            for at, glyph in enumerate(glyphs)
-            if not self._is_space(glyph)
-        ]
-
-        if not inked:
-            return None
-
-        return TextSelection(glyphs[inked[0] : inked[-1] + 1])
-
     def select_between(self, start: Point, end: Point) -> TextSelection | None:
         """İki nokta arasındaki harfler, okuma sırasında. Satırın veya sütunun
         dışındaki nokta en yakın harfe uyar; iki nokta da harflerin dışında
@@ -147,7 +122,30 @@ class PageLayout:
         if first == last and not (self.glyph_at(start) or self.glyph_at(end)):
             return None
 
-        (line, low), (other, high) = sorted((first, last))
+        return self._between(*sorted((first, last)))
+
+    def word_number(self, glyph: Glyph) -> int | None:
+        """Harfin sözcüğünün `words` içindeki sırası."""
+        number = self._numbers.get(glyph_key(glyph))
+
+        if number is None or self._word_numbers[number] == _NO_WORD:
+            return None
+
+        return self._word_numbers[number]
+
+    def words_between(self, first: int, last: int) -> TextSelection | None:
+        """`words` içindeki iki sözcük ve aralarındakiler."""
+        low, high = sorted((first, last))
+
+        return self._between(
+            self._place(self.words[low].glyphs[0]),
+            self._place(self.words[high].glyphs[-1]),
+        )
+
+    def _between(
+        self, first: tuple[int, int], last: tuple[int, int]
+    ) -> TextSelection | None:
+        (line, low), (other, high) = first, last
 
         return self._selected(
             glyph
@@ -370,6 +368,16 @@ class PageLayout:
                 lines[own], offsets[own] = number, at
 
         return lines, offsets
+
+    @cached_property
+    def _word_numbers(self) -> array[int]:
+        numbers = array("i", [_NO_WORD]) * len(self._placed)
+
+        for number, word in enumerate(self.words):
+            for glyph in word.glyphs:
+                numbers[self._numbers[glyph_key(glyph)]] = number
+
+        return numbers
 
     @cached_property
     def _texts(self) -> list[LineText]:

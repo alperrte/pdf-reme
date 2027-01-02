@@ -10,6 +10,7 @@ from PySide6.QtGui import (
     QFontMetricsF,
     QPainter,
     QTextLayout,
+    QTextOption,
 )
 
 from pdf_reme.application.editing.new_text import FontFamily, TextAlignment
@@ -44,6 +45,34 @@ def packaged_font(family: FontFamily, bold: bool, italic: bool) -> QFont:
     font.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
 
     return font
+
+
+def wrapped(text: str, family: FontFamily, width: float) -> str:
+    """Metin, satırları yazı boyutuna oranla `width` genişliğini aşmayacak
+    biçimde bölünmüş halde."""
+    font = packaged_font(family, bold=False, italic=False)
+    font.setPixelSize(_LAYOUT_SIZE)
+    option = QTextOption()
+    option.setWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+    lines: list[str] = []
+
+    for paragraph in text.split("\n"):
+        layout = QTextLayout(paragraph, font)
+        layout.setTextOption(option)
+        layout.beginLayout()
+
+        while (line := layout.createLine()).isValid():
+            line.setLineWidth(width * _LAYOUT_SIZE)
+            start = line.textStart()
+            part = paragraph[start : start + line.textLength()]
+            lines.append(part.rstrip())
+
+        layout.endLayout()
+
+        if not paragraph:
+            lines.append("")
+
+    return "\n".join(lines)
 
 
 class TextLines:

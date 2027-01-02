@@ -7,6 +7,7 @@ from PySide6.QtCore import QEvent, QMimeData, Qt, Signal
 from PySide6.QtGui import QKeyEvent, QKeySequence, QTextCursor
 from PySide6.QtWidgets import QFrame, QPlainTextEdit, QWidget
 
+from pdf_reme.presentation.editor import clipboard
 from pdf_reme.presentation.widgets.focus_ring import DRAWS_OWN_FOCUS
 
 # Yanlışlıkla yapıştırılan uzun bir belge arayüzü kilitlemesin.
@@ -23,6 +24,7 @@ _DOCUMENT_KEYS = (
     QKeySequence.StandardKey.Redo,
     QKeySequence.StandardKey.Copy,
     QKeySequence.StandardKey.Cut,
+    QKeySequence.StandardKey.Paste,
     QKeySequence.StandardKey.SelectAll,
 )
 
@@ -37,6 +39,10 @@ class TextInput(QPlainTextEdit):
     delete_requested = Signal()
     # Önceki (-1) veya sonraki (1) sözcük.
     step_requested = Signal(int)
+    # Seçim bir sözcük geriye (-1) veya ileriye (1) uzar ya da kısalır.
+    extend_requested = Signal(int)
+    # Yapıştırılanın olduğu gibi alınamamasının nedeni: metin anahtarı.
+    paste_reduced = Signal(str)
 
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
@@ -56,6 +62,7 @@ class TextInput(QPlainTextEdit):
         self.setTabChangesFocus(True)
         self.setReadOnly(True)
 
+        self._is_holding = False
         self._is_drafting = False
         self._is_multiline = False
         self._is_loading = False
@@ -71,10 +78,12 @@ class TextInput(QPlainTextEdit):
 
         return cursor.anchor(), cursor.position()
 
-    def hold(self, text: str) -> None:
+    def hold(self, text: str, *, is_editable: bool = True) -> None:
         """Seçili metin: yazılan ilk harf onun yerine geçer."""
         self._load(text, multiline=False)
         self.selectAll()
+        self.setReadOnly(not is_editable)
+        self._is_holding = True
         self._is_drafting = False
 
     def begin(self, text: str, *, multiline: bool) -> None:
@@ -90,6 +99,7 @@ class TextInput(QPlainTextEdit):
     def release(self) -> None:
         self._load("", multiline=False)
         self.setReadOnly(True)
+        self._is_holding = False
         self._is_drafting = False
 
     def place_caret(self, position: int, *, extend: bool) -> None:
@@ -132,16 +142,24 @@ class TextInput(QPlainTextEdit):
                 self.commit_requested.emit()
             else:
                 super().keyPressEvent(event)
-        elif self.isReadOnly() or key == Qt.Key.Key_Space:
+        elif not self._is_holding or key == Qt.Key.Key_Space:
             event.ignore()
         elif key in _ENTER_KEYS:
             self.start_requested.emit()
         elif key in _DELETE_KEYS:
             self.delete_requested.emit()
         elif key in _STEPS:
-            self.step_requested.emit(_STEPS[key])
-        elif event.matches(QKeySequence.StandardKey.Paste) or (
-            event.text().isprintable() and event.text()
+            is_extending = (
+                event.modifiers() & Qt.KeyboardModifier.ShiftModifier
+            )
+            signal = (
+                self.extend_requested if is_extending else self.step_requested
+            )
+            signal.emit(_STEPS[key])
+        elif (
+            not self.isReadOnly()
+            and event.text().isprintable()
+            and event.text()
         ):
             super().keyPressEvent(event)
         else:
@@ -149,16 +167,22 @@ class TextInput(QPlainTextEdit):
             event.ignore()
 
     def insertFromMimeData(self, source: QMimeData) -> None:
-        if not source.hasText():
-            return
-
-        text = source.text().replace("\r\n", "\n").replace("\r", "\n")
+        text = clipboard.plain_text(source).expandtabs()
 
         if not self._is_multiline:
             text = " ".join(text.split("\n")).strip()
 
-        room = max(0, MAX_LENGTH - len(self.toPlainText()))
-        self.insertPlainText(text.expandtabs()[:room])
+        if not text:
+            return
+
+        taken = len(self.textCursor().selectedText())
+        room = max(0, MAX_LENGTH - len(self.toPlainText()) + taken)
+        self.insertPlainText(text[:room])
+
+        if len(text) > room:
+            self.paste_reduced.emit("edit.notice.paste_cut_short")
+        elif clipboard.is_styled(source):
+            self.paste_reduced.emit("edit.notice.pasted_plain")
 
     def paintEvent(self, _event: object) -> None:
         """Yazıyı tuval çizer."""

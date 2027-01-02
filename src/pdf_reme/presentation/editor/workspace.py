@@ -7,12 +7,18 @@ from collections import deque
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QPoint, QSignalBlocker, Qt, Signal
-from PySide6.QtGui import QGuiApplication, QKeySequence, QShortcut
+from PySide6.QtCore import (
+    QEvent,
+    QMimeData,
+    QPoint,
+    QSignalBlocker,
+    Qt,
+    Signal,
+)
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QHBoxLayout,
-    QMenu,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
@@ -21,16 +27,22 @@ from PySide6.QtWidgets import (
 from pdf_reme.application.compression.cancellation import (
     CompressionCancelled,
 )
-from pdf_reme.application.editing.images import ExportLoss, ImageAction
+from pdf_reme.application.editing.images import ExportLoss
 from pdf_reme.application.editing.pages import HistoryStep, PageId, PageKind
 from pdf_reme.application.editing.session import (
     AnalyzedPage,
     CancelCheck,
     EditingSession,
 )
+from pdf_reme.domain.document.geometry import Point
 from pdf_reme.domain.document.page_content import ContentIssueKind
 from pdf_reme.domain.document.selection import TextSelection
 from pdf_reme.presentation import backend_gateway
+from pdf_reme.presentation.editor import clipboard
+from pdf_reme.presentation.editor.content_menus import (
+    fill_image_menu,
+    fill_text_menu,
+)
 from pdf_reme.presentation.editor.controls import Action, new_menu, tr
 from pdf_reme.presentation.editor.document_search import (
     DocumentSearch,
@@ -42,10 +54,7 @@ from pdf_reme.presentation.editor.document_state import (
 )
 from pdf_reme.presentation.editor.image_drafts import DraftMode
 from pdf_reme.presentation.editor.image_editing import ImageEditing
-from pdf_reme.presentation.editor.image_panel import (
-    ImagePanel,
-    fill_export_menu,
-)
+from pdf_reme.presentation.editor.image_panel import ImagePanel
 from pdf_reme.presentation.editor.messages import explain, explain_image
 from pdf_reme.presentation.editor.notice import Notice
 from pdf_reme.presentation.editor.page_images import PageImages
@@ -278,6 +287,8 @@ class EditorWorkspace(QWidget):
         self.images.tool_requested.connect(self._set_tool)
         self.images.failed.connect(self._show_image_error)
         self.images.exported.connect(self._show_exported)
+        self.images.copy_failed.connect(self._warn)
+        self.view.input.paste_reduced.connect(self._warn)
         self.view.drag_finished.connect(self._show_panels)
         self.text_panel.close_requested.connect(self._close_panel)
         self.image_panel.close_requested.connect(self._close_panel)
@@ -297,7 +308,8 @@ class EditorWorkspace(QWidget):
             Command.UNDO: self.undo,
             Command.REDO: self.redo,
             Command.COPY: self.copy,
-            Command.PASTE: self.paste_image,
+            Command.CUT: self.cut,
+            Command.PASTE: self.paste,
             Command.DUPLICATE: self.images.duplicate,
             Command.SELECT_ALL: self.select_all,
             Command.FIND: self.find,
@@ -460,7 +472,7 @@ class EditorWorkspace(QWidget):
                     f"{reason} {tr('edit.notice.skipped')}", is_warning=True
                 )
 
-        self.view.is_locked = True
+        self.view.lock()
         self.status.start_busy(busy_key)
         self._job = self._worker.submit(changing, on_done, on_error)
 
@@ -928,17 +940,74 @@ class EditorWorkspace(QWidget):
     # ------------------------------------------------------------------
     # Metin ve görseller
 
+    @property
+    def allows_copying(self) -> bool:
+        return self.images.allows_copying
+
+    @allows_copying.setter
+    def allows_copying(self, is_allowed: bool) -> None:
+        self.images.allows_copying = is_allowed
+
     def copy(self) -> None:
         if self.images.has_selection:
             self.images.copy()
-        else:
-            self.copy_text()
+        elif self.text.has_selection:
+            self._copy_text()
 
-    def paste_image(self) -> None:
-        """Panoda görsel yoksa bir şey yapmaz."""
-        if self._can_add_image:
-            page = self._current_page
-            self._run(lambda: self.images.paste(page))
+    def cut(self) -> None:
+        if self.images.has_selection:
+            self.images.cut()
+        elif self.text.has_selection and not self.text.can_delete:
+            self._warn("edit.notice.cannot_cut")
+        elif self.text.has_selection and self._copy_text():
+            self.text.delete()
+
+    def _copy_text(self) -> bool:
+        """Seçili metnin eksiksiz kopyalandığı kesinse True."""
+        copied = self.text.copied
+        problem = None
+
+        if not self.allows_copying:
+            problem = "edit.notice.copy_forbidden"
+        elif not copied.has_letters:
+            problem = "edit.notice.copy_unreadable"
+        elif not clipboard.write_text(copied.text):
+            problem = "edit.notice.copy_failed"
+        elif not copied.is_complete:
+            problem = "edit.notice.copy_partial"
+
+        if problem is not None:
+            self._warn(problem)
+
+        return problem is None
+
+    def _warn(self, key: str) -> None:
+        self.notice.show_text(tr(key), is_warning=True)
+
+    def paste(self) -> None:
+        if not self._can_add_image:
+            return
+
+        mime = clipboard.read()
+        page, center = self._current_page, self.view.visible_center()
+
+        if (
+            self.text.takes_paste
+            and not self.is_busy
+            and self.text.paste(page, center, mime)
+        ):
+            return
+
+        self._run(lambda: self._paste(page, center, mime))
+
+    def _paste(self, page: PageId, center: Point, mime: QMimeData) -> None:
+        """Hem metin hem görsel sunan program, tablo gibi, metniyle
+        yapıştırılır."""
+        if not (
+            self.text.paste(page, center, mime)
+            or self.images.paste(page, center, mime)
+        ):
+            self.notice.show_text(tr("edit.notice.nothing_to_paste"))
 
     def insert_image(self, source: Path, position: QPoint) -> None:
         """Görseli, ekranda bırakıldığı yere ekler."""
@@ -957,15 +1026,17 @@ class EditorWorkspace(QWidget):
     def _can_add_image(self) -> bool:
         return self._state.text_restriction is None and not self._is_managing
 
-    def copy_text(self) -> None:
-        if self.text.selected_text:
-            QGuiApplication.clipboard().setText(self.text.selected_text)
-
     def select_all(self) -> None:
         if self._is_managing or self.strip.isAncestorOf(self.focusWidget()):
             self.strip.pages.selectAll()
         else:
-            self.text.select_line()
+            self._switch(self._select_page_text)
+
+    def _select_page_text(self) -> None:
+        page = self._current_page
+
+        if layout := self.view.text_of(page):
+            self.view.text_selected.emit(page, layout.select_all())
 
     def _escape(self) -> None:
         if self.popover.isVisible():
@@ -1089,9 +1160,11 @@ class EditorWorkspace(QWidget):
         menu = new_menu(self)
 
         if self.images.has_selection:
-            self._fill_image_menu(menu)
+            fill_image_menu(menu, self.images)
         elif self.text.has_selection:
-            self._fill_text_menu(menu)
+            fill_text_menu(
+                menu, self.text, copy=self._copy_text, cut=self.cut
+            )
 
         if below is not None:
             menu.addSeparator()
@@ -1108,61 +1181,6 @@ class EditorWorkspace(QWidget):
         if self.view.analysis_of(page_id) is not None and not self.is_busy:
             self.text.select(page_id, None)
             self.images.select(page_id, index)
-
-    def _fill_image_menu(self, menu: QMenu) -> None:
-        images = self.images
-
-        def add(
-            key: str, action: ImageAction, run: Action, shortcut: str = ""
-        ) -> None:
-            menu.addAction(
-                f"{tr(key)}\t{shortcut}" if shortcut else tr(key), run
-            ).setEnabled(images.allows(action))
-
-        add("edit.image.replace", ImageAction.REPLACE, images.pick_replacement)
-        add("edit.image.crop", ImageAction.CROP, images.start_crop)
-        menu.addSeparator()
-        add(
-            "edit.image.turn_left",
-            ImageAction.TRANSFORM,
-            lambda: images.turn(1),
-        )
-        add(
-            "edit.image.turn_right",
-            ImageAction.TRANSFORM,
-            lambda: images.turn(-1),
-        )
-        add(
-            "edit.image.flip_horizontal",
-            ImageAction.TRANSFORM,
-            lambda: images.flip(True),
-        )
-        add(
-            "edit.image.flip_vertical",
-            ImageAction.TRANSFORM,
-            lambda: images.flip(False),
-        )
-        menu.addSeparator()
-        add("edit.image.copy", ImageAction.DUPLICATE, images.copy, "Ctrl+C")
-        add(
-            "edit.image.duplicate",
-            ImageAction.DUPLICATE,
-            images.duplicate,
-            "Ctrl+D",
-        )
-        export = menu.addMenu(tr("edit.image.export"))
-        export.setEnabled(images.allows(ImageAction.EXPORT))
-        fill_export_menu(export, images.export)
-        menu.addSeparator()
-        add("edit.image.delete", ImageAction.DELETE, images.delete, "Del")
-
-    def _fill_text_menu(self, menu: QMenu) -> None:
-        menu.addAction(f"{tr('edit.text.copy')}\tCtrl+C", self.copy_text)
-
-        if self.text.can_edit:
-            menu.addAction(tr("edit.text.change"), self.text.start)
-            menu.addSeparator()
-            menu.addAction(tr("edit.text.delete"), self.text.delete)
 
     def _show_page_menu(self, position: QPoint) -> None:
         menu = new_menu(self)

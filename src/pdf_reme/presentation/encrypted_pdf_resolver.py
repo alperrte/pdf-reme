@@ -18,6 +18,8 @@ class EncryptedPdfResolver:
         self._parent = parent
         self._cache: dict[str, str] = {}
         self._produced: list[Path] = []
+        # Sahibinin içeriğini kopyalamaya izin vermediği dosyalar.
+        self._uncopyable: set[str] = set()
 
     def resolve(self, path: str) -> str | None:
         cached = self._cache.get(path)
@@ -41,7 +43,15 @@ class EncryptedPdfResolver:
         self._cache[path] = resolved_str
         self._produced.append(resolved)
 
+        if not call_in_background(
+            backend_gateway.allows_copying, path, password
+        ):
+            self._uncopyable.add(path)
+
         return resolved_str
+
+    def allows_copying(self, path: str) -> bool:
+        return path not in self._uncopyable
 
     def clear(self) -> None:
         for produced_path in self._produced:
@@ -49,3 +59,4 @@ class EncryptedPdfResolver:
 
         self._produced.clear()
         self._cache.clear()
+        self._uncopyable.clear()

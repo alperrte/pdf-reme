@@ -500,7 +500,7 @@ def queue_image_commands(app):
     nudge()
     images.copy()
     app.settle()
-    workspace.paste_image()
+    workspace.paste()
     app.settle()
     # Özgününün üstüne gelen kopya onay bekleyen bir taslaktır.
     assert images.mode.name == "INSERT"

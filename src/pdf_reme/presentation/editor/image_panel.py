@@ -39,6 +39,7 @@ from pdf_reme.presentation.editor.controls import (
 )
 from pdf_reme.presentation.editor.image_drafts import DraftMode
 from pdf_reme.presentation.editor.palette import tones
+from pdf_reme.presentation.editor.shortcuts import Command, key_label
 from pdf_reme.presentation.editor.text_panel import panel_width
 
 _LENGTH_MAX = 99_999
@@ -185,7 +186,7 @@ class ImagePanel(QFrame):
             "fa5s.clone",
             "edit.image.duplicate",
             self.duplicate_requested.emit,
-            shortcut="Ctrl+D",
+            shortcut=key_label(Command.DUPLICATE),
             is_labelled=True,
         )
         self._export = ToolButton(

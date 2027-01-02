@@ -1259,6 +1259,8 @@ class PdfInfo:
     signed: bool = False
     # PDF'in yanındaki ayrık imza dosyasının adı.
     detached_signature: str | None = None
+    # Belgenin sahibi içeriğin kopyalanmasına izin vermiş mi?
+    allows_copying: bool = True
 
 
 def detached_signature_name(path: str) -> str | None:
@@ -1308,6 +1310,13 @@ def resolve_encrypted_copy(path: str, password: str) -> Path:
         raise _operation_error_from(error) from error
 
     return target
+
+
+def allows_copying(path: str, password: str) -> bool:
+    try:
+        return PdfSecurityService().allows_copying(path, password)
+    except Exception as error:
+        raise _operation_error_from(error) from error
 
 
 def discard_encrypted_copy(resolved_path: Path) -> None:

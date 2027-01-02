@@ -154,6 +154,12 @@ class PdfSecurityService:
             source_sha256=source_sha256,
         )
 
+    def allows_copying(self, path: str | Path, password: str) -> bool:
+        """Belgenin sahibi, bu parolayla açana içeriği kopyalama izni vermiş
+        mi?"""
+        with rejecting_unreadable(), _open(Path(path), password) as pdf:
+            return pdf.owner_password_matched or pdf.allow.extract
+
     def _validate_paths(
         self,
         source_path: Path,
