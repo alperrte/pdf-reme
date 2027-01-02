@@ -182,7 +182,7 @@
     "planned": "Planlanıyor",
     "versions": [
       { "name": "V1", "title": "PDF araç kutusu", "done": true, "items": [["1.0.0", "PDF araçları, Office dönüşümü ve kütüphane"], ["1.1.0", "Gelişmiş sıkıştırma ve hedef boyut"], ["1.2.0", "Tarama iyileştirme"], ["1.3.0", "Bates numaralandırma"], ["1.4.0", "Renk modu, daha hızlı açılış, küçük paketler"], ["1.4.1", "Yeni simge ve daha kolay güncelleme"], ["1.5.0", "Yenilenen arayüz ve seçilebilir yazı boyutu"], ["1.5.1", "Uygulama içinden güncelleme"], ["1.5.2", "Dört renkli açılış animasyonu"], ["1.5.3", "Kısayollarda yeni simge"], ["1.5.4", "Güvenlik ve belge koruması"]] },
-      { "name": "V2", "title": "Gerçek PDF editörü", "state": "Geliştiriliyor", "items": ["2.0.0-alpha.1 ön sürümü: metin değiştirme, ekleme, silme ve biçimlendirme", "2.0.0-alpha.2 ön sürümü yayında: görsel ekleme, değiştirme, taşıma, kırpma ve silme", "PDF’den Word, PowerPoint ve Excel’e dönüşüm"] },
+      { "name": "V2", "title": "Gerçek PDF editörü", "state": "Geliştiriliyor", "items": ["2.0.0-alpha.1 ön sürümü: metin değiştirme, ekleme, silme ve biçimlendirme", "2.0.0-alpha.2 ön sürümü yayında: görsel ekleme, değiştirme, taşıma, kırpma ve silme", "Sırada 2.0.0-beta.1: belgede arama, kopyala ve yapıştır, klavyeyle kullanım", "PDF’den Word, PowerPoint ve Excel’e dönüşüm"] },
       { "name": "V3", "title": "Çeviri ve dijital imza", "items": ["Sayfa düzenini koruyan Türkçe–İngilizce çeviri", "Sertifikayla imzalama ve imza doğrulama"] },
       { "name": "V4", "title": "Yerel yapay zekâ", "items": ["İnternetsiz özet, soru-cevap ve belge karşılaştırma", "Önemli noktaları ve yapılacakları çıkarma"] }
     ]

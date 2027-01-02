@@ -156,6 +156,7 @@ Bütün araçlar internet olmadan çalışır ve belgeler hiçbir servise gönde
 | V1.5.4 | Tamamlandı | Güvenlik güncellemeleri ve daha güçlü belge koruması |
 | V2.0.0-alpha.1 | Ön sürüm yayında | Metin değiştirme, ekleme ve silme; sayfalarla aynı ekranda |
 | V2.0.0-alpha.2 | Ön sürüm yayında | Görsel ekleme, değiştirme, taşıma, kırpma ve silme |
+| V2.0.0-beta.1 | Geliştiriliyor | Belgede arama, metin ve görsel panosu, klavyeyle kullanım ve hız |
 | V2 | Geliştiriliyor | Ardından PDF’den Office’e dönüşüm |
 | V3 | Planlanıyor | Çeviri ve dijital imza |
 | V4 | Planlanıyor | İnternetsiz çalışan yapay zekâ |
