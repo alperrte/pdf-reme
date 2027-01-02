@@ -356,6 +356,7 @@ class PdfToolPage(QWidget):
 
         if selectable:
             check = SelectionCheck()
+            check.setFocusPolicy(Qt.FocusPolicy.TabFocus)
             check.setAccessibleName(file_name)
             check.setChecked(path in self._selected_paths)
             check.toggled.connect(
