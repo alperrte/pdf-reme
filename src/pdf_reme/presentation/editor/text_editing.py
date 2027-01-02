@@ -137,7 +137,12 @@ class TextEditing(QObject):
 
     @property
     def is_drafting(self) -> bool:
-        return self._draft is not None
+        return self._draft is not None or self._is_typing_ahead
+
+    @property
+    def _is_typing_ahead(self) -> bool:
+        """Seçim daha anlaşılmadan yazılmaya başlandı; taslak birazdan açılır."""
+        return self._draft is None and self._view.input.is_drafting
 
     @property
     def has_selection(self) -> bool:
@@ -167,7 +172,9 @@ class TextEditing(QObject):
 
     @property
     def has_changes(self) -> bool:
-        return self._draft is not None and self._draft.has_changes
+        return self._is_typing_ahead or (
+            self._draft is not None and self._draft.has_changes
+        )
 
     @property
     def is_multiline(self) -> bool:
@@ -300,7 +307,7 @@ class TextEditing(QObject):
     def select(
         self, page_id: PageId | None, selection: TextSelection | None
     ) -> None:
-        if self._draft is not None or self._is_committing:
+        if self.is_drafting or self._is_committing:
             return
 
         self._forget()
@@ -377,11 +384,17 @@ class TextEditing(QObject):
     def _on_described(self, description: SelectionDescription) -> None:
         self._description = description
 
+        is_typing_ahead = self._is_typing_ahead
+
         if description.reasons:
             # Değiştirilemeyen metin yine gezilir ve kopyalanır.
             self._view.input.hold(self._text, is_editable=False)
             self._starts_draft = False
             self._message = tr(refusal_key(description.reasons))
+
+            if is_typing_ahead:
+                self._drop_pending()
+                self.attention_needed.emit()
         elif self._is_block:
             self._message = tr("edit.text.block")
         else:
@@ -395,6 +408,10 @@ class TextEditing(QObject):
 
             if self._starts_draft:
                 self._start_replacement()
+                then, self._pending = self._pending, None
+
+                if then is not None:
+                    self.finish(then)
 
         self.changed.emit()
 
@@ -561,6 +578,7 @@ class TextEditing(QObject):
     def _on_edited(self, text: str) -> None:
         if self._draft is None:
             # İlk harf seçili metnin yerine yazıldı.
+            self._drop_pending()
             self.start()
             return
 
@@ -659,6 +677,10 @@ class TextEditing(QObject):
         draft = self._draft
 
         if self._is_committing:
+            return
+
+        if self._is_typing_ahead:
+            self._pending = then
             return
 
         if draft is None or not draft.has_changes:

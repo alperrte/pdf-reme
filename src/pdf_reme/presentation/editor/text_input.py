@@ -78,6 +78,11 @@ class TextInput(QPlainTextEdit):
 
         return cursor.anchor(), cursor.position()
 
+    @property
+    def is_drafting(self) -> bool:
+        """Metin yazılıyor mu? Seçim, motor onu anlamadan da değişebilir."""
+        return self._is_drafting
+
     def hold(self, text: str, *, is_editable: bool = True) -> None:
         """Seçili metin: yazılan ilk harf onun yerine geçer."""
         self._load(text, multiline=False)

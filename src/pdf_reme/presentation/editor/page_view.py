@@ -1104,6 +1104,9 @@ class PageView(QAbstractScrollArea):
         elif event.button() == Qt.MouseButton.LeftButton:
             if self._draft is not None:
                 self._press_draft(event)
+            elif self.input.is_drafting:
+                # Motor seçimi daha anlamadı; yazılanlar yine de uygulanır.
+                self.commit_requested.emit()
             elif not self._press_image_draft(point):
                 self._press_page(point)
 
@@ -1425,7 +1428,7 @@ class PageView(QAbstractScrollArea):
         image = self.image_layer.draft
         below = None
 
-        if self._draft is None and not (
+        if not self.input.is_drafting and not (
             image and (image.is_waiting or image.has_changes)
         ):
             position = self._position_at(point)
@@ -1639,7 +1642,7 @@ class PageView(QAbstractScrollArea):
         """Bulunulan sayfanın ilk sözcüğü veya görseli."""
         found = self.analysis_of(self._state.page_at(self._current).id)
 
-        if found is None or self.is_locked or self._draft is not None:
+        if found is None or self.is_locked or self.input.is_drafting:
             return
 
         page_id = self._state.page_at(self._current).id
