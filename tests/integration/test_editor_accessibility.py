@@ -1,6 +1,9 @@
 """Düzenleyicinin klavye ve ekran okuyucuyla, küçük ekranda ve büyük yazıyla
 kullanılabilmesi."""
 
+import json
+import re
+
 import numpy as np
 import pytest
 from editing_samples import text_page, write_document
@@ -359,3 +362,61 @@ def _luminance(pixel):
         weight * value
         for weight, value in zip((0.2126, 0.7152, 0.0722), channels)
     )
+
+
+def test_nothing_stays_in_the_other_language(tmp_path):
+    run_in_app(change_language, tmp_path)
+
+
+def change_language(app):
+    from pdf_reme.presentation.i18n import get_language_manager
+
+    languages = get_language_manager()
+    texts = {code: _patterns(code) for code in ("tr", "en")}
+
+    for state in _states(app):
+        for code, other in (("en", "tr"), ("tr", "en")):
+            languages.set_language(code)
+            app.settle()
+            shown = {
+                text for widget in _shown(app) for text in _told(widget)
+            }
+            right = {text for text in shown if texts[code].fullmatch(text)}
+            left = {
+                text
+                for text in shown - right
+                if texts[other].fullmatch(text)
+            }
+            assert len(right) > 30
+            assert not left, (state, code, left)
+
+
+def _patterns(code):
+    """O dildeki bütün arayüz metinlerine uyan kalıp."""
+    from pdf_reme.presentation import i18n
+
+    texts = json.loads(
+        (i18n.TRANSLATIONS_DIR / f"{code}.json").read_text(encoding="utf-8")
+    )
+
+    return re.compile(
+        "|".join(
+            re.sub(r"\\\{\w+\\\}", ".+", re.escape(text))
+            for text in texts.values()
+            if re.search(r"[^\W\d_]", re.sub(r"\{\w+\}", "", text))
+        ),
+        re.DOTALL,
+    )
+
+
+def _told(widget):
+    text = getattr(widget, "text", None)
+    shown = (
+        text() if isinstance(widget, (QLabel, QAbstractButton)) else "",
+        widget.toolTip(),
+        widget.accessibleName(),
+        widget.accessibleDescription(),
+        getattr(widget, "placeholderText", str)(),
+    )
+
+    return {item.strip() for item in shown if item}

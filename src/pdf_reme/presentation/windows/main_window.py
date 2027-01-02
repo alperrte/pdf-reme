@@ -48,6 +48,7 @@ from pdf_reme.presentation.widgets.task_runner import is_call_in_progress
 from pdf_reme.presentation.widgets.theme_transition import (
     ThemeTransitionOverlay,
 )
+from pdf_reme.shared.app_identity import IDENTITY
 
 _FIRST_SIZE = QSize(1360, 860)
 _MINIMUM_SIZE = QSize(1100, 700)
@@ -96,9 +97,7 @@ class MainWindow(QMainWindow):
     ) -> None:
         super().__init__()
 
-        self.setWindowTitle(
-            "PDF-REME"
-        )
+        self.setWindowTitle(IDENTITY.name)
 
         # Küçük veya yüksek ölçekli ekranda pencere ekrandan taşmaz.
         room = (
