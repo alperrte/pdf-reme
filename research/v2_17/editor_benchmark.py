@@ -248,6 +248,7 @@ def _measure(app, path: Path) -> dict[str, float]:
         lambda: None,
         lambda: app.view.text_of(app.order[0]),
     )
+    meter.values["açılıştan metne"] = sum(meter.values.values())
     app.settle()
     # Görünümü tutan bir değişken, kapanan belgeyi bellekte bırakırdı.
     pages = app.state.page_count
