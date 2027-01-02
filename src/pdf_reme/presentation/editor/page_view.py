@@ -220,8 +220,10 @@ class PageView(QAbstractScrollArea):
         self._blink = QTimer(self)
         self._blink.timeout.connect(self._toggle_caret)
 
-        self.verticalScrollBar().valueChanged.connect(self._on_scrolled)
-        self.horizontalScrollBar().valueChanged.connect(self._on_scrolled)
+        for bar in (self.verticalScrollBar(), self.horizontalScrollBar()):
+            bar.valueChanged.connect(self._on_scrolled)
+            # Yalnızca kullanıcının kaydırması; yerleşim değişince gelmez.
+            bar.actionTriggered.connect(self._stop_seeking)
 
     # ------------------------------------------------------------------
     # Belge ve görünüm
@@ -385,7 +387,12 @@ class PageView(QAbstractScrollArea):
             min(self._width_zoom(), room / (height * _POINT_PIXELS))
         )
 
+    def _stop_seeking(self) -> None:
+        """Başka yere giden kullanıcı, okunan sonuca geri çekilmez."""
+        self._sought = None
+
     def show_page(self, position: int) -> None:
+        self._stop_seeking()
         self._current = position
         bar = self.verticalScrollBar()
         # Kaydırma, seçilen sayfayı komşusuyla değiştirmesin.
@@ -1628,7 +1635,11 @@ class PageView(QAbstractScrollArea):
         elif event.key() in (Qt.Key.Key_Home, Qt.Key.Key_End):
             bar = self.verticalScrollBar()
             is_home = event.key() == Qt.Key.Key_Home
-            bar.setValue(0 if is_home else bar.maximum())
+            bar.triggerAction(
+                bar.SliderAction.SliderToMinimum
+                if is_home
+                else bar.SliderAction.SliderToMaximum
+            )
         elif event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             self._select_first(
                 is_image=bool(

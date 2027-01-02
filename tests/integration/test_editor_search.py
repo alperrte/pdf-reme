@@ -137,6 +137,51 @@ def visit_matches(app):
     assert bar.field.text() == "İstan" and len(_found(app)) == 3
 
 
+def test_an_unread_result_does_not_pull_the_reader_back(tmp_path):
+    run_in_app(leave_an_unread_result, tmp_path)
+
+
+def leave_an_unread_result(app):
+    """Sonucun sayfası okunmadan başka yere gidilirse orada kalınır."""
+    lines = [f"satir {number} elma armut" for number in range(60)]
+    _open(
+        app,
+        *[text_page(*lines) for _ in range(30)],
+        text_page("Aranan hedef"),
+    )
+    workspace, view = app.workspace, app.view
+    _search(app, "hedef")
+    assert view.current_position == 30
+
+    def leave_by(move):
+        # Sayfa bırakılır ki geçiş yeniden okunmayı beklesin.
+        app.go_to(0)
+        workspace._texts.restart()
+        app.wait(lambda: view.text_of(app.order[0]), "ilk sayfa")
+        workspace._texts._values.pop(app.order[30], None)
+        workspace.search.step(1)
+        assert view._sought is not None
+        move()
+        place = view.current_position
+        app.wait(lambda: view.text_of(app.order[place]), "gidilen sayfa")
+        app.settle()
+
+        return place, view.current_position
+
+    bar = view.verticalScrollBar()
+    assert leave_by(lambda: workspace._show_position(5)) == (5, 5)
+    assert leave_by(lambda: app.view.setFocus() or app.key(Qt.Key.Key_Home)) == (
+        0,
+        0,
+    )
+    before, after = leave_by(
+        lambda: bar.triggerAction(bar.SliderAction.SliderPageStepSub)
+    )
+    assert before == after < 30
+    # Yerinde kalınırsa sonuç okununca gösterilir.
+    assert leave_by(lambda: None) == (30, 30)
+
+
 def test_results_follow_every_change(tmp_path):
     run_in_app(change_document, tmp_path)
 
