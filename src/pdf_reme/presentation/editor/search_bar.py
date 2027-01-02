@@ -50,7 +50,10 @@ from pdf_reme.presentation.stylesheet import scaled_text
 # Yazarken her harfte yeniden aranmaz.
 _TYPING_DELAY_MS = 150
 _QUERY_LENGTH = 200
-_FIELD_WIDTH = (140, 320)
+_FIELD_WIDTH = 320
+# Yazıyla büyümez: en büyük yazıda, sonuç listesi açıkken pencereyi
+# genişletirdi.
+_LEAST_FIELD_WIDTH = 120
 _COUNT_WIDTH = 104
 _PROGRESS_HEIGHT = 2
 _ROW_PADDING = 8
@@ -184,9 +187,8 @@ class SearchBar(QFrame):
 
     def refresh(self) -> None:
         refresh_controls(self)
-        least, most = map(scaled_text, _FIELD_WIDTH)
-        self.field.setMinimumWidth(least)
-        self.field.setMaximumWidth(most)
+        self.field.setMinimumWidth(_LEAST_FIELD_WIDTH)
+        self.field.setMaximumWidth(scaled_text(_FIELD_WIDTH))
         self.field.setFixedHeight(tool_height())
         self.field.setPlaceholderText(tr("edit.search.placeholder"))
         self.field.setAccessibleName(tr("edit.search.title"))

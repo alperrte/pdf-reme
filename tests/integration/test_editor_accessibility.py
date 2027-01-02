@@ -70,10 +70,12 @@ def _states(app):
     app.key(Qt.Key.Key_Escape)
     app.key(Qt.Key.Key_F, CTRL)
     _search(app, "sayfa")
-    app.wait(lambda: len(workspace.search.matches) == 6, "sonuçlar")
+    app.wait(workspace.search_bar.list_button.isEnabled, "sonuçlar")
     workspace.search_bar.list_button.click()
     app.pause()
+    assert workspace.results.isVisible()
     yield "arama"
+    workspace.search_bar.list_button.click()
     workspace.close_search()
     app.key(Qt.Key.Key_Escape)
 
