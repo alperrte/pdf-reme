@@ -92,3 +92,21 @@ def test_whole_line_of_a_word(page):
 
 def test_page_without_text_has_nothing_to_select():
     assert layout().select_all() is None
+
+
+def test_area_of_a_line_does_not_depend_on_what_was_measured_before(page):
+    """Tamamı seçilen satırın alanı saklanır; bir parçasınınki ona
+    karışmaz."""
+    everything = page.select_all()
+    part = page.find("satır")[0]
+    whole = page.selection_box(everything)
+
+    assert len(whole) == 3
+    assert page.selection_box(part)[0].left > whole[0].left
+    assert page.selection_box(part)[0].right == whole[0].right
+    assert page.selection_box(everything) == whole
+
+
+def test_one_line_is_told_from_several(page):
+    assert page.is_on_one_line(page.find("birinci satır")[0])
+    assert not page.is_on_one_line(page.select_all())

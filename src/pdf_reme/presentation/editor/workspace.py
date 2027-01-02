@@ -1395,7 +1395,10 @@ class EditorWorkspace(QWidget):
         return tr(
             "edit.canvas.selected_text",
             text=textwrap.shorten(
-                self.text.selected_text, _LONGEST_TOLD, placeholder="…"
+                # Sınırdan uzun okunur: kısaltıldığı "…" ile belli olur.
+                self.text.beginning(2 * _LONGEST_TOLD),
+                _LONGEST_TOLD,
+                placeholder="…",
             ),
         )
 

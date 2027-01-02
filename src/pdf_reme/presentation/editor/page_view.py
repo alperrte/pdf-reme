@@ -132,6 +132,14 @@ class _Marks(NamedTuple):
     boxes: tuple[tuple[Box | Quad, ...], ...]
 
 
+class _Measured(NamedTuple):
+    """Seçimin, hangi metin düzeninde ölçüldüğüyle birlikte alanları."""
+
+    selection: TextSelection
+    layout: PageLayout
+    areas: tuple[Box | Quad, ...]
+
+
 class PageView(QAbstractScrollArea):
     zoom_changed = Signal()
     current_page_changed = Signal()
@@ -187,6 +195,7 @@ class PageView(QAbstractScrollArea):
         self._selected_page: PageId | None = None
         self._selection: TextSelection | None = None
         self._following: TextSelection | None = None
+        self._measured: _Measured | None = None
         self._draft: Draft | None = None
         self.image_layer = ImageLayer(
             lambda page: self._texts.find(page), self
@@ -449,6 +458,10 @@ class PageView(QAbstractScrollArea):
         self._selected_page = page_id
         self._selection = selection
         self._following = following
+
+        if selection is None:
+            self._measured = None
+
         self._update_view()
 
     def show_draft(self, draft: Draft | None) -> None:
@@ -915,10 +928,20 @@ class PageView(QAbstractScrollArea):
         if layout is None:
             return []
 
-        return [
-            _display_shape(page, rect, area)
-            for area in layout.selection_box(selection)
-        ]
+        # Kaydırırken her kare, aynı seçimi yeniden ölçmesin.
+        measured = self._measured
+
+        if (
+            measured is None
+            or measured.selection is not selection
+            or measured.layout is not layout
+        ):
+            measured = _Measured(
+                selection, layout, layout.selection_box(selection)
+            )
+            self._measured = measured
+
+        return [_display_shape(page, rect, area) for area in measured.areas]
 
     def _paint_draft(self, painter: QPainter, rect: QRectF) -> None:
         draft = self._draft

@@ -1,5 +1,6 @@
 """Seçimin düzenlenecek ve panoya kopyalanacak metni."""
 
+import re
 import unicodedata
 from dataclasses import dataclass
 
@@ -9,6 +10,10 @@ from pdf_reme.domain.document.text import Glyph
 
 # Metni bilinmeyen harfin yerinde durur: tahmin yazılmaz, eksik de gizlenmez.
 UNKNOWN_LETTER = "\ufffd"
+# Özel kullanım alanındaki harfin ne olduğunu yalnızca yazı tipi bilir.
+_PRIVATE_LETTERS = re.compile(
+    "[\ue000-\uf8ff\U000f0000-\U000ffffd\U00100000-\U0010fffd]"
+)
 # Yazı tipinin birleşik çizdiği harfler (ﬁ, ﬂ…) ayrı ayrı kopyalanır. Öbür
 # uyumluluk harfleri, ² gibi, kendileri olarak kalır.
 _LIGATURES = {
@@ -55,7 +60,7 @@ def _spaced(layout: PageLayout, glyphs: tuple[Glyph, ...]) -> str:
     last_word: int | None = None
 
     for glyph in glyphs:
-        text = _letters(glyph)
+        text = glyph.text if isinstance(glyph.text, str) else UNKNOWN_LETTER
         word = layout.word_number(glyph)
 
         if (
@@ -68,14 +73,4 @@ def _spaced(layout: PageLayout, glyphs: tuple[Glyph, ...]) -> str:
         parts.append(text)
         last_word = last_word if word is None else word
 
-    return "".join(parts)
-
-
-def _letters(glyph: Glyph) -> str:
-    if not isinstance(glyph.text, str):
-        return UNKNOWN_LETTER
-
-    return "".join(
-        UNKNOWN_LETTER if unicodedata.category(letter) == "Co" else letter
-        for letter in glyph.text
-    )
+    return _PRIVATE_LETTERS.sub(UNKNOWN_LETTER, "".join(parts))

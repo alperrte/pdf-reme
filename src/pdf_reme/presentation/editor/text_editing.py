@@ -5,6 +5,7 @@ sonucu çizer. Belge ancak taslak uygulanınca, tek adımda değişir."""
 
 import re
 from collections.abc import Callable
+from typing import NamedTuple
 
 from PySide6.QtCore import QMimeData, QObject, QTimer, Signal
 
@@ -64,6 +65,14 @@ RunChange = Callable[
 ]
 
 
+class _Copied(NamedTuple):
+    """Seçimin, hangi metin düzeninden okunduğuyla birlikte metni."""
+
+    selection: TextSelection
+    layout: PageLayout
+    content: CopiedText
+
+
 class TextEditing(QObject):
     # Seçim, taslak veya panelde gösterilecekler değişti.
     changed = Signal()
@@ -91,6 +100,7 @@ class TextEditing(QObject):
 
         self._page_id: PageId | None = None
         self._selection: TextSelection | None = None
+        self._copied: _Copied | None = None
         # Birden çok satıra yayılan seçim kopyalanır veya silinir; değiştirilmez.
         self._is_block = False
         # Klavyeyle uzatılan seçimin sabit ve oynayan uçlarındaki sözcükler.
@@ -188,11 +198,34 @@ class TextEditing(QObject):
         if layout is None or self._selection is None:
             return CopiedText("", is_complete=True)
 
-        return copied_text(layout, self._selection)
+        known = self._copied
+
+        if (
+            known is None
+            or known.selection is not self._selection
+            or known.layout is not layout
+        ):
+            known = _Copied(
+                self._selection, layout, copied_text(layout, self._selection)
+            )
+            self._copied = known
+
+        return known.content
 
     @property
     def selected_text(self) -> str:
         return self.copied.text
+
+    def beginning(self, length: int) -> str:
+        """Seçimin yaklaşık ilk `length` harfi; uzun seçimin tamamı okunmaz."""
+        layout = self._layout
+
+        if layout is None or self._selection is None:
+            return ""
+
+        first = TextSelection(self._selection.glyphs[:length])
+
+        return copied_text(layout, first).text
 
     @property
     def _layout(self) -> PageLayout | None:
@@ -321,7 +354,7 @@ class TextEditing(QObject):
         layout = self._view.text_of(page_id)
         self._page_id = page_id
         self._selection = selection
-        self._is_block = len(layout.lines_of(selection)) > 1
+        self._is_block = not layout.is_on_one_line(selection)
         self._text = (
             "" if self._is_block else readable_text(layout, selection)
         )
@@ -771,6 +804,7 @@ class TextEditing(QObject):
         self._worker.cancel_lanes(_PREVIEW)
         self._page_id = None
         self._selection = None
+        self._copied = None
         self._is_block = False
         self._ends = None
         self._text = ""

@@ -506,3 +506,49 @@ def click_while_deleting(app):
     app.pause(0.3)
     assert not images.has_selection
     assert not app.workspace.text.has_selection
+
+
+def test_a_long_selection_is_measured_and_read_once(tmp_path):
+    """Yoğun sayfada tümünü seçip gezinmek ve kopyalamak, seçimi her çizimde
+    baştan okursa arayüzü kilitler."""
+    run_in_app(select_everything, tmp_path)
+
+
+def select_everything(app):
+    line = "uzun bir satırın sözcükleri"
+    page = _open(app, text_page(*[line] * 12, leading=20))
+    layout = app.layout(page)
+    measured, read = [], []
+    _count_calls(layout, "selection_box", measured)
+    _count_calls(layout, "lines_of", read)
+    app.key(Qt.Key.Key_A, CTRL)
+    app.settle()
+    assert app.workspace.text.has_selection
+    bar = app.view.verticalScrollBar()
+
+    for value in (40, 80, 0):
+        bar.setValue(value)
+        app.pause(0.05)
+
+    assert len(measured) == 1
+    read.clear()
+    app.key(Qt.Key.Key_C, CTRL)
+    app.key(Qt.Key.Key_C, CTRL)
+    assert _clipboard() == "\n".join([line] * 12)
+    assert len(read) == 1
+    # Uzun seçimin yalnızca başı söylenir.
+    told = app.view.accessibleDescription()
+    assert line in told
+    assert "…" in told
+    assert len(told) < 300
+
+
+def _count_calls(layout, name, calls):
+    call = getattr(layout, name)
+
+    def counted(selection):
+        calls.append(selection)
+
+        return call(selection)
+
+    setattr(layout, name, counted)

@@ -3,7 +3,7 @@ uzayındadır (`PageGeometry.to_display`)."""
 
 import math
 from array import array
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable
 from functools import cached_property
 from itertools import groupby
 
@@ -67,6 +67,7 @@ class PageLayout:
         self.blocks = blocks
         # `lines` ile aynı sırada.
         self._angles = angles
+        self._line_areas: dict[int, Box | Quad] = {}
         self._placed = PlacedGlyphs(placed)
         self._numbers = {
             glyph_key(item.glyph): number for number, item in enumerate(placed)
@@ -148,19 +149,16 @@ class PageLayout:
         (line, low), (other, high) = first, last
 
         return self._selected(
-            glyph
-            for number in range(line, other + 1)
-            for glyph in self.lines[number].glyphs[
+            self.lines[number].glyphs[
                 low if number == line else 0 : high + 1
                 if number == other
                 else None
             ]
+            for number in range(line, other + 1)
         )
 
     def select_all(self) -> TextSelection | None:
-        return self._selected(
-            glyph for line in self.lines for glyph in line.glyphs
-        )
+        return self._selected(line.glyphs for line in self.lines)
 
     def line_of(self, selection: TextSelection) -> TextSelection:
         """Seçimin başladığı satırın tamamı."""
@@ -176,25 +174,34 @@ class PageLayout:
         self, selection: TextSelection
     ) -> tuple[tuple[Glyph, ...], ...]:
         """Seçimin harfleri, bulundukları satırlara ayrılmış."""
-        return tuple(self._by_line(selection.glyphs))
+        return tuple(
+            tuple(run)
+            for _, run in groupby(
+                selection.glyphs, key=lambda glyph: self._place(glyph)[0]
+            )
+        )
 
-    def _by_line(
-        self, glyphs: Iterable[Glyph]
-    ) -> Iterator[tuple[Glyph, ...]]:
-        for _, run in groupby(glyphs, key=lambda glyph: self._place(glyph)[0]):
-            yield tuple(run)
+    def is_on_one_line(self, selection: TextSelection) -> bool:
+        first, last = selection.glyphs[0], selection.glyphs[-1]
 
-    def _selected(self, glyphs: Iterable[Glyph]) -> TextSelection | None:
+        return self._place(first)[0] == self._place(last)[0]
+
+    def _selected(
+        self, lines: Iterable[tuple[Glyph, ...]]
+    ) -> TextSelection | None:
         """Satırların başında ve sonunda çizilmiş boşluklar seçilmez."""
         found: list[Glyph] = []
 
-        for line in self._by_line(glyphs):
-            inked = [
-                at for at, glyph in enumerate(line) if not self._is_space(glyph)
-            ]
+        for line in lines:
+            start, end = 0, len(line)
 
-            if inked:
-                found += line[inked[0] : inked[-1] + 1]
+            while start < end and self._is_space(line[start]):
+                start += 1
+
+            while start < end and self._is_space(line[end - 1]):
+                end -= 1
+
+            found += line[start:end]
 
         return TextSelection(tuple(found)) if found else None
 
@@ -321,16 +328,35 @@ class PageLayout:
     ) -> tuple[Box | Quad, ...]:
         """Her satır parçası için bir alan; dik yazıda `Box`, dönükte yazıyla
         dönen `Quad`. Görünmeyen harfin alanı yoktur."""
-        shown = [
-            (line, self._placed[self._numbers[glyph_key(glyph)]])
+        lines = self._places[0]
+        numbers = (
+            number
             for glyph in selection.glyphs
-            if (line := self._place(glyph)[0]) != _NO_LINE
-        ]
+            if (number := self._numbers.get(glyph_key(glyph))) is not None
+            and lines[number] != _NO_LINE
+        )
 
         return tuple(
-            _area([item for _, item in run], self._angles[line])
-            for line, run in groupby(shown, key=lambda pair: pair[0])
+            self._run_area(line, tuple(run))
+            for line, run in groupby(numbers, key=lines.__getitem__)
         )
+
+    def _run_area(self, line: int, numbers: tuple[int, ...]) -> Box | Quad:
+        """Satırın seçilen parçasının alanı. Tamamı seçilen satırınki
+        saklanır: uzun seçim her çizimde baştan ölçülmesin."""
+        is_whole = len(numbers) == len(self.lines[line].glyphs)
+
+        if is_whole and line in self._line_areas:
+            return self._line_areas[line]
+
+        area = _area(
+            [self._placed[number] for number in numbers], self._angles[line]
+        )
+
+        if is_whole:
+            self._line_areas[line] = area
+
+        return area
 
     @cached_property
     def _index(self) -> HitIndex:
