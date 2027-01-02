@@ -193,6 +193,11 @@ class DocumentSearch(QObject):
 
     def open(self) -> None:
         self.is_open = True
+
+        # Kapalıyken silinen sonucun yerine en yakını bulunur.
+        if self._active is None:
+            self._announcing.start()
+
         self._work()
         self.changed.emit()
 
@@ -232,14 +237,16 @@ class DocumentSearch(QObject):
         current = self.active_index
 
         if current is None:
-            self.choose(0 if direction > 0 else len(matches) - 1)
+            self.choose(matches[0 if direction > 0 else -1])
         else:
-            self.choose((current + direction) % len(matches))
+            self.choose(matches[(current + direction) % len(matches)])
 
-    def choose(self, index: int) -> None:
-        self._active = self.matches[index]
-        self.changed.emit()
-        self.match_chosen.emit(self._active)
+    def choose(self, match: Match) -> None:
+        # Belge, sonuç listesi yenilenmeden değişmiş olabilir.
+        if match.span in self._spans.get(match.page_id, ()):
+            self._active = match
+            self.changed.emit()
+            self.match_chosen.emit(match)
 
     def set_state(self, state: DocumentState) -> None:
         """Değişen sayfalar yeniden aranır; eski halin geçişleri bırakılır."""
@@ -388,12 +395,13 @@ class DocumentSearch(QObject):
         self.changed.emit()
 
     def _first_from_anchor(self) -> Match | None:
-        """Aradaki sayfalar henüz aranmadıysa None: daha yakındaki bir geçiş
+        """Aradaki sayfalar daha aranacaksa None: daha yakındaki bir geçiş
         sonradan çıkabilir."""
+        unsearched = () if self.is_full else None
         row, start = self._anchor
         order = self._state.order
         row = min(row, len(order) - 1)
-        nearby = self._spans.get(order[row])
+        nearby = self._spans.get(order[row], unsearched)
 
         if nearby is None:
             return None
@@ -408,7 +416,7 @@ class DocumentSearch(QObject):
                 return Match(order[row], span)
 
         for page_id in order[row + 1 :] + order[:row]:
-            spans = self._spans.get(page_id)
+            spans = self._spans.get(page_id, unsearched)
 
             if spans is None:
                 return None

@@ -1,5 +1,6 @@
 """Belge içi aramanın sonuç sınırı, bırakılması ve sürdürülmesi."""
 
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -48,13 +49,16 @@ def parent():
     parent.deleteLater()
 
 
-def _search(worker, parent, page_count, query="a"):
-    order = tuple(f"sayfa {number}" for number in range(page_count))
-    state = SimpleNamespace(
-        order=order,
-        pages={name: SimpleNamespace(id=name) for name in order},
-        page_count=page_count,
+def _state(order, pages=None):
+    pages = pages or {name: SimpleNamespace(id=name) for name in order}
+
+    return SimpleNamespace(
+        order=tuple(order), pages=pages, page_count=len(order)
     )
+
+
+def _search(worker, parent, page_count, query="a"):
+    state = _state([f"sayfa {number}" for number in range(page_count)])
     search = DocumentSearch(worker, state, parent)
     search.open()
     search.search(SearchQuery(query))
@@ -80,6 +84,50 @@ def test_search_stops_at_the_limit(worker, parent):
     assert len(search.matches) == 2 * MAX_MATCHES - 1
     # Üçüncü sayfa okunmaz.
     assert [page for page, *_ in worker.reads] == ["sayfa 0", "sayfa 1"]
+
+
+def _wait(condition):
+    end = time.monotonic() + 5
+
+    while not condition():
+        assert time.monotonic() < end
+        QCoreApplication.processEvents()
+
+
+def test_a_result_is_shown_when_the_limit_leaves_its_page_unread(
+    worker, parent
+):
+    search = _search(worker, parent, page_count=3, query="b")
+    _answer(worker, "b")
+    _wait(lambda: search.active)
+    _answer(worker, "a" * MAX_MATCHES)
+    search.set_position(1)
+    search.search(SearchQuery("a"))
+    _wait(lambda: search.active)
+
+    assert search.is_full
+    assert search.active_index == 0
+
+
+def test_the_nearest_result_replaces_one_deleted_while_closed(worker, parent):
+    search = _search(worker, parent, page_count=5)
+
+    for _ in range(5):
+        _answer(worker, "a")
+
+    _wait(lambda: search.active)
+    search.choose(search.matches[2])
+    search.close()
+    pages = {
+        name: page
+        for name, page in search._state.pages.items()
+        if name != "sayfa 2"
+    }
+    search.set_state(_state(list(pages), pages))
+    search.open()
+    _wait(lambda: search.active)
+
+    assert search.active.page_id == "sayfa 3"
 
 
 def test_a_read_left_for_another_job_is_asked_again(worker, parent):

@@ -165,6 +165,11 @@ class PageText:
             self._append(character, owners)
 
     def _append(self, character: str, owners: tuple[Glyph, ...]) -> None:
+        # Sorguda da art arda boşluk bulunmaz.
+        if character == " " and self._characters[-1:] == [" "]:
+            self._owners[-1] += owners
+            return
+
         self._characters.append(character)
         self._owners.append(owners)
 
@@ -181,7 +186,10 @@ def _cleaned(text: str) -> str:
     if text.isascii() and text.isprintable():
         return text.replace("`", "'")
 
-    cleaned = unicodedata.normalize("NFKC", text.translate(_VARIANTS))
+    # NFKC de kimi harfleri bu biçimlere açar (⁻ → −).
+    cleaned = unicodedata.normalize(
+        "NFKC", text.translate(_VARIANTS)
+    ).translate(_VARIANTS)
 
     return "".join(
         " "

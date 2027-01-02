@@ -181,9 +181,13 @@ class SearchBar(QFrame):
     def step(self, direction: int) -> None:
         # Yazılan daha aranmadıysa Enter önce onu arar.
         if self._typing.isActive():
+            searched = self._search.query
             self._apply()
-        else:
-            self._search.step(direction)
+
+            if self._search.query != searched:
+                return
+
+        self._search.step(direction)
 
     def refresh(self) -> None:
         refresh_controls(self)
@@ -353,7 +357,7 @@ class SearchResults(QFrame):
         self.list.viewport().update()
 
     def _choose(self, index: QModelIndex) -> None:
-        self._search.choose(index.row())
+        self._search.choose(self._model.matches[index.row()])
 
 
 class _ResultModel(QAbstractListModel):
@@ -361,16 +365,17 @@ class _ResultModel(QAbstractListModel):
         super().__init__(parent)
 
         self._search = search
-        self._matches: list[Match] = []
+        # Listede görünenler; süren aramada yenileri araya girebilir.
+        self.matches: list[Match] = []
 
     def update_matches(self) -> bool:
         matches = self._search.matches
 
-        if matches is self._matches:
+        if matches is self.matches:
             return False
 
         self.beginResetModel()
-        self._matches = matches
+        self.matches = matches
         self.endResetModel()
 
         return True
@@ -378,13 +383,13 @@ class _ResultModel(QAbstractListModel):
     def match_at(self, row: int) -> Match | None:
         """Belge değiştikten sonra, liste yenilenmeden sorulabilir."""
         return (
-            self._matches[row]
-            if self._matches is self._search.matches
+            self.matches[row]
+            if self.matches is self._search.matches
             else None
         )
 
     def rowCount(self, parent: _Index = _NO_PARENT) -> int:
-        return 0 if parent.isValid() else len(self._matches)
+        return 0 if parent.isValid() else len(self.matches)
 
     def data(
         self, index: _Index, role: int = Qt.ItemDataRole.DisplayRole

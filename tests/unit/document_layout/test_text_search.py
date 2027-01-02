@@ -137,6 +137,16 @@ def test_combining_dot_after_a_small_i_is_a_plain_i():
     ]
 
 
+@pytest.mark.parametrize(
+    ("text", "query"),
+    [("10⁻³", "10-3"), ("x⁻¹", "x-1"), ("a﹘b", "a-b"), ("ŉ", "'n")],
+)
+def test_dashes_and_quotes_hidden_in_other_letters_are_found(text, query):
+    page = layout(write(text, 50, 700))
+
+    assert found_on(page, query) == [text]
+
+
 def test_half_of_a_ligature_gives_the_whole_glyph():
     page = layout(write(["o", "ﬃ", "c", "e"], 50, 700))
 
@@ -160,6 +170,32 @@ def test_drawn_spaces_belong_to_the_match():
     page = layout(write("ölçüm  sonucu", 50, 700))
 
     assert found_on(page, "ölçüm sonucu") == ["ölçüm  sonucu"]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        ["foo", " ", "\u200b", " ", "bar"],
+        ["foo ", " ", "bar"],
+        ["foo", " ", " bar"],
+        ["foo  bar"],
+    ],
+)
+def test_consecutive_spaces_are_searched_as_one(line):
+    page = layout(write(line, 50, 700))
+
+    visible = "".join(line).replace("\u200b", "")
+
+    assert found_on(page, "foo bar") == [visible]
+    assert found_on(page, "foo  bar") == [visible]
+
+
+def test_a_space_before_the_line_end_is_not_a_second_one():
+    page = layout(
+        write(["uzun", " ", "\u200b"], 50, 700), write("cümle", 50, 688)
+    )
+
+    assert len(found_on(page, "uzun cümle")) == 1
 
 
 def test_phrase_continues_on_the_next_line_of_its_block():

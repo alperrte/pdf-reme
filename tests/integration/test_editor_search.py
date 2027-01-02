@@ -6,6 +6,7 @@ from editing_samples import add_page, text_page, write_document
 from editor_app import CTRL, SHIFT, run_in_app
 from pikepdf import Array, Dictionary, Name, String
 from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QLabel
 
 from pdf_reme.presentation.editor.shortcuts import (
@@ -94,6 +95,15 @@ def visit_matches(app):
     app.key(Qt.Key.Key_Return, SHIFT)
     assert _active(app) == 3, "baştan sona sarmalı"
     assert view.current_position == 2
+
+    # Yazılıp hemen silinen harf, Enter'ın sonraki sonuca gitmesini önlemez.
+    field = bar.field
+    field.textEdited.emit(field.text() + "x")
+    assert bar._typing.isActive()
+    QTest.keyClick(field, Qt.Key.Key_Return)
+    assert _active(app) == 0
+    app.key(Qt.Key.Key_Return, SHIFT)
+    assert _active(app) == 3
 
     # Arama kutusundaki Ctrl+A yalnızca yazılanı seçer.
     app.key(Qt.Key.Key_A, CTRL)
@@ -235,8 +245,33 @@ def change_document(app):
     assert after(workspace.delete_pages) == [0, 2, 2]
     assert after(workspace.undo) == [0, 1, 3, 3]
 
+    # Liste belgeye yetişmeden basılan satırda yazan sonuç açılır.
+    def choose_last(change):
+        workspace.search._announcing.setInterval(60_000)
+        shown = results._model.matches[-1]
+        change()
+        app.settle()
+        assert results._model.matches is not workspace.search.matches
+        results._choose(results._model.index(len(results._model.matches) - 1))
+        workspace.search._announcing.setInterval(0)
+        after(app.view.setFocus)
+
+        return shown
+
+    workspace._list_results(True)
+    results = workspace.results
+    workspace._select_pages([app.state.order[0]])
+    shown = choose_last(workspace.delete_pages)
+    assert workspace.search.active == shown
+    shown = choose_last(workspace.undo)
+    assert workspace.search.active == shown
+    workspace._select_pages([shown.page_id])
+    assert choose_last(workspace.delete_pages).page_id not in app.state.pages
+    assert workspace.search.active.page_id in app.state.pages
+    after(workspace.undo)
+
     # Silinen sayfadaki geçiş etkin kalmaz.
-    workspace.search.choose(0)
+    workspace.search.choose(workspace.search.matches[0])
     workspace._select_pages([second])
     after(workspace.delete_pages)
     assert workspace.search.active.page_id in app.state.pages

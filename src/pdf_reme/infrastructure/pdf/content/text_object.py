@@ -126,8 +126,11 @@ class TextObject:
         pen = 0.0
 
         try:
-            placement = _Placement(
-                run, self._matrix @ run.ctm, self._points
+            # Fontu okunamayan yazıda yalnızca ayarlar bulunur; harf yoktur.
+            placement = (
+                _Placement(run, self._matrix @ run.ctm, self._points)
+                if isinstance(run.font, Font)
+                else None
             )
 
             for index, content in elements:
