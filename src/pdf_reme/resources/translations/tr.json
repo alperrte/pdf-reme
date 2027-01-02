@@ -507,6 +507,8 @@
     "edit.save.name_taken": "Bu adda bir dosya var. Başka bir ad yazın.",
     "edit.canvas.name": "Belge",
     "edit.canvas.text": "Sayfadaki metin",
+    "edit.canvas.selected_text": "Seçili metin: {text}",
+    "edit.canvas.selected_image": "Görsel {number} seçili",
     "edit.canvas.broken_page": "Bu sayfa gösterilemiyor",
     "edit.status.page": "Sayfa",
     "edit.status.go_to_page": "Gidilecek sayfa",

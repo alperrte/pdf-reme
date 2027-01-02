@@ -26,7 +26,9 @@ from PySide6.QtWidgets import (
 from pdf_reme.application.document_layout.text_search import SearchQuery
 from pdf_reme.presentation.editor.controls import (
     Caption,
+    MessageLabel,
     ToolButton,
+    announce,
     panel_head,
     refresh_controls,
     separator,
@@ -122,7 +124,7 @@ class SearchBar(QFrame):
             self.list_toggled.emit,
             is_checkable=True,
         )
-        self._note = value_label("editorNote", wraps=True)
+        self._note = MessageLabel()
 
         row = QHBoxLayout()
         row.setSpacing(3)
@@ -211,12 +213,12 @@ class SearchBar(QFrame):
         if count != self._count.text():
             self._count.setText(count)
             self.field.setAccessibleDescription(count)
+            announce(self.field, count)
 
         note = self._note_text()
         # Sonuç varsa okunamayan sayfalar yalnızca sayacın ipucundadır.
         self._count.setToolTip(note)
-        self._note.setText(note)
-        self._note.setVisible(bool(note) and not has_matches)
+        self._note.show_message("" if has_matches else note)
         self.update()
 
     def _count_text(self) -> str:

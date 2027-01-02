@@ -3,6 +3,7 @@
 Her belgenin kendi çalışma alanı vardır; başka belge açılınca yenisi kurulur.
 Belge yalnızca oturumun iş parçacığında değişir, burada son hali gösterilir."""
 
+import textwrap
 from collections import deque
 from collections.abc import Callable, Iterable
 from pathlib import Path
@@ -43,7 +44,12 @@ from pdf_reme.presentation.editor.content_menus import (
     fill_image_menu,
     fill_text_menu,
 )
-from pdf_reme.presentation.editor.controls import Action, new_menu, tr
+from pdf_reme.presentation.editor.controls import (
+    Action,
+    announce,
+    new_menu,
+    tr,
+)
 from pdf_reme.presentation.editor.document_search import (
     DocumentSearch,
     Match,
@@ -90,7 +96,9 @@ _OPENING_MARGIN = 58
 _POINT_PIXELS = 96 / 72
 # Aranacak metin olarak alınan en uzun seçim.
 _LONGEST_QUERY = 200
-# Bundan dar pencerede özellik paneli açıkken sayfa şeridi daralır.
+# Ekran okuyucuya söylenen seçim.
+_LONGEST_TOLD = 200
+# Bundan dar pencerede yan panel açıkken sayfa şeridi daralır.
 _ROOMY = 1180
 
 _HINTS = {
@@ -131,6 +139,7 @@ class EditorWorkspace(QWidget):
         self._save_name: str | None = None
         self._after_save: Action | None = None
         self._job: Job | None = None
+        self._told_place = ""
         # Süren işin bitmesini bekleyen komutlar, istendikleri sırayla.
         self._waiting: deque[Action] = deque()
         self._is_managing = False
@@ -289,7 +298,7 @@ class EditorWorkspace(QWidget):
         self.images.exported.connect(self._show_exported)
         self.images.copy_failed.connect(self._warn)
         self.view.input.paste_reduced.connect(self._warn)
-        self.view.drag_finished.connect(self._show_panels)
+        self.view.drag_finished.connect(self._show_selection)
         self.text_panel.close_requested.connect(self._close_panel)
         self.image_panel.close_requested.connect(self._close_panel)
         self.page_panel.close_requested.connect(self._close_panel)
@@ -773,9 +782,15 @@ class EditorWorkspace(QWidget):
             self._center.setCurrentWidget(
                 self.grid if is_managing else self.view
             )
-            self.strip.setVisible(not is_managing)
             self._show_tool()
-            self._show_panels()
+
+            # Şerit ile sayfa paneli bir anlığına da yan yana durmaz.
+            if is_managing:
+                self.strip.hide()
+                self._show_panels()
+            else:
+                self._show_panels()
+                self.strip.show()
 
             if is_managing:
                 self.grid.pages.setFocus()
@@ -833,6 +848,7 @@ class EditorWorkspace(QWidget):
             self.view.current_position, self._state.page_count
         )
         self._show_hint()
+        self._describe_canvas()
 
     def _on_pages_selected(self) -> None:
         rows = self.strip.pages.selected_rows()
@@ -1082,6 +1098,11 @@ class EditorWorkspace(QWidget):
         self._show_save()
         self._show_history()
         self._show_hint()
+        self._describe_canvas()
+
+    def _show_selection(self) -> None:
+        self._show_panels()
+        self._describe_canvas()
 
     @property
     def _is_drafting(self) -> bool:
@@ -1116,34 +1137,40 @@ class EditorWorkspace(QWidget):
         shows_results = (
             is_searching and self._lists_results and not shows_content
         )
-        self._make_room(shows_content)
         self.toolbar.show_search(is_open=is_searching)
 
-        for panel, is_shown in (
-            (self.search_bar, is_searching),
-            (self.results, shows_results),
-            (self.text_panel, shows_text),
-            (self.image_panel, shows_image),
-            (self.page_panel, shows_pages),
-        ):
+        is_shown = {
+            self.search_bar: is_searching,
+            self.results: shows_results,
+            self.text_panel: shows_text,
+            self.image_panel: shows_image,
+            self.page_panel: shows_pages,
+        }
+
+        # Önce yer açılır: iki panelin bir anlığına yan yana durması dar
+        # pencereyi büyütür.
+        for panel in (panel for panel in is_shown if not is_shown[panel]):
             # Gizlenen paneldeki odak başka bir alana kaçmasın.
-            if not is_shown and panel.isAncestorOf(
-                QApplication.focusWidget()
-            ):
+            if panel.isAncestorOf(QApplication.focusWidget()):
                 self.view.setFocus()
 
-            panel.setVisible(is_shown)
+            panel.hide()
+
+        self._make_room(shows_content or shows_results)
+
+        for panel in (panel for panel in is_shown if is_shown[panel]):
+            panel.show()
 
         self.view.set_right_inset(
             panel_width() if shows_content or shows_results else 0
         )
 
-    def _make_room(self, shows_content: bool) -> None:
-        """Dar pencerede özellik paneli açıkken sayfa şeridi daralır."""
-        if shows_content and not self.strip.is_folded and self._is_narrow:
+    def _make_room(self, shows_panel: bool) -> None:
+        """Dar pencerede yan panel açıkken sayfa şeridi daralır."""
+        if shows_panel and not self.strip.is_folded and self._is_narrow:
             self.strip.set_folded(True)
             self._folds_itself = True
-        elif not shows_content and self._folds_itself:
+        elif not shows_panel and self._folds_itself:
             self.strip.set_folded(False)
             self._folds_itself = False
 
@@ -1333,8 +1360,47 @@ class EditorWorkspace(QWidget):
         self.status.show_changes(self.has_unsaved_changes)
         self.toolbar.set_save_enabled(self._can_save)
 
+    def _describe_canvas(self) -> None:
+        """Çizilen sayfa ve seçim, ekran okuyucuya sözle anlatılır."""
+        # Sürüklerken her harfte değil, seçim bitince.
+        if self.view.is_dragging:
+            return
+
+        place = tr(
+            "edit.page_indicator",
+            current=self.view.current_position + 1,
+            total=self._state.page_count,
+        )
+        selection = self._selection_text()
+        told = selection if place == self._told_place else ""
+        self._told_place = place
+        description = f"{place}. {selection}" if selection else place
+
+        if description == self.view.accessibleDescription():
+            return
+
+        for part in (self.view, self.view.input):
+            part.setAccessibleDescription(description)
+
+        announce(self.view, told or description)
+
+    def _selection_text(self) -> str:
+        if number := self.images.number:
+            return tr("edit.canvas.selected_image", number=number)
+
+        # Yazılan metni ekran okuyucu kutudan okur.
+        if self.text.is_drafting or not self.text.has_selection:
+            return ""
+
+        return tr(
+            "edit.canvas.selected_text",
+            text=textwrap.shorten(
+                self.text.selected_text, _LONGEST_TOLD, placeholder="…"
+            ),
+        )
+
     def _show_hint(self) -> None:
-        self.status.hint.setText(tr(key) if (key := self._hint_key()) else "")
+        self.status.show_hint(tr(key) if (key := self._hint_key()) else "")
 
     def _hint_key(self) -> str:
         if self._is_managing:

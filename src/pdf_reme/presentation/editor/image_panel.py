@@ -26,6 +26,7 @@ from pdf_reme.application.editing.images import (
 from pdf_reme.presentation.editor.controls import (
     Caption,
     Choice,
+    MessageLabel,
     PushButton,
     ToolButton,
     attach_menu,
@@ -134,7 +135,7 @@ class ImagePanel(QFrame):
             name: value_label() for name in ("pixels", "format", "alpha", "dpi")
         }
         self._shared = Caption("edit.image.shared", "editorSmall", wraps=True)
-        self._message = value_label("editorNote", wraps=True)
+        self._message = MessageLabel()
         self._fit = Choice()
         self._unit = Choice()
         self._boxes = {
@@ -225,8 +226,7 @@ class ImagePanel(QFrame):
         self._title.setText(tr(_TITLES[mode]))
         self._show_facts(view)
         self._show_lengths(view)
-        self._message.setText(view.message)
-        self._message.setVisible(bool(view.message))
+        self._message.show_message(view.message)
         self._shared.setVisible(view.is_shared and mode is DraftMode.SELECTED)
         self._fit.blockSignals(True)
         self._fit.setCurrentIndex(self._fit.findData(view.fit))

@@ -266,6 +266,11 @@ class Toolbar(QFrame):
             else tool_icon("fa5s.save", tones().muted)
         )
 
+    def minimumSizeHint(self) -> QSize:
+        # Yerleşim, genişlik belli olunca seçilir; o ana kadarki geniş hali
+        # dar pencereyi büyütmesin.
+        return QSize(0, super().minimumSizeHint().height())
+
     def resizeEvent(self, event: object) -> None:
         super().resizeEvent(event)
         self._adapt()

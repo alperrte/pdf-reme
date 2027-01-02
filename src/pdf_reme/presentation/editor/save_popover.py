@@ -15,10 +15,10 @@ from PySide6.QtWidgets import (
 
 from pdf_reme.presentation.editor.controls import (
     Caption,
+    MessageLabel,
     PushButton,
     refresh_controls,
     tr,
-    value_label,
 )
 from pdf_reme.presentation.stylesheet import scaled_text
 
@@ -44,16 +44,15 @@ class SavePopover(QFrame):
         self.name.returnPressed.connect(self._submit)
         self._library = QRadioButton()
         self._other = QRadioButton()
-        self._error = value_label("editorNote", wraps=True)
-        self._warning = value_label("editorNote", wraps=True)
-        self._warning.hide()
+        self._error = MessageLabel()
+        self._warning = MessageLabel()
 
         for button in (self._library, self._other):
             button.setObjectName("editorRadio")
 
         self._library.setChecked(True)
         self._other.clicked.connect(self._choose_folder)
-        self._library.clicked.connect(self._error.hide)
+        self._library.clicked.connect(lambda: self._error.show_message(""))
 
         column = QVBoxLayout(self)
         column.setContentsMargins(18, 14, 18, 16)
@@ -84,7 +83,7 @@ class SavePopover(QFrame):
         self.hide()
 
     def open(self, name: str) -> None:
-        self._error.hide()
+        self._error.show_message("")
         self.name.setText(name)
         self.reopen()
         self.name.selectAll()
@@ -98,13 +97,11 @@ class SavePopover(QFrame):
 
     def warn(self, message: str) -> None:
         """Her kayıttan önce görünen uyarı; boşsa gizlenir."""
-        self._warning.setText(message)
-        self._warning.setVisible(bool(message))
+        self._warning.show_message(message)
         self.place()
 
     def show_error(self, message: str) -> None:
-        self._error.setText(message)
-        self._error.show()
+        self._error.show_message(message)
         self.reopen()
 
     def place(self) -> None:
@@ -141,7 +138,7 @@ class SavePopover(QFrame):
 
         if chosen:
             self._folder = Path(chosen)
-            self._error.hide()
+            self._error.show_message("")
         elif self._folder is None:
             self._library.setChecked(True)
 

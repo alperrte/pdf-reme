@@ -349,9 +349,10 @@ class EditPage(QWidget):
             self.document_open_requested
         )
         self._workspace = workspace
+        # Menü önce daralır; yoksa iki geniş parça dar pencereyi büyütür.
+        self.compact_menu_changed.emit(self.wants_compact_menu)
         self._stack.addWidget(workspace)
         self._stack.setCurrentWidget(workspace)
-        self.compact_menu_changed.emit(self.wants_compact_menu)
 
         self._sources = [info]
         self._show_save_warning()

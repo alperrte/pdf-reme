@@ -2550,6 +2550,7 @@ QComboBox#editorField::down-arrow {
 }
 
 #appRoot[theme="dark"] #editorPrimary {
+    color: #FFFFFF;
     background-color: #2563EB;
 }
 

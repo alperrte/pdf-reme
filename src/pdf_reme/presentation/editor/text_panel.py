@@ -19,6 +19,7 @@ from pdf_reme.application.editing.new_text import FontFamily, TextAlignment
 from pdf_reme.presentation.editor.controls import (
     Caption,
     Choice,
+    MessageLabel,
     PushButton,
     ToolButton,
     panel_head,
@@ -102,7 +103,7 @@ class TextPanel(QFrame):
             alignment: ToolButton(icon, key, is_checkable=True)
             for alignment, (icon, key) in _ALIGNMENTS.items()
         }
-        self._message = value_label("editorNote", wraps=True)
+        self._message = MessageLabel()
         self._rest = value_label("editorSmall", wraps=True)
         self._delete = ToolButton(
             "fa5s.trash-alt",
@@ -152,8 +153,7 @@ class TextPanel(QFrame):
             button.setChecked(alignment is view.alignment)
 
         self._show_color(view.color)
-        self._message.setText(view.message)
-        self._message.setVisible(bool(view.message))
+        self._message.show_message(view.message)
         self._rest.setVisible(view.moves_rest)
         self._apply.setEnabled(view.can_apply)
 

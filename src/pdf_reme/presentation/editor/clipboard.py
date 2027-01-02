@@ -25,12 +25,12 @@ def write_image(image: QImage | None, mark: bytes) -> bool:
     mime.setImageData(image)
     QGuiApplication.clipboard().setMimeData(mime)
 
-    return QGuiApplication.clipboard().mimeData().data(IMAGE_MARK) == mark
+    return _content().data(IMAGE_MARK) == mark
 
 
 def read() -> QMimeData:
     """Panonun şimdiki hali; pano sonradan değişse de aynı kalır."""
-    mime = QGuiApplication.clipboard().mimeData()
+    mime = _content()
     copy = QMimeData()
 
     for format_ in (IMAGE_MARK, *_STYLED):
@@ -45,6 +45,11 @@ def read() -> QMimeData:
         copy.setImageData(mime.imageData())
 
     return copy
+
+
+def _content() -> QMimeData:
+    # Boş veya okunamayan panoda Qt nesne vermez.
+    return QGuiApplication.clipboard().mimeData() or QMimeData()
 
 
 def plain_text(mime: QMimeData) -> str:

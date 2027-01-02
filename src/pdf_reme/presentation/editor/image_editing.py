@@ -218,6 +218,13 @@ class ImageEditing(QObject):
         return self._draft is not None and self._draft.is_waiting
 
     @property
+    def number(self) -> int:
+        """Seçili görselin sayfadaki sırası; belgede değilse 0."""
+        selection = self._draft and self._draft.selection
+
+        return selection.index + 1 if selection else 0
+
+    @property
     def has_changes(self) -> bool:
         return self._draft is not None and self._draft.has_changes
 

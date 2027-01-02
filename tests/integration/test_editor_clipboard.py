@@ -1,6 +1,8 @@
 """Düzenleyicide metin ve görsellerin seçilmesi, kopyalanması, kesilmesi ve
 yapıştırılması."""
 
+from types import SimpleNamespace
+
 import pikepdf
 import pytest
 from editing_samples import add_page, text_page, write_document
@@ -434,7 +436,22 @@ def test_invalid_and_huge_images_are_refused(tmp_path):
 
 
 def paste_bad_images(app):
+    from pdf_reme.presentation.editor import clipboard
+
     _open(app, text_page("Ankara"))
+
+    # Windows, hiç dokunulmamış pano için veri nesnesi vermez.
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(
+            clipboard.QGuiApplication,
+            "clipboard",
+            lambda: SimpleNamespace(mimeData=lambda: None),
+        )
+        app.key(Qt.Key.Key_V, CTRL)
+        app.settle()
+
+    assert _message(app) == _tr("edit.notice.nothing_to_paste")
+
     _put(ImageData=QImage())
     app.key(Qt.Key.Key_V, CTRL)
     app.settle()

@@ -507,6 +507,8 @@
     "edit.save.name_taken": "A file with this name already exists. Enter another name.",
     "edit.canvas.name": "Document",
     "edit.canvas.text": "Text on the page",
+    "edit.canvas.selected_text": "Selected text: {text}",
+    "edit.canvas.selected_image": "Image {number} selected",
     "edit.canvas.broken_page": "This page can't be shown",
     "edit.status.page": "Page",
     "edit.status.go_to_page": "Go to page",

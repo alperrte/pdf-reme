@@ -1,11 +1,12 @@
 """Alt çubuk: bulunulan sayfa, kayıt durumu, süren iş ve ipucu."""
 
-from PySide6.QtCore import QTimer, Signal
+from PySide6.QtCore import QEvent, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QIntValidator
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLineEdit, QPushButton
 
 from pdf_reme.presentation.editor.controls import (
     Caption,
+    announce,
     refresh_controls,
     tr,
     value_label,
@@ -42,7 +43,8 @@ class StatusBar(QFrame):
         self._cancel = QPushButton()
         self._cancel.setObjectName("editorLink")
         self._cancel.clicked.connect(self.cancel_requested)
-        self.hint = value_label("editorSmall")
+        self._hint = value_label("editorSmall")
+        self._full_hint = ""
         self._zoom = value_label("editorSmall")
 
         row = QHBoxLayout(self)
@@ -56,7 +58,7 @@ class StatusBar(QFrame):
         row.addWidget(self._busy)
         row.addWidget(self._cancel)
         row.addStretch()
-        row.addWidget(self.hint)
+        row.addWidget(self._hint)
         row.addSpacing(12)
         row.addWidget(self._zoom)
 
@@ -84,6 +86,11 @@ class StatusBar(QFrame):
             else text
         )
 
+    def show_hint(self, text: str) -> None:
+        self._full_hint = text
+        self._hint.setAccessibleName(text)
+        self._fit_hint()
+
     def show_zoom(self, zoom: float) -> None:
         self._zoom.setText(tr("common.percent", value=round(zoom * 100)))
 
@@ -110,10 +117,39 @@ class StatusBar(QFrame):
         if self._busy_key:
             self._busy.setText(tr(self._busy_key))
 
+    def minimumSizeHint(self) -> QSize:
+        # Uzun ipucu dar pencereyi büyütmesin; sığdığı kadarı yazılır.
+        return QSize(0, super().minimumSizeHint().height())
+
+    def event(self, event: QEvent) -> bool:
+        if event.type() in (QEvent.Type.LayoutRequest, QEvent.Type.Resize):
+            self._fit_hint()
+
+        return super().event(event)
+
+    def _fit_hint(self) -> None:
+        room = (
+            self.width()
+            - self.layout().sizeHint().width()
+            + self._hint.sizeHint().width()
+        )
+        text = self._hint.fontMetrics().elidedText(
+            self._full_hint, Qt.TextElideMode.ElideRight, max(room, 0)
+        )
+
+        if text != self._hint.text():
+            self._hint.setText(text)
+            self._hint.setToolTip(
+                "" if text == self._full_hint else self._full_hint
+            )
+
     def _show_busy(self, is_busy: bool) -> None:
         self._busy.setVisible(is_busy)
         self._cancel.setVisible(is_busy)
         self.state.setVisible(not is_busy)
+
+        if is_busy:
+            announce(self, self._busy.text())
 
     def _show_position(self) -> None:
         self.page.setText(str(self._position + 1))
